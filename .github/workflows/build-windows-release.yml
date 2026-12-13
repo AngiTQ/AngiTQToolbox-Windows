@@ -45,20 +45,24 @@ jobs:
         run: |
           $appDir = "desktop/build/compose/binaries/main/app/AngiTQToolbox"
           Compress-Archive -Path "$appDir\*" -DestinationPath "AngiTQToolbox-Windows-x64-Portable.zip" -Force
+          Get-Item AngiTQToolbox-Windows-x64-Portable.zip, desktop/build/compose/binaries/main/exe/*.exe | Format-Table Name, Length
 
-      - name: Upload Build Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: AngiTQToolbox-Windows-x64
-          path: |
-            AngiTQToolbox-Windows-x64-Portable.zip
-            desktop/build/compose/binaries/main/exe/*.exe
-
-      - name: Create GitHub Release on Tag
+      - name: Publish GitHub Release on Tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          name: "AngiTQ工具箱 Windows 桌面版 ${{ github.ref_name }}"
           files: |
             AngiTQToolbox-Windows-x64-Portable.zip
             desktop/build/compose/binaries/main/exe/*.exe
           generate_release_notes: true
+
+      - name: Upload Build Artifacts (Best Effort)
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: AngiTQToolbox-Windows-x64
+          retention-days: 3
+          path: |
+            AngiTQToolbox-Windows-x64-Portable.zip
+            desktop/build/compose/binaries/main/exe/*.exe
