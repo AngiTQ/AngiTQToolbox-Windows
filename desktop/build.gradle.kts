@@ -27,7 +27,7 @@ compose.desktop {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "AngiTQToolbox"
             packageVersion = "1.0.0"
-            description = "AngiTQ工具箱 Windows 轻量桌面版（解压/分卷纠错/伪装/混淆/B站缓存合并）"
+            description = "AngiTQToolbox Windows Desktop - Archive, Split Fix, Camouflage, Image Confusion, Bili Merge"
             vendor = "AngiTQ"
             copyright = "Copyright (c) 2026 AngiTQ"
 
