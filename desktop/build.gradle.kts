@@ -1,0 +1,53 @@
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+
+plugins {
+    alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.compose.multiplatform)
+}
+
+kotlin {
+    jvmToolchain(21)
+}
+
+dependencies {
+    implementation(project(":core"))
+    implementation(compose.desktop.currentOs)
+    implementation(compose.material3)
+    implementation(compose.materialIconsExtended)
+    implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.kotlinx.coroutines.swing)
+}
+
+compose.desktop {
+    application {
+        mainClass = "com.angitq.toolbox.desktop.MainKt"
+
+        nativeDistributions {
+            targetFormats(TargetFormat.Exe, TargetFormat.Msi)
+            packageName = "AngiTQToolbox"
+            packageVersion = "1.0.0"
+            description = "AngiTQ工具箱 Windows 轻量桌面版（解压/分卷纠错/伪装/混淆/B站缓存合并）"
+            vendor = "AngiTQ"
+            copyright = "Copyright (c) 2026 AngiTQ"
+
+            includeAllModules = false
+            modules(
+                "java.desktop",
+                "java.logging",
+                "java.naming",
+                "jdk.unsupported"
+            )
+
+            appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))
+
+            windows {
+                menuGroup = "AngiTQToolbox"
+                shortcut = true
+                dirChooser = true
+                perUserInstall = true
+                upgradeUuid = "A8D4C92E-6F31-4B7A-9C12-8E4B52F9A103"
+            }
+        }
+    }
+}

@@ -1,0 +1,11 @@
+.gradle/
+build/
+**/build/
+native/build/
+.idea/
+*.iml
+*.log
+.DS_Store
+Thumbs.db
+desktop/resources/windows-x64/*.dll
+desktop/resources/windows-x64/ffmpeg.exe

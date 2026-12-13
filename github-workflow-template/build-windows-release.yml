@@ -1,0 +1,63 @@
+name: Build Windows Desktop (.exe)
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build native unrar-jni.dll (7-Zip 26.06 + bit7z 4.1.0 + UnRAR 7.30)
+        shell: pwsh
+        run: |
+          cmake -S native -B native/build -G "Visual Studio 17 2022" -A x64
+          cmake --build native/build --config Release --parallel
+          New-Item -ItemType Directory -Force -Path desktop/resources/windows-x64 | Out-Null
+          Copy-Item -Force native/build/Release/unrar-jni.dll desktop/resources/windows-x64/unrar-jni.dll
+
+      - name: Run Core Unit Tests
+        run: ./gradlew.bat :core:test
+
+      - name: Build Windows Portable App & EXE Installer
+        run: ./gradlew.bat :desktop:createDistributable :desktop:packageExe
+
+      - name: Package Portable ZIP
+        shell: pwsh
+        run: |
+          $appDir = "desktop/build/compose/binaries/main/app/AngiTQToolbox"
+          Compress-Archive -Path "$appDir\*" -DestinationPath "AngiTQToolbox-Windows-x64-Portable.zip" -Force
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: AngiTQToolbox-Windows-x64
+          path: |
+            AngiTQToolbox-Windows-x64-Portable.zip
+            desktop/build/compose/binaries/main/exe/*.exe
+
+      - name: Create GitHub Release on Tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            AngiTQToolbox-Windows-x64-Portable.zip
+            desktop/build/compose/binaries/main/exe/*.exe
+          generate_release_notes: true

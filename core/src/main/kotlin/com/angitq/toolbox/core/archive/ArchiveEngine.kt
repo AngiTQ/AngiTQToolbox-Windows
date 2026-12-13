@@ -1,0 +1,1043 @@
+package com.angitq.toolbox.core.archive
+
+import net.lingala.zip4j.ZipFile
+import net.lingala.zip4j.exception.ZipException
+import net.lingala.zip4j.model.ZipParameters
+import net.lingala.zip4j.model.enums.AesKeyStrength
+import net.lingala.zip4j.model.enums.CompressionLevel
+import net.lingala.zip4j.model.enums.EncryptionMethod
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.RandomAccessFile
+import java.nio.charset.Charset
+import java.util.Locale
+
+data class ZipDiskInfo(
+    val thisDiskNumber: Int,
+    val cdStartDiskNumber: Int,
+    val isMultiDisk: Boolean
+)
+
+data class RenamePlanItem(
+    val sourceFile: File,
+    val targetName: String,
+    val reason: String
+)
+
+/**
+ * Pure-JVM + Native JNI archive engine for Windows AngiTQ工具箱.
+ * Combines 7-Zip 26.06 + bit7z 4.1.0 + UnRAR 7.30 beta 2 (via NativeArchiveBridge)
+ * with Zip4j 2.12.0 and the full 6-class binary split-archive inspector/corrector/reconstructor.
+ */
+object ArchiveEngine {
+
+    private val INVALID_WIN_CHARS = setOf('<', '>', ':', '"', '/', '\\', '|', '?', '*')
+    private val RESERVED_WIN_NAMES = setOf(
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    )
+
+    val SUPPORTED_ARCHIVE_EXTS = setOf(
+        "7z", "zip", "zipx", "rar", "rar5", "tar", "gz", "tgz", "bz2", "tbz", "tbz2",
+        "xz", "txz", "zst", "tzst", "wim", "cab", "iso", "img", "arj", "lzh", "lha",
+        "cpio", "rpm", "deb", "chm", "nsis", "xar", "dmg", "udf", "msi", "jar", "apk", "cbz", "cbr"
+    )
+
+    fun validateFileName(name: String): String? {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return "文件名不能为空"
+        if (trimmed == "." || trimmed == "..") return "文件名不能为 . 或 .."
+        if (trimmed.any { it in INVALID_WIN_CHARS || it.code < 32 }) return "文件名包含 Windows 非法字符"
+        val stem = trimmed.substringBefore('.').uppercase(Locale.ROOT)
+        if (stem in RESERVED_WIN_NAMES) return "不能使用 Windows 保留设备名"
+        if (trimmed.endsWith('.') || trimmed.endsWith(' ')) return "文件名不能以空格或点结尾"
+        return null
+    }
+
+    fun formatFileSize(size: Long): String {
+        if (size < 0) return "0 B"
+        val units = arrayOf("B", "KB", "MB", "GB", "TB")
+        var v = size.toDouble()
+        var idx = 0
+        while (v >= 1024.0 && idx < units.lastIndex) {
+            v /= 1024.0
+            idx++
+        }
+        return if (idx == 0) "$size B" else String.format(Locale.US, "%.2f %s", v, units[idx])
+    }
+
+    fun isArchiveOrSplitFile(file: File): Boolean {
+        if (!file.isFile) return false
+        val normName = SplitArchiveNameUtils.normalizeArchiveFileName(file.name)
+        val ext = SplitArchiveNameUtils.getNormalizedExtension(normName)
+        if (ext in SUPPORTED_ARCHIVE_EXTS) return true
+        if (SplitArchiveNameUtils.isSplitArchiveFileName(normName)) return true
+        val magic = FileDetector.detectExtension(file)
+        if (FileDetector.isDetectedArchiveExtension(magic)) return true
+        return false
+    }
+
+    fun isSplitArchive(file: File): Boolean {
+        if (!file.isFile) return false
+        val inspection = SplitArchiveBinaryInspector.inspectSingleFile(file)
+        if (inspection.verdict == SplitArchiveBinaryInspector.BinarySplitVerdict.STANDALONE_COMPLETE) {
+            return false
+        }
+        val normName = SplitArchiveNameUtils.normalizeArchiveFileName(file.name)
+        if (SplitArchiveNameUtils.isSplitArchiveFileName(normName)) return true
+        val parts = findSplitParts(file)
+        return parts.size > 1
+    }
+
+    fun getZipDiskInfo(file: File): ZipDiskInfo? {
+        if (!file.exists() || !file.isFile || file.length() < 22L) return null
+        return try {
+            RandomAccessFile(file, "r").use { raf ->
+                val len = raf.length()
+                val maxScan = minOf(len, 65557L)
+                val scanStart = len - maxScan
+                val buf = ByteArray(maxScan.toInt())
+                raf.seek(scanStart)
+                raf.readFully(buf)
+                val eocdIdx = findStandardEocdIndex(buf, scanStart, len)
+                if (eocdIdx < 0) return null
+                val thisDisk = readLeU16(buf, eocdIdx + 4)
+                val cdDisk = readLeU16(buf, eocdIdx + 6)
+                ZipDiskInfo(
+                    thisDiskNumber = thisDisk,
+                    cdStartDiskNumber = cdDisk,
+                    isMultiDisk = thisDisk > 0 || cdDisk > 0
+                )
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun getSplitSequenceNumber(file: File): Int {
+        val normalizedName = SplitArchiveNameUtils.normalizeArchiveFileName(file.name)
+        val nameLower = normalizedName.lowercase(Locale.ROOT)
+        val extLower = SplitArchiveNameUtils.getNormalizedExtension(normalizedName)
+
+        val partMatch = Regex("(?:^|[^a-zA-Z0-9])part[._-]?(\\d+)", RegexOption.IGNORE_CASE).find(nameLower)
+        if (partMatch != null) {
+            return partMatch.groupValues[1].toIntOrNull() ?: Int.MAX_VALUE
+        }
+        if (extLower == "rar" || extLower == "rar5") return 1
+
+        if (extLower == "zip" || extLower == "zipx") {
+            val diskInfo = getZipDiskInfo(file)
+            if (diskInfo != null && diskInfo.thisDiskNumber > 0) {
+                return diskInfo.thisDiskNumber + 1
+            }
+            val baseNameLower = SplitArchiveNameUtils.getNormalizedNameWithoutExtension(normalizedName).lowercase(Locale.ROOT)
+            val parentDir = file.parentFile ?: file
+            var maxZ = 0
+            parentDir.listFiles()?.forEach { f ->
+                if (f.isFile) {
+                    val fNorm = SplitArchiveNameUtils.normalizeArchiveFileName(f.name)
+                    val fExt = SplitArchiveNameUtils.getNormalizedExtension(fNorm)
+                    val fBase = SplitArchiveNameUtils.getNormalizedNameWithoutExtension(fNorm).lowercase(Locale.ROOT)
+                    if (fBase == baseNameLower && fExt.matches(Regex("^z\\d+$"))) {
+                        val num = fExt.substring(1).toIntOrNull()
+                        if (num != null && num > maxZ) maxZ = num
+                    }
+                }
+            }
+            if (maxZ > 0) return maxZ + 1
+            return 1
+        }
+
+        val noDotMatch = SplitArchiveNameUtils.NO_DOT_NUMERIC_EXT_REGEX.find(extLower)
+        if (noDotMatch != null) return noDotMatch.groupValues[2].toIntOrNull() ?: Int.MAX_VALUE
+
+        if (extLower.matches(Regex("[a-z]\\d+"))) {
+            val num = extLower.substring(1).toIntOrNull() ?: Int.MAX_VALUE
+            return if (extLower.startsWith("r")) num + 2 else num
+        }
+        if (extLower.matches(Regex("\\d+"))) return extLower.toIntOrNull() ?: Int.MAX_VALUE
+
+        val videoNumMatch = Regex("^(mp4|mkv|avi|mov|flv|3gp|wmv|webm|rmvb|mpeg|mpg)(\\d+)$").find(extLower)
+        if (videoNumMatch != null) return videoNumMatch.groupValues[2].toIntOrNull() ?: Int.MAX_VALUE
+
+        val videoUnderscoreMatch = Regex("^(mp4|mkv|avi|mov|flv|3gp|wmv|webm|rmvb|mpeg|mpg)_(\\d+)$").find(extLower)
+        if (videoUnderscoreMatch != null) return videoUnderscoreMatch.groupValues[2].toIntOrNull() ?: Int.MAX_VALUE
+
+        SplitArchiveNameUtils.parseBareNumericDisguisedName(file.name)?.second?.toIntOrNull()?.let { return it }
+        return Int.MAX_VALUE
+    }
+
+    fun getBaseCleanName(file: File): String {
+        val normName = SplitArchiveNameUtils.normalizeArchiveFileName(file.name)
+        val extLower = SplitArchiveNameUtils.getNormalizedExtension(normName)
+        val normNameWithoutExt = SplitArchiveNameUtils.getNormalizedNameWithoutExtension(normName)
+
+        val noDotMatch = SplitArchiveNameUtils.NO_DOT_NUMERIC_EXT_REGEX.find(extLower)
+        if (noDotMatch != null) {
+            val prefix = noDotMatch.groupValues[1].lowercase(Locale.ROOT)
+            return "$normNameWithoutExt.$prefix"
+        }
+
+        return when {
+            extLower.matches(Regex("\\d+")) -> {
+                val idx = normName.lastIndexOf(".")
+                if (idx != -1) normName.substring(0, idx) else normName
+            }
+            extLower.matches(Regex("^(mp4|mkv|avi|mov|flv|3gp|wmv|webm|rmvb|mpeg|mpg)\\d+$")) -> normNameWithoutExt
+            extLower.matches(Regex("^(mp4|mkv|avi|mov|flv|3gp|wmv|webm|rmvb|mpeg|mpg)_\\d+$")) -> normNameWithoutExt
+            else -> {
+                val partMatch = Regex("^(.*?)(?:\\.part|[-_]part)(\\d+).*$", RegexOption.IGNORE_CASE).find(normName)
+                if (partMatch != null) {
+                    partMatch.groupValues[1].ifEmpty { "part" }
+                } else if (extLower.matches(Regex("r\\d+")) || extLower == "rar" || extLower == "rar5") {
+                    normNameWithoutExt
+                } else if (extLower.matches(Regex("z\\d+")) || extLower == "zip" || extLower == "zipx") {
+                    normNameWithoutExt
+                } else if (extLower == "7z" || extLower == "7zip") {
+                    normNameWithoutExt
+                } else {
+                    normName
+                }
+            }
+        }
+    }
+
+    fun findSplitParts(file: File): List<File> {
+        if (file.exists() && file.isFile) {
+            val binaryCheck = SplitArchiveBinaryInspector.inspectSingleFile(file)
+            if (binaryCheck.verdict == SplitArchiveBinaryInspector.BinarySplitVerdict.STANDALONE_COMPLETE) {
+                return listOf(file)
+            }
+        }
+        val parentDir = file.parentFile ?: return emptyList()
+        val dirFiles = parentDir.listFiles()?.filter { it.isFile } ?: emptyList()
+
+        val targetNormExt = SplitArchiveNameUtils.getNormalizedExtension(file)
+        val targetDisguised = SplitArchiveNameUtils.parseBareNumericDisguisedName(file.name)
+        val bareNumericStemLower: String? = when {
+            targetNormExt.matches(Regex("^\\d{3,5}$")) ->
+                SplitArchiveNameUtils.getNormalizedNameWithoutExtension(file).lowercase(Locale.ROOT)
+            targetDisguised != null -> {
+                val detected = FileDetector.detectExtension(file)
+                val isGenuineDeclared = detected != null && FileDetector.isExtensionEquivalent(targetDisguised.third, detected)
+                if (!isGenuineDeclared) targetDisguised.first.lowercase(Locale.ROOT) else null
+            }
+            else -> null
+        }
+
+        val list = dirFiles.filter { f ->
+            if (SplitArchiveNameUtils.matchesSplitFamily(file, f)) return@filter true
+            if (bareNumericStemLower != null) {
+                val candNormExt = SplitArchiveNameUtils.getNormalizedExtension(f)
+                if (candNormExt.matches(Regex("^\\d{3,5}$")) &&
+                    SplitArchiveNameUtils.getNormalizedNameWithoutExtension(f).equals(bareNumericStemLower, ignoreCase = true)
+                ) return@filter true
+                val candDisguised = SplitArchiveNameUtils.parseBareNumericDisguisedName(f.name)
+                if (candDisguised != null && candDisguised.first.equals(bareNumericStemLower, ignoreCase = true)) {
+                    val candDetected = FileDetector.detectExtension(f)
+                    val candIsGenuineDeclared = candDetected != null &&
+                        FileDetector.isExtensionEquivalent(candDisguised.third, candDetected)
+                    if (!candIsGenuineDeclared) return@filter true
+                }
+            }
+            false
+        }
+
+        val sortedSamePrefix = list.sortedWith { f1, f2 ->
+            val seq1 = getSplitSequenceNumber(f1)
+            val seq2 = getSplitSequenceNumber(f2)
+            if (seq1 != seq2) seq1.compareTo(seq2) else f1.name.compareTo(f2.name)
+        }
+
+        val binaryGroup = SplitArchiveBinaryCorrector.resolveBinarySplitGroup(
+            file = file,
+            siblingFiles = dirFiles
+        )
+        if (binaryGroup != null) {
+            when {
+                binaryGroup.orderedParts.size > sortedSamePrefix.size -> return binaryGroup.orderedParts
+                binaryGroup.orderedParts.size == sortedSamePrefix.size && binaryGroup.orderedParts.size >= 2 -> {
+                    val sameOrder = binaryGroup.orderedParts.zip(sortedSamePrefix).all { (a, b) ->
+                        a.absolutePath == b.absolutePath
+                    }
+                    if (!sameOrder) return binaryGroup.orderedParts
+                }
+                sortedSamePrefix.isEmpty() && binaryGroup.orderedParts.isNotEmpty() -> return binaryGroup.orderedParts
+            }
+        }
+
+        if (RarCrossPrefixChainMatcher.isCandidateRarVolumeFileName(file.name)) {
+            val crossChain = RarCrossPrefixChainMatcher.findCrossPrefixRarChain(file, dirFiles, sortedSamePrefix)
+            if (crossChain.size > sortedSamePrefix.size) {
+                return crossChain
+            }
+        }
+
+        return sortedSamePrefix
+    }
+
+    fun findFirstPart(file: File): File {
+        val parts = findSplitParts(file)
+        return parts.firstOrNull() ?: file
+    }
+
+    /**
+     * Merges ordered split parts into [destFile] and returns each part's start byte offset in [destFile].
+     */
+    fun mergeFiles(
+        parts: List<File>,
+        destFile: File,
+        onProgress: ((Float, String) -> Unit)? = null
+    ): List<Long> {
+        val totalBytes = parts.sumOf { it.length() }.coerceAtLeast(1L)
+        var copied = 0L
+        val offsets = ArrayList<Long>(parts.size)
+        val buffer = ByteArray(256 * 1024)
+        destFile.parentFile?.mkdirs()
+
+        BufferedOutputStream(FileOutputStream(destFile), 256 * 1024).use { out ->
+            parts.forEachIndexed { index, part ->
+                offsets.add(copied)
+                onProgress?.invoke(copied.toFloat() / totalBytes, "正在合并分卷 (${index + 1}/${parts.size}): ${part.name}")
+                BufferedInputStream(FileInputStream(part), 256 * 1024).use { ins ->
+                    var read: Int
+                    while (ins.read(buffer).also { read = it } != -1) {
+                        out.write(buffer, 0, read)
+                        copied += read
+                    }
+                }
+            }
+        }
+        onProgress?.invoke(1f, "分卷合并完成")
+        return offsets
+    }
+
+    /**
+     * Rebases merged multi-disk PKWare ZIP EOCD/ZIP64/Central Directory offsets in-place
+     * and converts PK\x07\x08 spanning marker to single-segment PK\x30\x30 (APPNOTE 8.5.3).
+     */
+    fun fixMergedZipSignature(file: File, partOffsets: List<Long> = emptyList()) {
+        if (!file.exists() || file.isDirectory || file.length() < 22L) return
+        try {
+            RandomAccessFile(file, "rw").use { raf ->
+                val length = raf.length()
+                if (length < 22L) return
+
+                fun hasSigAt(offset: Long, b0: Int, b1: Int, b2: Int, b3: Int): Boolean {
+                    if (offset < 0L || offset + 4L > length) return false
+                    val s = ByteArray(4)
+                    raf.seek(offset)
+                    raf.readFully(s)
+                    return (s[0].toInt() and 0xFF) == b0 &&
+                        (s[1].toInt() and 0xFF) == b1 &&
+                        (s[2].toInt() and 0xFF) == b2 &&
+                        (s[3].toInt() and 0xFF) == b3
+                }
+
+                val maxScan = minOf(length, 65557L)
+                val scanStart = length - maxScan
+                val buffer = ByteArray(maxScan.toInt())
+                raf.seek(scanStart)
+                raf.readFully(buffer)
+
+                val eocdPos = findStandardEocdIndex(buffer, scanStart, length)
+                if (eocdPos == -1) return
+                val absoluteEocdPos = scanStart + eocdPos
+
+                val stdThisDisk = readLeU16(buffer, eocdPos + 4)
+                val stdCdDisk = readLeU16(buffer, eocdPos + 6)
+                val stdRecordsOnDisk = readLeU16(buffer, eocdPos + 8)
+                val stdTotalRecords = readLeU16(buffer, eocdPos + 10)
+                val stdCdSize32 = readLeU32(buffer, eocdPos + 12)
+                val stdCdOffset32 = readLeU32(buffer, eocdPos + 16)
+
+                var zip64LocatorPos = -1
+                val expectedLocPos = eocdPos - 20
+                if (expectedLocPos >= 0 &&
+                    buffer[expectedLocPos] == 0x50.toByte() &&
+                    buffer[expectedLocPos + 1] == 0x4B.toByte() &&
+                    buffer[expectedLocPos + 2] == 0x06.toByte() &&
+                    buffer[expectedLocPos + 3] == 0x07.toByte()
+                ) {
+                    zip64LocatorPos = expectedLocPos
+                } else {
+                    for (i in minOf(eocdPos - 20, buffer.size - 20) downTo 0) {
+                        if (buffer[i] == 0x50.toByte() && buffer[i + 1] == 0x4B.toByte() &&
+                            buffer[i + 2] == 0x06.toByte() && buffer[i + 3] == 0x07.toByte()
+                        ) {
+                            zip64LocatorPos = i
+                            break
+                        }
+                    }
+                }
+                val absoluteLocatorPos = if (zip64LocatorPos != -1) scanStart + zip64LocatorPos else -1L
+
+                var absoluteZip64Pos = -1L
+                var locatorDisk = 0L
+                var locatorZip64Offset = -1L
+                var locatorTotalDisks = 1L
+                if (zip64LocatorPos != -1) {
+                    locatorDisk = readLeU32(buffer, zip64LocatorPos + 4)
+                    locatorZip64Offset = readLeI64(buffer, zip64LocatorPos + 8)
+                    locatorTotalDisks = readLeU32(buffer, zip64LocatorPos + 16)
+                    if (locatorZip64Offset in 0L..(length - 56L) &&
+                        hasSigAt(locatorZip64Offset, 0x50, 0x4B, 0x06, 0x06)
+                    ) {
+                        absoluteZip64Pos = locatorZip64Offset
+                    }
+                }
+                if (absoluteZip64Pos == -1L) {
+                    val searchUpper = if (zip64LocatorPos != -1) minOf(zip64LocatorPos - 56, buffer.size - 56) else minOf(eocdPos - 56, buffer.size - 56)
+                    for (i in searchUpper downTo 0) {
+                        if (buffer[i] == 0x50.toByte() && buffer[i + 1] == 0x4B.toByte() &&
+                            buffer[i + 2] == 0x06.toByte() && buffer[i + 3] == 0x06.toByte()
+                        ) {
+                            absoluteZip64Pos = scanStart + i
+                            break
+                        }
+                    }
+                }
+
+                var zip64ThisDisk = 0L
+                var zip64CdDisk = 0L
+                var zip64EntriesOnDisk = 0L
+                var zip64TotalEntries = 0L
+                var zip64CdSize = 0L
+                var zip64OldCdOffset = -1L
+                val hasZip64Eocd = absoluteZip64Pos != -1L && absoluteZip64Pos + 56L <= length
+                if (hasZip64Eocd) {
+                    val z64 = ByteArray(56)
+                    raf.seek(absoluteZip64Pos)
+                    raf.readFully(z64)
+                    zip64ThisDisk = readLeU32(z64, 16)
+                    zip64CdDisk = readLeU32(z64, 20)
+                    zip64EntriesOnDisk = readLeI64(z64, 24)
+                    zip64TotalEntries = readLeI64(z64, 32)
+                    zip64CdSize = readLeI64(z64, 40)
+                    zip64OldCdOffset = readLeI64(z64, 48)
+                }
+
+                val effectiveThisDisk = if (hasZip64Eocd && stdThisDisk == 0xFFFF) zip64ThisDisk else stdThisDisk.toLong()
+                val effectiveCdDisk = if (hasZip64Eocd && stdCdDisk == 0xFFFF) zip64CdDisk else stdCdDisk.toLong()
+                val effectiveCdSize = if (hasZip64Eocd && (stdCdSize32 == 0xFFFFFFFFL || zip64CdSize > 0L)) zip64CdSize else stdCdSize32
+                val effectiveOldCdOffset = if (hasZip64Eocd && (stdCdOffset32 == 0xFFFFFFFFL || zip64OldCdOffset >= 0L)) zip64OldCdOffset else stdCdOffset32
+                val effectiveTotalEntries = if (hasZip64Eocd && (stdTotalRecords == 0xFFFF || zip64TotalEntries > 0L)) zip64TotalEntries else stdTotalRecords.toLong()
+
+                val locatorAlreadyValid = (absoluteLocatorPos == -1L) || (
+                    locatorDisk == 0L && locatorTotalDisks <= 1L && hasZip64Eocd && locatorZip64Offset == absoluteZip64Pos
+                )
+                val diskNumbersAlreadyZero = effectiveThisDisk == 0L && effectiveCdDisk == 0L &&
+                    (!hasZip64Eocd || (zip64ThisDisk == 0L && zip64CdDisk == 0L && zip64EntriesOnDisk == zip64TotalEntries)) &&
+                    (stdThisDisk == 0 || stdThisDisk == 0xFFFF) &&
+                    (stdCdDisk == 0 || stdCdDisk == 0xFFFF) &&
+                    (stdRecordsOnDisk == stdTotalRecords)
+
+                if (diskNumbersAlreadyZero && locatorAlreadyValid &&
+                    effectiveOldCdOffset in 0L until length &&
+                    hasSigAt(effectiveOldCdOffset, 0x50, 0x4B, 0x01, 0x02)
+                ) {
+                    if (hasSigAt(0L, 0x50, 0x4B, 0x07, 0x08)) {
+                        raf.seek(0L)
+                        raf.write(byteArrayOf(0x50, 0x4B, 0x30, 0x30))
+                    }
+                    return
+                }
+
+                val cdEndAnchor = if (hasZip64Eocd) absoluteZip64Pos else absoluteEocdPos
+                val computedCdOffset = cdEndAnchor - effectiveCdSize
+                val actualCdOffset = when {
+                    computedCdOffset in 0L until cdEndAnchor && hasSigAt(computedCdOffset, 0x50, 0x4B, 0x01, 0x02) -> computedCdOffset
+                    effectiveOldCdOffset in 0L until cdEndAnchor && hasSigAt(effectiveOldCdOffset, 0x50, 0x4B, 0x01, 0x02) -> effectiveOldCdOffset
+                    else -> -1L
+                }
+                val cdShift = if (actualCdOffset >= 0L && effectiveOldCdOffset >= 0L) effectiveOldCdOffset - actualCdOffset else 0L
+
+                raf.seek(absoluteEocdPos + 4)
+                raf.write(byteArrayOf(0, 0, 0, 0))
+                val patchedStdRecords = if (effectiveTotalEntries >= 0xFFFFL) 0xFFFF else effectiveTotalEntries.toInt()
+                raf.seek(absoluteEocdPos + 8)
+                raf.write(patchedStdRecords and 0xFF)
+                raf.write((patchedStdRecords shr 8) and 0xFF)
+                if (actualCdOffset >= 0L) {
+                    val stdCdOffsetToWrite = if (actualCdOffset >= 0xFFFFFFFFL || (hasZip64Eocd && stdCdOffset32 == 0xFFFFFFFFL)) 0xFFFFFFFFL else actualCdOffset
+                    writeRafLeU32(raf, absoluteEocdPos + 16, stdCdOffsetToWrite)
+                }
+
+                if (hasZip64Eocd) {
+                    writeRafLeU32(raf, absoluteZip64Pos + 16, 0L)
+                    writeRafLeU32(raf, absoluteZip64Pos + 20, 0L)
+                    writeRafLeI64(raf, absoluteZip64Pos + 24, zip64TotalEntries)
+                    if (actualCdOffset >= 0L) writeRafLeI64(raf, absoluteZip64Pos + 48, actualCdOffset)
+                }
+
+                if (absoluteLocatorPos != -1L) {
+                    writeRafLeU32(raf, absoluteLocatorPos + 4, 0L)
+                    if (hasZip64Eocd) writeRafLeI64(raf, absoluteLocatorPos + 8, absoluteZip64Pos)
+                    writeRafLeU32(raf, absoluteLocatorPos + 16, 1L)
+                }
+
+                if (actualCdOffset in 0L until length) {
+                    val totalEntriesInt = if (effectiveTotalEntries in 1L..Int.MAX_VALUE.toLong()) effectiveTotalEntries.toInt() else -1
+                    patchCentralDirectoryHeaders(raf, actualCdOffset, effectiveCdSize, totalEntriesInt, partOffsets, cdShift)
+                }
+
+                // APPNOTE 8.5.3: Replace leading PK\x07\x08 multi-disk marker with single-segment PK\x30\x30
+                if (hasSigAt(0L, 0x50, 0x4B, 0x07, 0x08)) {
+                    raf.seek(0L)
+                    raf.write(byteArrayOf(0x50, 0x4B, 0x30, 0x30))
+                }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun patchCentralDirectoryHeaders(
+        raf: RandomAccessFile,
+        cdOffset: Long,
+        cdSize: Long,
+        totalEntries: Int,
+        partOffsets: List<Long>,
+        cdShift: Long
+    ) {
+        val fileSize = raf.length()
+        val actualCdSize = if (cdSize > 0L) minOf(cdSize, fileSize - cdOffset) else (fileSize - cdOffset)
+        if (actualCdSize <= 0L) return
+
+        fun isLfhAt(offset: Long): Boolean {
+            if (offset !in 0L..(fileSize - 4L)) return false
+            val h = ByteArray(4)
+            raf.seek(offset)
+            raf.readFully(h)
+            return h[0] == 0x50.toByte() && h[1] == 0x4B.toByte() && h[2] == 0x03.toByte() && h[3] == 0x04.toByte()
+        }
+
+        fun resolveValidLfhOffset(oldOffset: Long, diskStart: Int): Long? {
+            if (isLfhAt(oldOffset)) return oldOffset
+            if (cdShift != 0L && isLfhAt(oldOffset - cdShift)) return oldOffset - cdShift
+            if (partOffsets.isNotEmpty()) {
+                if (diskStart in partOffsets.indices) {
+                    val cand = partOffsets[diskStart] + oldOffset
+                    if (isLfhAt(cand)) return cand
+                }
+                for (pOff in partOffsets) {
+                    val cand = pOff + oldOffset
+                    if (isLfhAt(cand)) return cand
+                }
+            }
+            return null
+        }
+
+        var cursor = cdOffset
+        val cdEnd = cdOffset + actualCdSize
+        var count = 0
+        val hdr = ByteArray(46)
+        while (cursor + 46L <= cdEnd && (totalEntries < 0 || count < totalEntries)) {
+            raf.seek(cursor)
+            raf.readFully(hdr)
+            if (hdr[0] != 0x50.toByte() || hdr[1] != 0x4B.toByte() ||
+                hdr[2] != 0x01.toByte() || hdr[3] != 0x02.toByte()
+            ) break
+
+            val nameLen = readLeU16(hdr, 28)
+            val extraLen = readLeU16(hdr, 30)
+            val commentLen = readLeU16(hdr, 32)
+            val diskStart16 = readLeU16(hdr, 34)
+            val lfhOff32 = readLeU32(hdr, 42)
+            val resolved = resolveValidLfhOffset(lfhOff32, diskStart16)
+
+            // Zero diskStart in standard CD header
+            if (diskStart16 != 0 && diskStart16 != 0xFFFF) {
+                raf.seek(cursor + 34)
+                raf.write(0)
+                raf.write(0)
+            }
+            if (resolved != null && resolved < 0xFFFFFFFFL && lfhOff32 != resolved) {
+                writeRafLeU32(raf, cursor + 42, resolved)
+            }
+            cursor += 46L + nameLen + extraLen + commentLen
+            count++
+        }
+    }
+
+    /**
+     * Extracts single, split (including modified-suffix zero-rename PKWare ZIP/7z/RAR splits),
+     * or disguised polyglot archives into [destDir].
+     */
+    fun extractArchive(
+        archiveFile: File,
+        destDir: File,
+        password: String = "",
+        codePage: Int = 0,
+        onProgress: ((Float, String) -> Unit)? = null
+    ) {
+        require(archiveFile.exists() && archiveFile.isFile) { "压缩包不存在: ${archiveFile.name}" }
+        if (!destDir.exists()) destDir.mkdirs()
+
+        // 1. Check split archive topology
+        val parts = findSplitParts(archiveFile)
+        val isMultiPart = parts.size > 1
+        val firstPart = parts.firstOrNull() ?: archiveFile
+
+        val detectedFormat = detectEffectiveArchiveFormat(firstPart, parts)
+
+        // 2. Native multi-volume RAR (RAR4/RAR5): pass directly to UnRAR if filenames are native,
+        //    or copy/link to clean temp naming if suffixes were modified, or merge if byte-sliced.
+        if (detectedFormat == "rar") {
+            extractRarArchive(firstPart, parts, destDir, password, onProgress)
+            return
+        }
+
+        // 3. Multi-part ZIP or 7z/other split archive:
+        if (isMultiPart) {
+            val isZipFamily = detectedFormat == "zip"
+            val tempMerged = File(destDir, ".angitq_merge_${System.currentTimeMillis()}.${if (isZipFamily) "zip" else detectedFormat}")
+            try {
+                val offsets = mergeFiles(parts, tempMerged) { p, msg ->
+                    onProgress?.invoke(p * 0.45f, msg)
+                }
+                if (isZipFamily) {
+                    fixMergedZipSignature(tempMerged, offsets)
+                }
+                extractSingleArchiveFile(
+                    file = tempMerged,
+                    format = detectedFormat,
+                    destDir = destDir,
+                    password = password,
+                    codePage = codePage,
+                    embeddedOffset = 0L
+                ) { p, msg ->
+                    onProgress?.invoke(0.45f + p * 0.55f, msg)
+                }
+            } finally {
+                if (tempMerged.exists()) tempMerged.delete()
+            }
+            return
+        }
+
+        // 4. Check for disguised/polyglot embedded archive (e.g., MP4/PNG/JPG + appended ZIP/7z/RAR)
+        val embedded = DisguisedArchiveDetector.detectEmbeddedArchive(archiveFile)
+        if (embedded != null && embedded.offset > 0L) {
+            if (embedded.format == "rar") {
+                extractRarDirect(archiveFile, destDir, password, embedded.offset, onProgress)
+                return
+            }
+            val sliced = File(destDir, ".angitq_slice_${System.currentTimeMillis()}.${embedded.format}")
+            try {
+                sliceFileFromOffset(archiveFile, embedded.offset, sliced)
+                if (embedded.format == "zip") {
+                    fixMergedZipSignature(sliced)
+                }
+                extractSingleArchiveFile(sliced, embedded.format, destDir, password, codePage, 0L, onProgress)
+            } finally {
+                if (sliced.exists()) sliced.delete()
+            }
+            return
+        }
+
+        // 5. Standard single-file archive
+        extractSingleArchiveFile(archiveFile, detectedFormat, destDir, password, codePage, 0L, onProgress)
+    }
+
+    private fun extractRarArchive(
+        firstPart: File,
+        parts: List<File>,
+        destDir: File,
+        password: String,
+        onProgress: ((Float, String) -> Unit)?
+    ) {
+        if (!NativeArchiveBridge.isNativeLoaded) {
+            throw IllegalStateException("解压 RAR 需要原生引擎 unrar-jni.dll，请使用 Windows 完整构建包或执行 build-windows.bat 编译 DLL。")
+        }
+
+        // Check if byte-sliced RAR (only part 1 has RAR magic, other parts do not)
+        val isByteSliced = parts.size > 1 && parts.drop(1).all { FileDetector.detectExtension(it) != "rar" }
+        if (isByteSliced) {
+            val tempMerged = File(destDir, ".angitq_rar_merge_${System.currentTimeMillis()}.rar")
+            try {
+                mergeFiles(parts, tempMerged) { p, msg -> onProgress?.invoke(p * 0.45f, msg) }
+                extractRarDirect(tempMerged, destDir, password, 0L) { p, msg -> onProgress?.invoke(0.45f + p * 0.55f, msg) }
+            } finally {
+                if (tempMerged.exists()) tempMerged.delete()
+            }
+            return
+        }
+
+        // Native multi-volume RAR: check if filenames are canonical (same stem .partN.rar or .rar/.r00)
+        val needsStaging = parts.size > 1 && parts.any {
+            val norm = SplitArchiveNameUtils.normalizeArchiveFileName(it.name)
+            norm != it.name || getBaseCleanName(it).lowercase(Locale.ROOT) != getBaseCleanName(firstPart).lowercase(Locale.ROOT)
+        }
+        if (needsStaging) {
+            val stageDir = File(destDir, ".angitq_rar_stage_${System.currentTimeMillis()}").apply { mkdirs() }
+            try {
+                val stagedParts = parts.mapIndexed { idx, part ->
+                    val target = File(stageDir, "archive.part${idx + 1}.rar")
+                    part.copyTo(target, overwrite = true)
+                    target
+                }
+                extractRarDirect(stagedParts.first(), destDir, password, 0L, onProgress)
+            } finally {
+                stageDir.deleteRecursively()
+            }
+        } else {
+            extractRarDirect(firstPart, destDir, password, 0L, onProgress)
+        }
+    }
+
+    private fun extractRarDirect(
+        rarFile: File,
+        destDir: File,
+        password: String,
+        startOffset: Long,
+        onProgress: ((Float, String) -> Unit)?
+    ) {
+        if (!NativeArchiveBridge.isNativeLoaded) {
+            throw IllegalStateException("未加载原生 UnRAR 引擎 (unrar-jni.dll)")
+        }
+        val code = NativeArchiveBridge.extractRarNativeWithCode(
+            archivePath = rarFile.absolutePath,
+            destDir = destDir.absolutePath,
+            password = password,
+            startOffset = startOffset,
+            onProgress = onProgress
+        )
+        if (code != 0) {
+            val reason = when (code) {
+                24, 22 -> "RAR 密码错误或需要密码"
+                12, 13 -> "压缩包数据校验失败（可能损坏或分卷缺失）"
+                15 -> "无法打开 RAR 文件或分卷缺失"
+                else -> "UnRAR 解压失败 (错误码: $code)"
+            }
+            throw IllegalStateException(reason)
+        }
+    }
+
+    private fun extractSingleArchiveFile(
+        file: File,
+        format: String,
+        destDir: File,
+        password: String,
+        codePage: Int,
+        embeddedOffset: Long,
+        onProgress: ((Float, String) -> Unit)?
+    ) {
+        if (format == "zip") {
+            extractZipWithFallback(file, destDir, password, codePage, onProgress)
+            return
+        }
+        if (NativeArchiveBridge.isNativeLoaded) {
+            val ok = NativeArchiveBridge.decompressNativeWithCodePage(
+                libPath = NativeArchiveBridge.loadedLibraryPath,
+                archivePath = file.absolutePath,
+                destDir = destDir.absolutePath,
+                password = password,
+                formatName = format,
+                codePage = codePage,
+                onProgress = onProgress
+            )
+            if (!ok) throw IllegalStateException("原生 7-Zip 引擎解压失败")
+        } else {
+            throw IllegalStateException("格式 .$format 需要原生引擎 unrar-jni.dll（当前仅纯 JVM ZIP 引擎可用）")
+        }
+    }
+
+    private fun extractZipWithFallback(
+        zipFile: File,
+        destDir: File,
+        password: String,
+        codePage: Int,
+        onProgress: ((Float, String) -> Unit)?
+    ) {
+        // Prefer Zip4j 2.12.0 (handles UTF-8, GB18030, AES-256, ZipCrypto, ZIP64 cleanly on all platforms)
+        val charset: Charset = when (codePage) {
+            936, 54936 -> runCatching { Charset.forName("GB18030") }.getOrDefault(Charsets.UTF_8)
+            950 -> runCatching { Charset.forName("Big5") }.getOrDefault(Charsets.UTF_8)
+            932 -> runCatching { Charset.forName("Shift_JIS") }.getOrDefault(Charsets.UTF_8)
+            else -> detectBestZipCharset(zipFile)
+        }
+        try {
+            val zf = if (password.isNotEmpty()) ZipFile(zipFile, password.toCharArray()) else ZipFile(zipFile)
+            zf.charset = charset
+            val headers = zf.fileHeaders
+            val total = headers.size.coerceAtLeast(1)
+            headers.forEachIndexed { idx, header ->
+                onProgress?.invoke(idx.toFloat() / total, "正在提取: ${header.fileName}")
+                zf.extractFile(header, destDir.absolutePath)
+            }
+            onProgress?.invoke(1f, "ZIP 解压完成")
+            return
+        } catch (e: ZipException) {
+            if (e.type == ZipException.Type.WRONG_PASSWORD) {
+                throw IllegalStateException("ZIP 密码错误或需要密码")
+            }
+            // Fallback to native 7-Zip engine if loaded (handles Deflate64 / LZMA / BZip2-in-ZIP)
+            if (NativeArchiveBridge.isNativeLoaded) {
+                NativeArchiveBridge.decompressNativeWithCodePage(
+                    libPath = NativeArchiveBridge.loadedLibraryPath,
+                    archivePath = zipFile.absolutePath,
+                    destDir = destDir.absolutePath,
+                    password = password,
+                    formatName = "zip",
+                    codePage = codePage,
+                    onProgress = onProgress
+                )
+                return
+            }
+            throw e
+        }
+    }
+
+    /**
+     * Compresses [sourceFiles] into [destFile] supporting 7z/zip/tar/gz/bz2/xz/wim, password,
+     * compression level (0-9), and split volume size in bytes.
+     */
+    fun compressArchive(
+        sourceFiles: List<File>,
+        destFile: File,
+        format: String = "7z",
+        password: String = "",
+        level: Int = 5,
+        solid: Boolean = true,
+        volumeSizeBytes: Long = 0L,
+        methodAlgo: String = "LZMA2",
+        onProgress: ((Float, String) -> Unit)? = null
+    ) {
+        require(sourceFiles.isNotEmpty()) { "请至少选择一个文件或文件夹" }
+        val fmt = format.lowercase(Locale.ROOT).trimStart('.')
+        destFile.parentFile?.mkdirs()
+
+        // Pure-JVM Zip4j path for ZIP when native DLL isn't loaded OR when user wants standard PKWare ZIP split (.z01+.zip)
+        if (fmt == "zip" && (!NativeArchiveBridge.isNativeLoaded || volumeSizeBytes >= 65536L)) {
+            val zf = if (password.isNotEmpty()) ZipFile(destFile, password.toCharArray()) else ZipFile(destFile)
+            zf.charset = Charsets.UTF_8
+            val params = ZipParameters().apply {
+                compressionLevel = when {
+                    level <= 2 -> CompressionLevel.FASTEST
+                    level <= 4 -> CompressionLevel.FAST
+                    level <= 6 -> CompressionLevel.NORMAL
+                    else -> CompressionLevel.MAXIMUM
+                }
+                if (password.isNotEmpty()) {
+                    isEncryptFiles = true
+                    encryptionMethod = EncryptionMethod.AES
+                    aesKeyStrength = AesKeyStrength.KEY_STRENGTH_256
+                }
+            }
+
+            if (volumeSizeBytes >= 65536L) {
+                val filesOnly = mutableListOf<File>()
+                sourceFiles.forEach { f ->
+                    if (f.isFile) filesOnly.add(f) else f.walkTopDown().filter { it.isFile }.forEach { filesOnly.add(it) }
+                }
+                onProgress?.invoke(0.15f, "正在创建 PKWare ZIP 分卷...")
+                zf.createSplitZipFile(filesOnly, params, true, volumeSizeBytes)
+                onProgress?.invoke(1f, "ZIP 分卷压缩完成")
+            } else {
+                sourceFiles.forEachIndexed { idx, src ->
+                    onProgress?.invoke(idx.toFloat() / sourceFiles.size, "正在压缩: ${src.name}")
+                    if (src.isDirectory) zf.addFolder(src, params) else zf.addFile(src, params)
+                }
+                onProgress?.invoke(1f, "ZIP 压缩完成")
+            }
+            return
+        }
+
+        if (!NativeArchiveBridge.isNativeLoaded) {
+            throw IllegalStateException("压缩 .$fmt 格式需要原生引擎 unrar-jni.dll（未加载时仅支持 .zip 压缩）")
+        }
+
+        val ok = NativeArchiveBridge.compressNative(
+            libPath = NativeArchiveBridge.loadedLibraryPath,
+            sourcePaths = sourceFiles.map { it.absolutePath }.toTypedArray(),
+            destPath = destFile.absolutePath,
+            password = password,
+            level = level,
+            dictSize = 0,
+            solid = solid,
+            formatName = fmt,
+            volumeSize = volumeSizeBytes,
+            methodAlgo = methodAlgo,
+            onProgress = onProgress
+        )
+        if (!ok) throw IllegalStateException("原生压缩引擎执行失败")
+    }
+
+    /**
+     * Lists entries inside an archive for preview.
+     */
+    fun listArchiveEntries(
+        archiveFile: File,
+        password: String = "",
+        codePage: Int = 0
+    ): List<ArchivePreviewEntry> {
+        val parts = findSplitParts(archiveFile)
+        val first = parts.firstOrNull() ?: archiveFile
+        val fmt = detectEffectiveArchiveFormat(first, parts)
+
+        if (fmt == "rar" && NativeArchiveBridge.isNativeLoaded) {
+            val offset = DisguisedArchiveDetector.detectEmbeddedArchive(first)?.offset ?: 0L
+            return NativeArchiveBridge.listRarEntriesNativeAt(first.absolutePath, password, offset)
+        }
+        if (fmt == "zip" && parts.size <= 1) {
+            return try {
+                val zf = if (password.isNotEmpty()) ZipFile(first, password.toCharArray()) else ZipFile(first)
+                zf.charset = detectBestZipCharset(first)
+                zf.fileHeaders.map { h ->
+                    ArchivePreviewEntry(h.fileName, h.uncompressedSize, h.isDirectory)
+                }
+            } catch (_: Throwable) {
+                if (NativeArchiveBridge.isNativeLoaded) {
+                    NativeArchiveBridge.listArchiveEntriesNativeWithCodePage(
+                        NativeArchiveBridge.loadedLibraryPath, first.absolutePath, password, "zip", codePage
+                    )
+                } else emptyList()
+            }
+        }
+        if (NativeArchiveBridge.isNativeLoaded) {
+            return NativeArchiveBridge.listArchiveEntriesNativeWithCodePage(
+                NativeArchiveBridge.loadedLibraryPath, first.absolutePath, password, fmt, codePage
+            )
+        }
+        return emptyList()
+    }
+
+    /**
+     * Builds a smart true/false split & magic-byte filename correction plan for a batch of files.
+     */
+    fun planBatchCorrection(files: List<File>): List<RenamePlanItem> {
+        val fileOnly = files.filter { it.isFile }
+        val map = FileDetector.resolveBatchCorrectedFileNames(fileOnly)
+        return fileOnly.mapNotNull { file ->
+            val target = map[file.absolutePath] ?: return@mapNotNull null
+            if (target == file.name) return@mapNotNull null
+            val inspection = SplitArchiveBinaryInspector.inspectSingleFile(file)
+            val reason = inspection.correctionSummary.orEmpty().ifBlank { "文件头魔数/分卷结构自动纠错" }
+            RenamePlanItem(file, target, reason)
+        }
+    }
+
+    /**
+     * Executes a batch rename plan safely using a two-phase temporary rename to prevent target collisions.
+     */
+    fun applyBatchRenamePlan(items: List<RenamePlanItem>): Int {
+        if (items.isEmpty()) return 0
+        val tempPairs = mutableListOf<Pair<File, File>>()
+        val stamp = System.currentTimeMillis()
+        items.forEachIndexed { idx, item ->
+            val parent = item.sourceFile.parentFile ?: return@forEachIndexed
+            val tmp = File(parent, ".angitq_rename_${stamp}_${idx}_${item.sourceFile.name}")
+            if (item.sourceFile.renameTo(tmp)) {
+                tempPairs.add(tmp to File(parent, item.targetName))
+            }
+        }
+        var renamedCount = 0
+        for ((tmp, finalTarget) in tempPairs) {
+            val dest = if (finalTarget.exists()) deduplicateTarget(finalTarget) else finalTarget
+            if (tmp.renameTo(dest)) {
+                renamedCount++
+            }
+        }
+        return renamedCount
+    }
+
+    private fun deduplicateTarget(target: File): File {
+        val parent = target.parentFile ?: return target
+        val base = target.nameWithoutExtension
+        val ext = target.extension
+        val dotExt = if (ext.isNotEmpty()) ".$ext" else ""
+        var n = 1
+        while (true) {
+            val cand = File(parent, "${base}_$n$dotExt")
+            if (!cand.exists()) return cand
+            n++
+        }
+    }
+
+    fun sliceFileFromOffset(source: File, startOffset: Long, dest: File) {
+        RandomAccessFile(source, "r").use { raf ->
+            raf.seek(startOffset)
+            BufferedOutputStream(FileOutputStream(dest), 256 * 1024).use { out ->
+                val buf = ByteArray(256 * 1024)
+                var read: Int
+                while (raf.read(buf).also { read = it } != -1) {
+                    out.write(buf, 0, read)
+                }
+            }
+        }
+    }
+
+    private fun detectEffectiveArchiveFormat(firstPart: File, parts: List<File>): String {
+        val magic = FileDetector.detectExtension(firstPart)
+        if (magic != null && FileDetector.isDetectedArchiveExtension(magic)) return magic
+        if (parts.size > 1) {
+            // Check last part for PKWare ZIP EOCD
+            val last = parts.last()
+            if (getZipDiskInfo(last) != null) return "zip"
+        }
+        val norm = SplitArchiveNameUtils.normalizeArchiveFileName(firstPart.name).lowercase(Locale.ROOT)
+        return when {
+            norm.contains(".7z") -> "7z"
+            norm.contains(".rar") || norm.matches(Regex(".*\\.r\\d+$")) -> "rar"
+            norm.contains(".zip") || norm.matches(Regex(".*\\.z\\d+$")) -> "zip"
+            norm.endsWith(".tar.gz") || norm.endsWith(".tgz") -> "gz"
+            norm.endsWith(".tar.bz2") || norm.endsWith(".tbz2") -> "bz2"
+            norm.endsWith(".tar.xz") || norm.endsWith(".txz") -> "xz"
+            else -> SplitArchiveNameUtils.getNormalizedExtension(norm).ifEmpty { "7z" }
+        }
+    }
+
+    private fun detectBestZipCharset(zipFile: File): Charset {
+        return try {
+            val zf = ZipFile(zipFile)
+            zf.charset = Charsets.UTF_8
+            val hasNonUtf8 = zf.fileHeaders.any { !it.isFileNameUTF8Encoded }
+            if (hasNonUtf8) Charset.forName("GB18030") else Charsets.UTF_8
+        } catch (_: Throwable) {
+            Charsets.UTF_8
+        }
+    }
+
+    private fun findStandardEocdIndex(buffer: ByteArray, scanStart: Long, fileLen: Long): Int {
+        for (i in buffer.size - 22 downTo 0) {
+            if (buffer[i] == 0x50.toByte() && buffer[i + 1] == 0x4B.toByte() &&
+                buffer[i + 2] == 0x05.toByte() && buffer[i + 3] == 0x06.toByte()
+            ) {
+                val commentLen = readLeU16(buffer, i + 20)
+                if (scanStart + i + 22L + commentLen == fileLen) return i
+            }
+        }
+        return -1
+    }
+
+    private fun readLeU16(b: ByteArray, off: Int): Int =
+        (b[off].toInt() and 0xFF) or ((b[off + 1].toInt() and 0xFF) shl 8)
+
+    private fun readLeU32(b: ByteArray, off: Int): Long =
+        (b[off].toLong() and 0xFFL) or
+            ((b[off + 1].toLong() and 0xFFL) shl 8) or
+            ((b[off + 2].toLong() and 0xFFL) shl 16) or
+            ((b[off + 3].toLong() and 0xFFL) shl 24)
+
+    private fun readLeI64(b: ByteArray, off: Int): Long {
+        var v = 0L
+        for (k in 0..7) v = v or ((b[off + k].toLong() and 0xFFL) shl (k * 8))
+        return v
+    }
+
+    private fun writeRafLeU32(raf: RandomAccessFile, pos: Long, value: Long) {
+        raf.seek(pos)
+        raf.write((value and 0xFF).toInt())
+        raf.write(((value shr 8) and 0xFF).toInt())
+        raf.write(((value shr 16) and 0xFF).toInt())
+        raf.write(((value shr 24) and 0xFF).toInt())
+    }
+
+    private fun writeRafLeI64(raf: RandomAccessFile, pos: Long, value: Long) {
+        raf.seek(pos)
+        for (k in 0..7) raf.write(((value shr (k * 8)) and 0xFF).toInt())
+    }
+}
