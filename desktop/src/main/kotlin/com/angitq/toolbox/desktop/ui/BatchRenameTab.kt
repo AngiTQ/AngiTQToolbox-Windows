@@ -5,6 +5,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -32,6 +33,7 @@ fun BatchRenameTab(
 ) {
     val scope = rememberCoroutineScope()
     var files by remember { mutableStateOf<List<File>>(emptyList()) }
+    var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
     var template by remember { mutableStateOf("{name}") }
     var findText by remember { mutableStateOf("") }
     var replaceText by remember { mutableStateOf("") }
@@ -51,6 +53,7 @@ fun BatchRenameTab(
             }
             if (expanded.isNotEmpty()) {
                 files = (files + expanded).distinctBy { it.absolutePath }
+                selectedPaths = selectedPaths + expanded.map { it.absolutePath }
             }
             onConsumeDropped()
         }
@@ -69,9 +72,11 @@ fun BatchRenameTab(
         )
     }
 
-    val previews = remember(files, rule) { BatchRenameEngine.preview(files, rule) }
-    val changedCount = remember(previews) { previews.count { it.changed && it.conflictWarning == null } }
-    val conflictCount = remember(previews) { previews.count { it.conflictWarning != null } }
+    val selectedFiles = remember(files, selectedPaths) { files.filter { it.absolutePath in selectedPaths } }
+    val selectedPreviews = remember(selectedFiles, rule) { BatchRenameEngine.preview(selectedFiles, rule) }
+    val previewByPath = remember(selectedPreviews) { selectedPreviews.associateBy { it.source.absolutePath } }
+    val changedCount = remember(selectedPreviews) { selectedPreviews.count { it.changed && it.conflictWarning == null } }
+    val conflictCount = remember(selectedPreviews) { selectedPreviews.count { it.conflictWarning != null } }
 
     Column(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -87,6 +92,7 @@ fun BatchRenameTab(
                         val picked = DesktopHelpers.pickMultipleFiles("选择要批量重命名的文件", allowDirectories = true)
                         if (picked.isNotEmpty()) {
                             files = (files + picked).distinctBy { it.absolutePath }
+                            selectedPaths = selectedPaths + picked.map { it.absolutePath }
                         }
                     }) {
                         Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
@@ -97,9 +103,10 @@ fun BatchRenameTab(
                         val dir = DesktopHelpers.pickDirectory("导入整个文件夹内文件") ?: return@OutlinedButton
                         val children = dir.listFiles()?.toList().orEmpty().sortedBy { it.name.lowercase() }
                         files = (files + children).distinctBy { it.absolutePath }
+                        selectedPaths = selectedPaths + children.map { it.absolutePath }
                     }) { Text("导入文件夹") }
                     if (files.isNotEmpty()) {
-                        TextButton(onClick = { files = emptyList() }) { Text("清空列表") }
+                        TextButton(onClick = { files = emptyList(); selectedPaths = emptySet() }) { Text("清空列表") }
                     }
                 }
 
@@ -188,6 +195,7 @@ fun BatchRenameTab(
                                     val undone = withContext(Dispatchers.IO) { BatchRenameEngine.undo(lastBatch) }
                                     val restoredFiles = lastBatch.map { File(it.originalPath) }.filter { it.exists() }
                                     files = restoredFiles
+                                    selectedPaths = restoredFiles.map { it.absolutePath }.toSet()
                                     lastBatch = emptyList()
                                     isRunning = false
                                     onShowMessage("已撤销上次批量重命名（恢复 $undone 个文件）")
@@ -204,10 +212,11 @@ fun BatchRenameTab(
                         onClick = {
                             scope.launch {
                                 isRunning = true
-                                val done = withContext(Dispatchers.IO) { BatchRenameEngine.execute(previews) }
+                                val done = withContext(Dispatchers.IO) { BatchRenameEngine.execute(selectedPreviews) }
                                 lastBatch = done
                                 val mapped = done.associate { it.originalPath to File(it.newPath) }
                                 files = files.map { mapped[it.absolutePath] ?: it }
+                                selectedPaths = selectedPaths.map { mapped[it]?.absolutePath ?: it }.toSet()
                                 isRunning = false
                                 onShowMessage("批量重命名完成：成功重命名 ${done.size} 个项目")
                             }
@@ -226,15 +235,44 @@ fun BatchRenameTab(
             Column(Modifier.fillMaxSize().padding(12.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text("实时预览（共 ${files.size} 项，待变更 $changedCount 项）", fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    if (files.isNotEmpty()) {
+                        val allChecked = selectedPaths.size == files.size
+                        val someChecked = selectedPaths.isNotEmpty() && !allChecked
+                        TriStateCheckbox(
+                            state = when {
+                                allChecked -> ToggleableState.On
+                                someChecked -> ToggleableState.Indeterminate
+                                else -> ToggleableState.Off
+                            },
+                            onClick = {
+                                selectedPaths = if (allChecked) emptySet() else files.map { it.absolutePath }.toSet()
+                            },
+                            modifier = Modifier.size(28.dp)
+                        )
+                        TextButton(
+                            onClick = { selectedPaths = if (allChecked) emptySet() else files.map { it.absolutePath }.toSet() },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                        ) { Text(if (allChecked) "取消全选" else "全选", fontSize = 12.sp) }
+                        TextButton(
+                            onClick = { selectedPaths = files.map { it.absolutePath }.toSet() - selectedPaths },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                        ) { Text("反选", fontSize = 12.sp) }
+                    }
+                    Text(
+                        "实时预览（已勾选 ${selectedFiles.size}/${files.size} 项，待变更 $changedCount 项）",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        modifier = Modifier.weight(1f)
+                    )
                     if (conflictCount > 0) {
                         Text("发现 $conflictCount 处命名冲突，请先调整规则", color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 HorizontalDivider()
-                if (previews.isEmpty()) {
+                if (files.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text("拖入文件或点击上方“添加文件”开始批量重命名", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -244,42 +282,61 @@ fun BatchRenameTab(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .keyboardListScroll(listState, scope, previews.size, listFocus)
+                            .keyboardListScroll(listState, scope, files.size, listFocus)
                     ) {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize().padding(end = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        items(previews, key = { it.source.absolutePath }) { p ->
+                        items(files, key = { it.absolutePath }) { f ->
+                            val isChecked = f.absolutePath in selectedPaths
+                            val p = previewByPath[f.absolutePath]
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 color = when {
-                                    p.conflictWarning != null -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
-                                    p.changed -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                    !isChecked -> Color.Transparent
+                                    p?.conflictWarning != null -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
+                                    p?.changed == true -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
                                     else -> Color.Transparent
                                 }
                             ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(p.source.name, fontSize = 12.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Checkbox(
+                                        checked = isChecked,
+                                        onCheckedChange = { c ->
+                                            selectedPaths = if (c) selectedPaths + f.absolutePath else selectedPaths - f.absolutePath
+                                        },
+                                        modifier = Modifier.size(30.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(f.name, fontSize = 12.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Icon(Icons.Default.ArrowForward, null, modifier = Modifier.size(14.dp).padding(horizontal = 2.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text(
-                                        p.targetName,
+                                        if (isChecked) (p?.targetName ?: f.name) else "（未勾选，保持不变）",
                                         fontSize = 12.sp,
-                                        fontWeight = if (p.changed) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (p.conflictWarning != null) MaterialTheme.colorScheme.error else if (p.changed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = if (isChecked && p?.changed == true) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = when {
+                                            !isChecked -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                            p?.conflictWarning != null -> MaterialTheme.colorScheme.error
+                                            p?.changed == true -> MaterialTheme.colorScheme.primary
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
                                         modifier = Modifier.weight(1f),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    p.conflictWarning?.let { w ->
+                                    p?.conflictWarning?.takeIf { isChecked }?.let { w ->
                                         Text(w, fontSize = 11.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(start = 8.dp))
                                     }
                                     IconButton(
-                                        onClick = { files = files.filterNot { it.absolutePath == p.source.absolutePath } },
+                                        onClick = {
+                                            files = files.filterNot { it.absolutePath == f.absolutePath }
+                                            selectedPaths = selectedPaths - f.absolutePath
+                                        },
                                         modifier = Modifier.size(28.dp)
                                     ) {
                                         Icon(Icons.Default.Close, "移除", modifier = Modifier.size(14.dp))

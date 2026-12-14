@@ -28,18 +28,14 @@ fun CamouflageTab(
     onShowMessage: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    var mode by remember { mutableStateOf(0) } // 0 = 图种/视频种, 1 = AES加密PNG(_ANGITQ_MENC_), 2 = 识别与还原
+    var mode by remember { mutableStateOf(0) } // 0 = 图种/视频种制作, 1 = 智能探测与还原
 
     // Mode 0 state
     var coverFile by remember { mutableStateOf<File?>(null) }
     var payloadFiles by remember { mutableStateOf<List<File>>(emptyList()) }
     var polyPassword by remember { mutableStateOf("") }
 
-    // Mode 1 state
-    var mencSourceFile by remember { mutableStateOf<File?>(null) }
-    var mencPassword by remember { mutableStateOf("") }
-
-    // Mode 2 state
+    // Mode 1 state (Restore)
     var restoreFile by remember { mutableStateOf<File?>(null) }
     var probeResult by remember { mutableStateOf<CamouflageProbe?>(null) }
     var restorePassword by remember { mutableStateOf("") }
@@ -55,8 +51,7 @@ fun CamouflageTab(
                     if (coverFile == null && droppedFiles.size == 1) coverFile = droppedFiles.first()
                     else payloadFiles = (payloadFiles + droppedFiles).distinctBy { it.absolutePath }
                 }
-                1 -> mencSourceFile = droppedFiles.first()
-                2 -> {
+                1 -> {
                     val f = droppedFiles.first()
                     restoreFile = f
                     probeResult = withContext(Dispatchers.IO) { FileCamouflageEngine.probeFile(f) }
@@ -74,15 +69,14 @@ fun CamouflageTab(
     ) {
         Text("文件伪装与加密还原", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Text(
-            "完全兼容 Android 端 AngiTQ工具箱 的图种/视频种与 _ANGITQ_MENC_ AES-256-CBC 加密伪装 PNG 格式。",
+            "完全兼容 Android 端 AngiTQ工具箱 的图种 / 视频种伪装制作与智能探测还原。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             FilterChip(selected = mode == 0, onClick = { mode = 0 }, label = { Text("图种 / 视频种制作") })
-            FilterChip(selected = mode == 1, onClick = { mode = 1 }, label = { Text("加密伪装 PNG (_ANGITQ_MENC_)") })
-            FilterChip(selected = mode == 2, onClick = { mode = 2 }, label = { Text("智能探测与还原") })
+            FilterChip(selected = mode == 1, onClick = { mode = 1 }, label = { Text("智能探测与还原") })
         }
 
         busyMsg?.let { msg ->
@@ -173,50 +167,6 @@ fun CamouflageTab(
             }
 
             1 -> {
-                Card(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("将任意视频或文件使用 AES-256-CBC 加密伪装为 1×1 PNG（与手机端互通）", fontWeight = FontWeight.SemiBold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedButton(onClick = {
-                                DesktopHelpers.pickSingleFile("选择要加密的文件")?.let { mencSourceFile = it }
-                            }) { Text("选择源文件") }
-                            Text(mencSourceFile?.absolutePath ?: "未选择", style = MaterialTheme.typography.bodySmall)
-                        }
-                        OutlinedTextField(
-                            value = mencPassword,
-                            onValueChange = { mencPassword = it },
-                            label = { Text("设置加密密码（必填）") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Button(
-                            onClick = {
-                                val src = mencSourceFile ?: return@Button
-                                val defaultOut = File(src.parentFile, "${src.nameWithoutExtension}_menc.png")
-                                val target = DesktopHelpers.pickSaveFile("保存加密伪装 PNG", defaultOut) ?: return@Button
-                                val pwd = mencPassword
-                                scope.launch {
-                                    busyMsg = "正在加密伪装..."
-                                    busyProgress = 0.2f
-                                    val err = withContext(Dispatchers.IO) {
-                                        runCatching {
-                                            FileCamouflageEngine.createEncryptedPngDisguise(src, pwd, target) { p, m ->
-                                                busyProgress = p; busyMsg = m
-                                            }
-                                        }.exceptionOrNull()
-                                    }
-                                    busyMsg = null
-                                    if (err == null) onShowMessage("AES 加密伪装 PNG 已生成：${target.name}")
-                                    else onShowMessage("加密失败：${err.message}")
-                                }
-                            },
-                            enabled = mencSourceFile != null && mencPassword.isNotEmpty() && busyMsg == null
-                        ) { Text("生成加密伪装 PNG") }
-                    }
-                }
-            }
-
-            2 -> {
                 Card(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("选择或拖入疑似伪装文件，自动探测隐藏载荷并还原", fontWeight = FontWeight.SemiBold)

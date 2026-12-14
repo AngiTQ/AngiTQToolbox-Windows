@@ -28,6 +28,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.*
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -702,6 +703,75 @@ fun FileManagerTab(
 
                     Spacer(Modifier.height(8.dp))
 
+                    // Multi-file Checkbox Selection Bar (Single / Multi / All / Invert)
+                    if (files.isNotEmpty()) {
+                        val allSelected = selectedPaths.size == files.size
+                        val someSelected = selectedPaths.isNotEmpty() && !allSelected
+                        val triState = when {
+                            allSelected -> ToggleableState.On
+                            someSelected -> ToggleableState.Indeterminate
+                            else -> ToggleableState.Off
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selectedPaths.isNotEmpty()) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                TriStateCheckbox(
+                                    state = triState,
+                                    onClick = {
+                                        selectedPaths = if (allSelected) emptySet()
+                                        else files.map { it.absolutePath }.toSet()
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                )
+                                TextButton(
+                                    onClick = {
+                                        selectedPaths = if (allSelected) emptySet()
+                                        else files.map { it.absolutePath }.toSet()
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Text(if (allSelected) "取消全选" else "全选 (${files.size})", fontSize = 12.sp)
+                                }
+                                TextButton(
+                                    onClick = {
+                                        val all = files.map { it.absolutePath }.toSet()
+                                        selectedPaths = all - selectedPaths
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Text("反选", fontSize = 12.sp)
+                                }
+                                if (selectedPaths.isNotEmpty()) {
+                                    TextButton(
+                                        onClick = { selectedPaths = emptySet() },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                    ) {
+                                        Text("清空选择", fontSize = 12.sp)
+                                    }
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (selectedPaths.isNotEmpty()) "已勾选 ${selectedPaths.size} / ${files.size} 项"
+                                    else "勾选复选框可单选、多选或全选文件",
+                                    fontSize = 11.sp,
+                                    color = if (selectedPaths.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (selectedPaths.isNotEmpty()) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                            }
+                        }
+                    }
+
                     // File list or grid
                     if (files.isEmpty()) {
                         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -725,6 +795,12 @@ fun FileManagerTab(
                                     file = file,
                                     isSelected = file.absolutePath in selectedPaths,
                                     isGrid = true,
+                                    onToggleCheck = {
+                                        focusRequester.requestFocus()
+                                        val p = file.absolutePath
+                                        selectedPaths = if (p in selectedPaths) selectedPaths - p else selectedPaths + p
+                                        lastClickedIndex = idx
+                                    },
                                     onSelect = { ctrl, shift ->
                                         focusRequester.requestFocus()
                                         selectedPaths = computeNextSelection(files, selectedPaths, idx, lastClickedIndex, ctrl, shift)
@@ -777,6 +853,12 @@ fun FileManagerTab(
                                     file = file,
                                     isSelected = file.absolutePath in selectedPaths,
                                     isGrid = false,
+                                    onToggleCheck = {
+                                        focusRequester.requestFocus()
+                                        val p = file.absolutePath
+                                        selectedPaths = if (p in selectedPaths) selectedPaths - p else selectedPaths + p
+                                        lastClickedIndex = idx
+                                    },
                                     onSelect = { ctrl, shift ->
                                         focusRequester.requestFocus()
                                         selectedPaths = computeNextSelection(files, selectedPaths, idx, lastClickedIndex, ctrl, shift)
@@ -830,7 +912,7 @@ fun FileManagerTab(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            "↑/↓ 键盘滑动浏览 · Enter 打开 · 右键菜单 · Ctrl/Shift 多选 · 支持拖拽",
+                            "勾选复选框单选/多选/全选 · ↑/↓ 键盘浏览 · Enter 打开 · 右键菜单 · 支持拖拽",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
                         )
@@ -845,7 +927,9 @@ fun FileManagerTab(
                     cornerRadius = 24.dp
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
@@ -1137,6 +1221,7 @@ private fun FileItemContainer(
     file: File,
     isSelected: Boolean,
     isGrid: Boolean,
+    onToggleCheck: () -> Unit,
     onSelect: (ctrl: Boolean, shift: Boolean) -> Unit,
     onDoubleClick: () -> Unit,
     onExtractCurrent: () -> Unit,
@@ -1182,6 +1267,7 @@ private fun FileItemContainer(
                 .onPointerEvent(PointerEventType.Enter) { isHovered = true }
                 .onPointerEvent(PointerEventType.Exit) { isHovered = false }
                 .onPointerEvent(PointerEventType.Press) { ev ->
+                    if (ev.changes.any { it.isConsumed }) return@onPointerEvent
                     if (ev.buttons.isSecondaryPressed) {
                         menuExpanded = true
                     } else if (ev.buttons.isPrimaryPressed) {
@@ -1193,31 +1279,64 @@ private fun FileItemContainer(
                 }
         ) {
             if (isGrid) {
-                Column(
-                    modifier = Modifier.padding(10.dp).height(118.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
-                        when {
-                            file.isDirectory -> ModernFolderIcon(Modifier.size(50.dp))
-                            thumb != null -> Image(thumb!!, file.name, contentScale = ContentScale.Crop, modifier = Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)))
-                            else -> FileTypeGlyph(file, isArchive, isImage, isVideo, isAudio, 38.dp)
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(10.dp).height(118.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
+                            when {
+                                file.isDirectory -> ModernFolderIcon(Modifier.size(50.dp))
+                                thumb != null -> Image(thumb!!, file.name, contentScale = ContentScale.Crop, modifier = Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)))
+                                else -> FileTypeGlyph(file, isArchive, isImage, isVideo, isAudio, 38.dp)
+                            }
                         }
+                        Spacer(Modifier.height(6.dp))
+                        Text(file.name, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            if (file.isDirectory) "文件夹" else ArchiveEngine.formatFileSize(file.length()),
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-                    Spacer(Modifier.height(6.dp))
-                    Text(file.name, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        if (file.isDirectory) "文件夹" else ArchiveEngine.formatFileSize(file.length()),
-                        fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(2.dp)
+                            .onPointerEvent(PointerEventType.Press) { ev ->
+                                if (ev.buttons.isPrimaryPressed) {
+                                    ev.changes.forEach { it.consume() }
+                                }
+                            }
+                    ) {
+                        Checkbox(
+                            checked = isSelected,
+                            onCheckedChange = { onToggleCheck() },
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
                 }
             } else {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .onPointerEvent(PointerEventType.Press) { ev ->
+                                if (ev.buttons.isPrimaryPressed) {
+                                    ev.changes.forEach { it.consume() }
+                                }
+                            }
+                    ) {
+                        Checkbox(
+                            checked = isSelected,
+                            onCheckedChange = { onToggleCheck() },
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
                     Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
                         when {
                             file.isDirectory -> ModernFolderIcon(Modifier.size(30.dp))

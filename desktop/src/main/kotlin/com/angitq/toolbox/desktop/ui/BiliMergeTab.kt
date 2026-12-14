@@ -187,6 +187,12 @@ fun BiliMergeTab(
             TextButton(onClick = { selectedIds = tasks.map { it.id }.toSet() }, enabled = tasks.isNotEmpty()) {
                 Text("全选 (${tasks.size})")
             }
+            TextButton(
+                onClick = { selectedIds = tasks.map { it.id }.toSet() - selectedIds },
+                enabled = tasks.isNotEmpty()
+            ) {
+                Text("反选")
+            }
             TextButton(onClick = { selectedIds = emptySet() }, enabled = selectedIds.isNotEmpty()) {
                 Text("取消全选")
             }

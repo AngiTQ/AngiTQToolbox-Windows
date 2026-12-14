@@ -5,6 +5,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -40,6 +41,7 @@ fun MagicFixTab(
 ) {
     val scope = rememberCoroutineScope()
     var items by remember { mutableStateOf<List<MagicFixItem>>(emptyList()) }
+    var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
     var isScanning by remember { mutableStateOf(false) }
 
     fun scanFiles(input: List<File>) {
@@ -64,6 +66,7 @@ fun MagicFixTab(
                 }
             }
             items = scanned
+            selectedPaths = scanned.filter { it.suggestedName != null }.map { it.file.absolutePath }.toSet()
             isScanning = false
             val fixable = scanned.count { it.suggestedName != null }
             onShowMessage("魔数深度扫描完成：共 ${scanned.size} 个文件，发现 $fixable 个后缀异常或乱码分卷")
@@ -78,6 +81,7 @@ fun MagicFixTab(
     }
 
     val fixableItems = remember(items) { items.filter { it.suggestedName != null } }
+    val selectedFixableItems = remember(fixableItems, selectedPaths) { fixableItems.filter { it.file.absolutePath in selectedPaths } }
 
     Column(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -110,8 +114,9 @@ fun MagicFixTab(
                     DesktopHelpers.pickDirectory("扫描整个目录内文件")?.let { scanFiles(listOf(it)) }
                 }) { Text("扫描目录") }
                 Button(
-                    enabled = !isScanning && fixableItems.isNotEmpty(),
+                    enabled = !isScanning && selectedFixableItems.isNotEmpty(),
                     onClick = {
+                        val chosenPaths = selectedPaths.toSet()
                         scope.launch {
                             isScanning = true
                             var fixed = 0
@@ -119,7 +124,7 @@ fun MagicFixTab(
                             withContext(Dispatchers.IO) {
                                 for (it in items) {
                                     val sug = it.suggestedName
-                                    if (sug != null) {
+                                    if (sug != null && it.file.absolutePath in chosenPaths) {
                                         val dest = File(it.file.parentFile, sug)
                                         if (!dest.exists() && it.file.renameTo(dest)) {
                                             fixed++
@@ -133,14 +138,14 @@ fun MagicFixTab(
                                 }
                             }
                             isScanning = false
-                            onShowMessage("一键修复完成：成功修正 $fixed 个文件的真实后缀 / 分卷名")
+                            onShowMessage("批量修复完成：成功修正 $fixed 个选中文件的真实后缀 / 分卷名")
                             scanFiles(nextFiles)
                         }
                     }
                 ) {
                     Icon(Icons.Default.Build, null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("一键修复全部 (${fixableItems.size})")
+                    Text("修复选中 (${selectedFixableItems.size})")
                 }
             }
         }
@@ -164,9 +169,55 @@ fun MagicFixTab(
                 LaunchedEffect(items.size) {
                     if (items.isNotEmpty()) runCatching { listFocus.requestFocus() }
                 }
+                Column(Modifier.fillMaxSize()) {
+                if (fixableItems.isNotEmpty()) {
+                    val allFixSel = selectedFixableItems.size == fixableItems.size
+                    val someFixSel = selectedFixableItems.isNotEmpty() && !allFixSel
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        TriStateCheckbox(
+                            state = when {
+                                allFixSel -> ToggleableState.On
+                                someFixSel -> ToggleableState.Indeterminate
+                                else -> ToggleableState.Off
+                            },
+                            onClick = {
+                                selectedPaths = if (allFixSel) emptySet()
+                                else fixableItems.map { it.file.absolutePath }.toSet()
+                            },
+                            modifier = Modifier.size(28.dp)
+                        )
+                        TextButton(
+                            onClick = {
+                                selectedPaths = if (allFixSel) emptySet()
+                                else fixableItems.map { it.file.absolutePath }.toSet()
+                            },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                        ) { Text(if (allFixSel) "取消全选" else "全选可修复 (${fixableItems.size})", fontSize = 12.sp) }
+                        TextButton(
+                            onClick = {
+                                val allFix = fixableItems.map { it.file.absolutePath }.toSet()
+                                selectedPaths = allFix - selectedPaths
+                            },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                        ) { Text("反选", fontSize = 12.sp) }
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            "已勾选 ${selectedFixableItems.size} / ${fixableItems.size} 个可修复文件",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    HorizontalDivider()
+                }
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .weight(1f)
+                        .fillMaxWidth()
                         .keyboardListScroll(listState, scope, items.size, listFocus)
                 ) {
                 LazyColumn(
@@ -175,15 +226,26 @@ fun MagicFixTab(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     items(items, key = { it.file.absolutePath }) { item ->
+                        val isFixable = item.suggestedName != null
+                        val isChecked = isFixable && item.file.absolutePath in selectedPaths
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = if (item.suggestedName != null) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+                            color = if (isChecked) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
                             else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                modifier = Modifier.fillMaxWidth().padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Checkbox(
+                                    checked = isChecked,
+                                    enabled = isFixable,
+                                    onCheckedChange = { c ->
+                                        selectedPaths = if (c) selectedPaths + item.file.absolutePath else selectedPaths - item.file.absolutePath
+                                    },
+                                    modifier = Modifier.size(30.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
                                 Icon(
                                     if (item.suggestedName != null) Icons.Default.AutoFixHigh else Icons.Default.CheckCircle,
                                     null,
@@ -220,6 +282,7 @@ fun MagicFixTab(
                     }
                 }
                     LiquidVerticalScrollbar(listState)
+                }
                 }
             }
         }

@@ -60,7 +60,7 @@ fun AdvancedToolsTab(
             ToolCardSpec(
                 id = "camouflage",
                 title = "文件伪装 / 图种加密",
-                subtitle = "支持图种/视频种隐写、AES-256 加密伪装 PNG 与深度识别还原",
+                subtitle = "支持图种/视频种隐写制作与深度识别还原",
                 badge = "100% 互通",
                 icon = Icons.Default.EnhancedEncryption,
                 accent = Color(0xFF8B5CF6)
