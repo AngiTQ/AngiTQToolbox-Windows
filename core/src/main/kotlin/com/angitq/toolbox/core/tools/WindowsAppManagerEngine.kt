@@ -71,7 +71,8 @@ object WindowsAppManagerEngine {
                     ${'$'}l = ([string]${'$'}it.InstallLocation) -replace '[\r\n\t]', ' '
                     ${'$'}u = ([string]${'$'}it.UninstallString) -replace '[\r\n\t]', ' '
                     ${'$'}q = ([string]${'$'}it.QuietUninstallString) -replace '[\r\n\t]', ' '
-                    [Console]::Out.WriteLine("${'$'}n`t${'$'}v`t${'$'}p`t${'$'}d`t${'$'}s`t${'$'}l`t${'$'}u`t${'$'}q`t${'$'}($e.Scope)")
+                    ${'$'}sc = ${'$'}e.Scope
+                    [Console]::Out.WriteLine("${'$'}n`t${'$'}v`t${'$'}p`t${'$'}d`t${'$'}s`t${'$'}l`t${'$'}u`t${'$'}q`t${'$'}sc")
                 }
             }
         """.trimIndent()
