@@ -397,7 +397,7 @@ fun ExtractArchiveDialog(
         withContext(Dispatchers.IO) {
             splitParts = ArchiveEngine.findSplitParts(archiveFile)
             diagnosis = runCatching { SplitArchiveBinaryInspector.inspectSingleFile(archiveFile) }.getOrNull()
-            suggestedFixName = runCatching { FileDetector.resolveCorrectedFileName(archiveFile) }.getOrNull()
+            suggestedFixName = runCatching { FileDetector.resolveCorrectedFileName(archiveFile, FileDetector.detectExtension(archiveFile)) }.getOrNull()
         }
     }
 
