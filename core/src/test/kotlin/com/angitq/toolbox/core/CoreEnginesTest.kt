@@ -261,13 +261,14 @@ class CoreEnginesTest {
             sources = listOf(f),
             destDir = dstDir,
             isMove = false,
-            strategy = ConflictStrategy.KEEP_BOTH
+            strategy = ConflictStrategy.RENAME
         )
         assertEquals(1, ok)
         assertEquals(0, skipped)
         assertTrue(File(dstDir, "note (1).txt").exists())
 
-        val hex = FileOperationsEngine.readHexChunk(f, 0L, 64)
+        val chunk = FileOperationsEngine.readFileChunk(f, 0L, 64)
+        val hex = FileOperationsEngine.formatHexDump(chunk, 0L)
         assertTrue(hex.contains("48 65 6C 6C 6F"))
     }
 
