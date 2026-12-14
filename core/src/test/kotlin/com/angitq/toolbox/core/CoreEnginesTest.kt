@@ -2,23 +2,19 @@ package com.angitq.toolbox.core
 
 import com.angitq.toolbox.core.archive.ArchiveEngine
 import com.angitq.toolbox.core.archive.FileDetector
-import com.angitq.toolbox.core.tools.BiliCacheKind
-import com.angitq.toolbox.core.tools.BiliMergeEngine
-import com.angitq.toolbox.core.tools.CamouflageProbe
-import com.angitq.toolbox.core.tools.ConfusionAlgorithm
-import com.angitq.toolbox.core.tools.FileCamouflageEngine
-import com.angitq.toolbox.core.tools.ImageConfusionEngine
-import org.junit.Assert.assertArrayEquals
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertTrue
+import com.angitq.toolbox.core.archive.SplitSizeUnit
+import com.angitq.toolbox.core.archive.ZipSplitMode
+import com.angitq.toolbox.core.tools.*
+import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.awt.image.BufferedImage
 import java.io.File
 import java.util.Random
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import javax.imageio.ImageIO
 
 class CoreEnginesTest {
 
@@ -29,18 +25,19 @@ class CoreEnginesTest {
     fun pkwareModifiedSuffixSplitZip_zeroRenameExtract_and_batchCorrect() {
         val srcDir = tempFolder.newFolder("src")
         val payload = File(srcDir, "large_data.bin")
-        // Create ~220 KB of semi-random data so Zip4j creates >= 3 split volumes (64KB each)
         val rng = Random(42L)
         val bytes = ByteArray(220 * 1024).also { rng.nextBytes(it) }
         payload.writeBytes(bytes)
 
         val splitDir = tempFolder.newFolder("split")
         val zipTarget = File(splitDir, "123.zip")
+
         ArchiveEngine.compressArchive(
             sourceFiles = listOf(payload),
             destFile = zipTarget,
             format = "zip",
-            volumeSizeBytes = 70 * 1024L
+            volumeSizeBytes = 70 * 1024L,
+            zipSplitMode = ZipSplitMode.PKWARE
         )
 
         val z01 = File(splitDir, "123.z01")
@@ -49,20 +46,57 @@ class CoreEnginesTest {
         assertTrue("Expected 123.z02", z02.exists())
         assertTrue("Expected 123.zip", zipTarget.exists())
 
-        // Corrupt the first volume's extension: 123.z01 -> 123.z01zx
         val modifiedZ01 = File(splitDir, "123.z01zx")
         assertTrue(z01.renameTo(modifiedZ01))
 
-        // 1. Verify batch smart correction restores 123.z01zx -> 123.z01
         val plan = ArchiveEngine.planBatchCorrection(listOf(modifiedZ01, z02, zipTarget))
         assertEquals(1, plan.size)
         assertEquals("123.z01", plan.first().targetName)
 
-        // 2. Verify zero-rename extraction succeeds directly from 123.z01zx OR 123.zip without renaming!
         val outDir = tempFolder.newFolder("out")
         ArchiveEngine.extractArchive(modifiedZ01, outDir)
         val extracted = File(outDir, "large_data.bin")
         assertTrue("Expected extracted large_data.bin", extracted.exists())
+        assertArrayEquals(bytes, extracted.readBytes())
+    }
+
+    @Test
+    fun numberedSplitZip_and_customDecimalSplitSize_roundTrip() {
+        // Verify custom decimal split size parser
+        assertEquals(1536L * 1024L * 1024L, ArchiveEngine.parseCustomSplitSizeBytes("1.5", SplitSizeUnit.GB))
+        assertEquals(65536L, ArchiveEngine.parseCustomSplitSizeBytes("64", SplitSizeUnit.KB))
+        assertEquals(0L, ArchiveEngine.parseCustomSplitSizeBytes("10", SplitSizeUnit.KB)) // Below 64KB minimum
+        assertEquals(0L, ArchiveEngine.parseCustomSplitSizeBytes("abc", SplitSizeUnit.MB))
+
+        // Verify ZIP NUMBERED (.zip.001 / .zip.002 / .zip.003) creation & extraction
+        val srcDir = tempFolder.newFolder("num_src")
+        val payload = File(srcDir, "numbered_payload.bin")
+        val rng = Random(99L)
+        val bytes = ByteArray(210 * 1024).also { rng.nextBytes(it) }
+        payload.writeBytes(bytes)
+
+        val splitDir = tempFolder.newFolder("num_split")
+        val zipTarget = File(splitDir, "bundle.zip")
+
+        ArchiveEngine.compressArchive(
+            sourceFiles = listOf(payload),
+            destFile = zipTarget,
+            format = "zip",
+            volumeSizeBytes = 70 * 1024L,
+            zipSplitMode = ZipSplitMode.NUMBERED
+        )
+
+        val vol1 = File(splitDir, "bundle.zip.001")
+        val vol2 = File(splitDir, "bundle.zip.002")
+        val vol3 = File(splitDir, "bundle.zip.003")
+        assertTrue("Expected bundle.zip.001", vol1.exists())
+        assertTrue("Expected bundle.zip.002", vol2.exists())
+        assertTrue("Expected bundle.zip.003", vol3.exists())
+
+        val outDir = tempFolder.newFolder("num_out")
+        ArchiveEngine.extractArchive(vol1, outDir)
+        val extracted = File(outDir, "numbered_payload.bin")
+        assertTrue("Expected extracted numbered_payload.bin", extracted.exists())
         assertArrayEquals(bytes, extracted.readBytes())
     }
 
@@ -92,14 +126,12 @@ class CoreEnginesTest {
     fun fileCamouflage_polyglotZip_and_mencEncryptedPng_roundTrip() {
         val work = tempFolder.newFolder("camo")
         val coverPng = File(work, "cover.png")
-        // Minimal valid 1x1 PNG
         val img = BufferedImage(2, 2, BufferedImage.TYPE_INT_ARGB)
-        javax.imageio.ImageIO.write(img, "png", coverPng)
+        ImageIO.write(img, "png", coverPng)
 
         val secretFile = File(work, "secret_note.txt")
         secretFile.writeText("Hello AngiTQ Windows Desktop 2026!", Charsets.UTF_8)
 
-        // 1. Polyglot PNG + AES-encrypted ZIP
         val disguised = File(work, "disguised_cover.png")
         FileCamouflageEngine.createPolyglotDisguise(
             coverFile = coverPng,
@@ -107,6 +139,7 @@ class CoreEnginesTest {
             outputFile = disguised,
             password = "pass123"
         )
+
         val probe1 = FileCamouflageEngine.probeFile(disguised)
         assertTrue("Expected EmbeddedArchive(zip), got $probe1", probe1 is CamouflageProbe.EmbeddedArchive && probe1.format == "zip")
 
@@ -114,7 +147,6 @@ class CoreEnginesTest {
         FileCamouflageEngine.restoreDisguisedFile(disguised, out1, password = "pass123")
         assertEquals("Hello AngiTQ Windows Desktop 2026!", File(out1, "secret_note.txt").readText(Charsets.UTF_8))
 
-        // 2. _ANGITQ_MENC_ AES-256-CBC encrypted PNG
         val mencPng = File(work, "encrypted_video.png")
         FileCamouflageEngine.createEncryptedPngDisguise(secretFile, "mySecretPwd", mencPng)
         assertTrue(FileDetector.isEncryptedVideoPng(mencPng))
@@ -128,8 +160,6 @@ class CoreEnginesTest {
     @Test
     fun biliMergeEngine_scansAndroidAndPcCaches_and_strips9ByteZeroHeader() {
         val root = tempFolder.newFolder("bili_root")
-
-        // 1. Mock Android cache
         val androidDir = File(root, "android_ep1").apply { mkdirs() }
         File(androidDir, "entry.json").writeText("""{"title":"测试番剧","page_data":{"part":"第1话"}}""", Charsets.UTF_8)
         val q80 = File(androidDir, "80").apply { mkdirs() }
@@ -142,7 +172,6 @@ class CoreEnginesTest {
         File(q80, "video.m4s").writeBytes(fakeMp4Payload)
         File(q80, "audio.m4s").writeBytes(fakeMp4Payload)
 
-        // 2. Mock PC Windows Bilibili cache with 9-byte '000000000' obfuscation prefix
         val pcDir = File(root, "pc_ep2").apply { mkdirs() }
         File(pcDir, "videoInfo.json").writeText("""{"title":"PC端4K教程","groupTitle":"合集A"}""", Charsets.UTF_8)
         val obfuscated = "000000000".toByteArray(Charsets.US_ASCII) + fakeMp4Payload
@@ -153,6 +182,7 @@ class CoreEnginesTest {
         assertEquals(2, scanned.size)
         val androidTask = scanned.first { it.kind == BiliCacheKind.ANDROID_ENTRY }
         val pcTask = scanned.first { it.kind == BiliCacheKind.PC_CLIENT }
+
         assertEquals("测试番剧", androidTask.title)
         assertEquals("第1话", androidTask.subTitle)
         assertEquals("PC端4K教程", pcTask.title)
@@ -160,7 +190,6 @@ class CoreEnginesTest {
         assertEquals("123456-1-30080.m4s", pcTask.videoFile.name)
         assertEquals("123456-1-30280.m4s", pcTask.audioFile?.name)
 
-        // Verify 9-byte '000000000' obfuscation stripping
         val cleaned = File(tempFolder.root, "cleaned_video.m4s")
         assertTrue(BiliMergeEngine.cleanM4sToFile(pcVideo, cleaned))
         val cleanedBytes = cleaned.readBytes()
@@ -170,5 +199,94 @@ class CoreEnginesTest {
         assertEquals('y'.code.toByte(), cleanedBytes[6])
         assertEquals('p'.code.toByte(), cleanedBytes[7])
         assertNotEquals('0'.code.toByte(), cleanedBytes[0])
+    }
+
+    @Test
+    fun batchRenameEngine_twoPhaseSwap_and_undo() {
+        val dir = tempFolder.newFolder("rename_dir")
+        val f1 = File(dir, "clip_1.txt").apply { writeText("A") }
+        val f2 = File(dir, "clip_2.txt").apply { writeText("B") }
+        val rule = BatchRenameRule(template = "video_{num:3}", startIndex = 1, step = 1)
+        val previews = BatchRenameEngine.preview(listOf(f1, f2), rule)
+        assertEquals("video_001.txt", previews[0].targetName)
+        assertEquals("video_002.txt", previews[1].targetName)
+
+        val done = BatchRenameEngine.execute(previews)
+        assertEquals(2, done.size)
+        assertTrue(File(dir, "video_001.txt").exists())
+        assertEquals("B", File(dir, "video_002.txt").readText())
+
+        val undone = BatchRenameEngine.undo(done)
+        assertEquals(2, undone)
+        assertTrue(f1.exists())
+        assertEquals("A", f1.readText())
+    }
+
+    @Test
+    fun exifToolEngine_losslessJpegWriteReadStrip() {
+        val dir = tempFolder.newFolder("exif_dir")
+        val jpg = File(dir, "sample.jpg")
+        val img = BufferedImage(16, 16, BufferedImage.TYPE_INT_RGB)
+        ImageIO.write(img, "jpg", jpg)
+
+        assertTrue(
+            ExifToolEngine.editJpegExif(
+                file = jpg,
+                dateTimeOriginal = "2026:12:14 10:20:30",
+                make = "AngiTQCam",
+                model = "DesktopPro",
+                software = "AngiTQToolbox"
+            )
+        )
+        val s1 = ExifToolEngine.readSummary(jpg)
+        assertEquals(16, s1.width)
+        assertEquals(16, s1.height)
+        assertEquals("2026:12:14 10:20:30", s1.dateTimeOriginal)
+        assertEquals("AngiTQCam", s1.make)
+        assertEquals("DesktopPro", s1.model)
+
+        assertTrue(ExifToolEngine.stripAllExif(jpg))
+        val s2 = ExifToolEngine.readSummary(jpg)
+        assertEquals("", s2.make)
+    }
+
+    @Test
+    fun fileOperationsEngine_conflictCopy_and_hexChunkReader() {
+        val srcDir = tempFolder.newFolder("fo_src")
+        val dstDir = tempFolder.newFolder("fo_dst")
+        val f = File(srcDir, "note.txt").apply { writeText("Hello Hex Viewer!", Charsets.UTF_8) }
+        File(dstDir, "note.txt").writeText("Old Content", Charsets.UTF_8)
+
+        val (ok, skipped) = FileOperationsEngine.copyOrMoveItems(
+            sources = listOf(f),
+            destDir = dstDir,
+            isMove = false,
+            strategy = ConflictStrategy.KEEP_BOTH
+        )
+        assertEquals(1, ok)
+        assertEquals(0, skipped)
+        assertTrue(File(dstDir, "note (1).txt").exists())
+
+        val hex = FileOperationsEngine.readHexChunk(f, 0L, 64)
+        assertTrue(hex.contains("48 65 6C 6C 6F"))
+    }
+
+    @Test
+    fun apkAnalyzerEngine_handlesMinimalZipApkGracefully() {
+        val dir = tempFolder.newFolder("apk_dir")
+        val apk = File(dir, "demo.apk")
+        ZipOutputStream(apk.outputStream()).use { zos ->
+            zos.putNextEntry(ZipEntry("classes.dex"))
+            zos.write(byteArrayOf(0x64, 0x65, 0x78, 0x0A))
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("lib/arm64-v8a/libnative.so"))
+            zos.write(byteArrayOf(0x7F, 0x45, 0x4C, 0x46))
+            zos.closeEntry()
+        }
+        val res = ApkAnalyzerEngine.analyze(apk)
+        assertEquals("APK", res.bundleType)
+        assertEquals(1, res.dexCount)
+        assertEquals(listOf("arm64-v8a"), res.abis)
+        assertEquals(64, res.fileSha256.length)
     }
 }

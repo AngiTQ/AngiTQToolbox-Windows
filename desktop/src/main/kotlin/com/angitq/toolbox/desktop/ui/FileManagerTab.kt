@@ -1,649 +1,1235 @@
 package com.angitq.toolbox.desktop.ui
 
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.*
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.angitq.toolbox.core.archive.ArchiveEngine
-import com.angitq.toolbox.core.archive.ArchivePreviewEntry
-import com.angitq.toolbox.core.archive.RenamePlanItem
+import androidx.compose.ui.unit.sp
+import com.angitq.toolbox.core.archive.*
+import com.angitq.toolbox.core.tools.*
+import com.angitq.toolbox.desktop.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 
-@OptIn(ExperimentalFoundationApi::class)
+enum class FileSortField(val label: String) {
+    NAME("名称"), SIZE("大小"), DATE("修改时间"), TYPE("类型")
+}
+
+data class FileClipboard(val files: List<File>, val isCut: Boolean)
+
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun FileManagerTab(
     droppedFiles: List<File>,
-    onConsumeDropped: () -> Unit,
+    onConsumeDrop: () -> Unit,
+    onSendToTool: (toolId: String, files: List<File>) -> Unit,
+    onAnalyzeApk: (File) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    val homeDir = remember { File(System.getProperty("user.home", ".")) }
-    var currentDir by remember {
-        mutableStateOf(
-            listOf(File(homeDir, "Downloads"), File(homeDir, "Desktop"), homeDir)
-                .firstOrNull { it.exists() && it.isDirectory } ?: homeDir
-        )
-    }
-    var searchQuery by remember { mutableStateOf("") }
-    var refreshTrigger by remember { mutableStateOf(0) }
-    var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val focusRequester = remember { FocusRequester() }
 
-    // Operation state
+    val homeDir = remember { File(System.getProperty("user.home", ".")) }
+    val drives = remember { DesktopHelpers.getSystemDrives() }
+    val quickDirs = remember { DesktopHelpers.getQuickAccessDirs() }
+
+    var currentDir by remember { mutableStateOf(File(homeDir, "Desktop").takeIf { it.exists() } ?: homeDir) }
+    var dirHistory by remember { mutableStateOf<List<File>>(emptyList()) }
+    var files by remember { mutableStateOf<List<File>>(emptyList()) }
+    var refreshNonce by remember { mutableStateOf(0) }
+
+    var searchQuery by remember { mutableStateOf("") }
+    var sortField by remember { mutableStateOf(FileSortField.NAME) }
+    var sortAsc by remember { mutableStateOf(true) }
+    var sortMenuOpen by remember { mutableStateOf(false) }
+
+    var isGridView by remember { mutableStateOf(AppSettingsStore.isGridView()) }
+    var showHidden by remember { mutableStateOf(AppSettingsStore.isShowHidden()) }
+    var favorites by remember { mutableStateOf(AppSettingsStore.getFavorites()) }
+
+    var editingPath by remember { mutableStateOf(false) }
+    var pathInput by remember { mutableStateOf(currentDir.absolutePath) }
+
+    var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var lastClickedIndex by remember { mutableStateOf(-1) }
+    var clipboard by remember { mutableStateOf<FileClipboard?>(null) }
+
+    // Busy task banner
     var busyMessage by remember { mutableStateOf<String?>(null) }
-    var busyProgress by remember { mutableStateOf(0f) }
+    var busyProgress by remember { mutableStateOf<Float?>(null) }
 
     // Dialog states
-    var extractTarget by remember { mutableStateOf<File?>(null) }
     var showCompressDialog by remember { mutableStateOf(false) }
-    var previewTarget by remember { mutableStateOf<File?>(null) }
-    var previewEntries by remember { mutableStateOf<List<ArchivePreviewEntry>>(emptyList()) }
-    var renamePlanItems by remember { mutableStateOf<List<RenamePlanItem>?>(null) }
+    var extractTargetFile by remember { mutableStateOf<File?>(null) }
+    var imageViewerState by remember { mutableStateOf<Pair<List<File>, Int>?>(null) }
+    var largeViewerFile by remember { mutableStateOf<File?>(null) }
+    var propertiesFile by remember { mutableStateOf<File?>(null) }
+    var showRecentDialog by remember { mutableStateOf(false) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
+    var renameTargetFile by remember { mutableStateOf<File?>(null) }
+    var pendingPasteConflicts by remember { mutableStateOf<Pair<FileClipboard, Int>?>(null) }
+    var batchCorrectionPlan by remember { mutableStateOf<List<RenamePlanItem>?>(null) }
 
-    // Handle drag & drop from Windows Explorer
+    fun navigateTo(dir: File, pushHistory: Boolean = true) {
+        if (!dir.exists() || !dir.isDirectory) {
+            onShowMessage("目录不存在或无访问权限: ${dir.absolutePath}")
+            return
+        }
+        if (pushHistory && currentDir.absolutePath != dir.absolutePath) {
+            dirHistory = (dirHistory + currentDir).takeLast(30)
+        }
+        currentDir = dir
+        pathInput = dir.absolutePath
+        editingPath = false
+        selectedPaths = emptySet()
+        lastClickedIndex = -1
+        refreshNonce++
+    }
+
+    fun navigateBack() {
+        val prev = dirHistory.lastOrNull()
+        if (prev != null) {
+            dirHistory = dirHistory.dropLast(1)
+            navigateTo(prev, pushHistory = false)
+        } else {
+            currentDir.parentFile?.let { navigateTo(it, pushHistory = false) }
+        }
+    }
+
+    // Load directory listing
+    LaunchedEffect(currentDir, refreshNonce, showHidden, sortField, sortAsc, searchQuery) {
+        files = withContext(Dispatchers.IO) {
+            val raw = currentDir.listFiles()?.toList().orEmpty()
+            val filtered = raw.filter { f ->
+                (showHidden || (!f.isHidden && !f.name.startsWith("."))) &&
+                    (searchQuery.isBlank() || f.name.contains(searchQuery.trim(), ignoreCase = true))
+            }
+            val comparator = when (sortField) {
+                FileSortField.NAME -> compareBy<File> { !it.isDirectory }.thenBy { it.name.lowercase(Locale.ROOT) }
+                FileSortField.SIZE -> compareBy<File> { !it.isDirectory }.thenBy { if (it.isDirectory) 0L else it.length() }
+                FileSortField.DATE -> compareBy<File> { !it.isDirectory }.thenBy { it.lastModified() }
+                FileSortField.TYPE -> compareBy<File> { !it.isDirectory }.thenBy { it.extension.lowercase(Locale.ROOT) }.thenBy { it.name.lowercase(Locale.ROOT) }
+            }
+            val sorted = filtered.sortedWith(comparator)
+            if (sortAsc) sorted else {
+                val dirs = sorted.filter { it.isDirectory }.reversed()
+                val regular = sorted.filter { !it.isDirectory }.reversed()
+                dirs + regular
+            }
+        }
+    }
+
+    // Handle external dropped files into File Manager
     LaunchedEffect(droppedFiles) {
         if (droppedFiles.isNotEmpty()) {
             val first = droppedFiles.first()
-            if (first.isDirectory) {
-                currentDir = first
-                selectedPaths = emptySet()
+            if (droppedFiles.size == 1 && first.isDirectory) {
+                navigateTo(first)
+                onShowMessage("已定位到拖入目录: ${first.name}")
+            } else if (droppedFiles.size == 1 && DesktopHelpers.isApkFile(first)) {
+                onAnalyzeApk(first)
+            } else if (droppedFiles.size == 1 && ArchiveEngine.isArchiveOrSplitFile(first)) {
+                first.parentFile?.let { navigateTo(it) }
+                extractTargetFile = first
             } else {
-                first.parentFile?.let { currentDir = it }
+                first.parentFile?.let { navigateTo(it) }
                 selectedPaths = droppedFiles.map { it.absolutePath }.toSet()
-                if (droppedFiles.size == 1 && ArchiveEngine.isArchiveOrSplitFile(first)) {
-                    extractTarget = first
+                onShowMessage("已选中拖入的 ${droppedFiles.size} 个项目，可直接压缩/解压/批量处理")
+            }
+            onConsumeDrop()
+        }
+    }
+
+    val selectedFiles = remember(files, selectedPaths) {
+        files.filter { it.absolutePath in selectedPaths }
+    }
+
+    fun openFileItem(file: File) {
+        if (file.isDirectory) {
+            navigateTo(file)
+            return
+        }
+        when {
+            DesktopHelpers.isImageFile(file) -> {
+                val imgs = files.filter { DesktopHelpers.isImageFile(it) }
+                val idx = imgs.indexOfFirst { it.absolutePath == file.absolutePath }.coerceAtLeast(0)
+                imageViewerState = imgs to idx
+            }
+            DesktopHelpers.isVideoFile(file) || DesktopHelpers.isAudioFile(file) -> {
+                // User Choice #3: Open videos/audio with native Windows system player!
+                if (!DesktopHelpers.openWithSystemDefault(file)) {
+                    onShowMessage("无法调用系统默认播放器打开: ${file.name}")
                 }
             }
-            onConsumeDropped()
-        }
-    }
-
-    val entries by produceState<List<File>>(initialValue = emptyList(), currentDir, searchQuery, refreshTrigger) {
-        value = withContext(Dispatchers.IO) {
-            val raw = currentDir.listFiles()?.toList().orEmpty()
-            val filtered = if (searchQuery.isBlank()) raw else raw.filter {
-                it.name.contains(searchQuery.trim(), ignoreCase = true)
+            DesktopHelpers.isApkFile(file) -> {
+                onAnalyzeApk(file)
             }
-            filtered.sortedWith(compareBy<File> { !it.isDirectory }.thenBy { it.name.lowercase() })
+            ArchiveEngine.isArchiveOrSplitFile(file) -> {
+                extractTargetFile = file
+            }
+            DesktopHelpers.isTextFile(file) -> {
+                largeViewerFile = file
+            }
+            else -> {
+                if (!DesktopHelpers.openWithSystemDefault(file)) {
+                    largeViewerFile = file
+                }
+            }
         }
     }
 
-    val selectedFiles = remember(entries, selectedPaths) {
-        entries.filter { it.absolutePath in selectedPaths }
-    }
-
-    val driveRoots = remember {
-        File.listRoots()?.toList().orEmpty().filter { it.exists() }
-    }
-
-    val quickDirs = remember(homeDir) {
-        buildList {
-            File(homeDir, "Desktop").takeIf { it.exists() }?.let { add("桌面" to it) }
-            File(homeDir, "Downloads").takeIf { it.exists() }?.let { add("下载" to it) }
-            File(homeDir, "Documents").takeIf { it.exists() }?.let { add("文档" to it) }
-            add("主目录" to homeDir)
+    fun runPaste(cb: FileClipboard, strategy: ConflictStrategy) {
+        scope.launch {
+            busyMessage = if (cb.isCut) "正在移动 ${cb.files.size} 项..." else "正在复制 ${cb.files.size} 项..."
+            busyProgress = 0.05f
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    FileOperationsEngine.copyOrMoveItems(cb.files, currentDir, cb.isCut, strategy) { p, msg ->
+                        busyProgress = p
+                        busyMessage = msg
+                    }
+                }
+            }
+            busyMessage = null
+            busyProgress = null
+            result.onSuccess { (ok, skip) ->
+                if (cb.isCut) clipboard = null
+                refreshNonce++
+                onShowMessage("${if (cb.isCut) "移动" else "复制"}完成：成功 $ok 项${if (skip > 0) "，跳过 $skip 项" else ""}")
+            }.onFailure {
+                onShowMessage("粘贴失败: ${it.message}")
+            }
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // Quick shortcuts & Drive roots
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+    fun initiatePaste() {
+        val cb = clipboard ?: return
+        val conflicts = cb.files.count { src ->
+            val t = File(currentDir, src.name)
+            t.exists() && !t.canonicalPath.equals(src.canonicalPath, ignoreCase = true)
+        }
+        if (conflicts > 0) {
+            pendingPasteConflicts = cb to conflicts
+        } else {
+            runPaste(cb, ConflictStrategy.RENAME)
+        }
+    }
+
+    fun deleteSelected(permanent: Boolean) {
+        val targets = selectedFiles
+        if (targets.isEmpty()) return
+        scope.launch {
+            val n = withContext(Dispatchers.IO) { FileOperationsEngine.deleteItems(targets, permanent) }
+            selectedPaths = emptySet()
+            refreshNonce++
+            onShowMessage(if (permanent) "已永久删除 $n 项" else "已移入回收站 $n 项")
+        }
+    }
+
+    fun runQuickExtract(file: File, toSubfolder: Boolean) {
+        val dest = if (toSubfolder) File(file.parentFile ?: currentDir, ArchiveEngine.getBaseCleanName(file))
+        else (file.parentFile ?: currentDir)
+        val pwd = if (AppSettingsStore.isRememberPassword()) AppSettingsStore.getSavedPassword() else ""
+        scope.launch {
+            busyMessage = "正在解压 ${file.name}..."
+            busyProgress = 0.05f
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    ArchiveEngine.extractArchive(file, dest, pwd, 0) { p, msg ->
+                        busyProgress = p
+                        busyMessage = msg
+                    }
+                }
+            }
+            busyMessage = null
+            busyProgress = null
+            res.onSuccess {
+                refreshNonce++
+                onShowMessage("解压完成 -> ${dest.name}")
+            }.onFailure { err ->
+                // If password required or failure, open full Extract dialog
+                extractTargetFile = file
+                onShowMessage("解压需要进一步确认: ${err.message}")
+            }
+        }
+    }
+
+    fun runBinaryCorrectionScan(targets: List<File>) {
+        scope.launch {
+            busyMessage = "正在进行二进制真伪分卷与文件头魔数分析..."
+            busyProgress = null
+            val plan = withContext(Dispatchers.IO) { ArchiveEngine.planBatchCorrection(targets) }
+            busyMessage = null
+            if (plan.isEmpty()) {
+                onShowMessage("所选文件格式后缀均准确，无需纠错")
+            } else {
+                batchCorrectionPlan = plan
+            }
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .focusRequester(focusRequester)
+            .focusable()
+            .onPreviewKeyEvent { ev ->
+                if (ev.type != KeyEventType.KeyDown || editingPath) return@onPreviewKeyEvent false
+                val ctrl = ev.isCtrlPressed
+                val shift = ev.isShiftPressed
+                when {
+                    ctrl && ev.key == Key.A -> {
+                        selectedPaths = files.map { it.absolutePath }.toSet()
+                        true
+                    }
+                    ctrl && ev.key == Key.C && selectedFiles.isNotEmpty() -> {
+                        clipboard = FileClipboard(selectedFiles, isCut = false)
+                        onShowMessage("已复制 ${selectedFiles.size} 项")
+                        true
+                    }
+                    ctrl && ev.key == Key.X && selectedFiles.isNotEmpty() -> {
+                        clipboard = FileClipboard(selectedFiles, isCut = true)
+                        onShowMessage("已剪切 ${selectedFiles.size} 项")
+                        true
+                    }
+                    ctrl && ev.key == Key.V && clipboard != null -> {
+                        initiatePaste()
+                        true
+                    }
+                    ctrl && ev.key == Key.Z -> {
+                        scope.launch {
+                            val msg = withContext(Dispatchers.IO) { DesktopUndoManager.undoLast() }
+                            refreshNonce++
+                            onShowMessage(msg ?: "没有可撤销的操作")
+                        }
+                        true
+                    }
+                    ev.key == Key.F2 && selectedFiles.size == 1 -> {
+                        renameTargetFile = selectedFiles.first()
+                        true
+                    }
+                    ev.key == Key.F5 -> {
+                        refreshNonce++
+                        true
+                    }
+                    ev.key == Key.Delete && selectedFiles.isNotEmpty() -> {
+                        deleteSelected(permanent = shift)
+                        true
+                    }
+                    ev.key == Key.Backspace -> {
+                        navigateBack()
+                        true
+                    }
+                    ev.key == Key.Escape -> {
+                        selectedPaths = emptySet()
+                        true
+                    }
+                    else -> false
+                }
+            },
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Left Windows Quick Access & Drives Panel
+        LiquidGlassCard(
+            modifier = Modifier.width(210.dp).fillMaxHeight(),
+            cornerRadius = 20.dp
         ) {
-            quickDirs.forEach { (label, dir) ->
-                FilterChip(
-                    selected = currentDir.absolutePath == dir.absolutePath,
-                    onClick = { currentDir = dir; selectedPaths = emptySet() },
-                    label = { Text(label) },
-                    leadingIcon = { Icon(Icons.Default.FolderSpecial, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                )
-            }
-            VerticalDivider(modifier = Modifier.height(22.dp))
-            driveRoots.forEach { root ->
-                AssistChip(
-                    onClick = { currentDir = root; selectedPaths = emptySet() },
-                    label = { Text(root.path.trimEnd('\\').ifEmpty { root.path }) },
-                    leadingIcon = { Icon(Icons.Default.Storage, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                )
-            }
-        }
-
-        // Address bar + Search
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = { currentDir.parentFile?.let { currentDir = it; selectedPaths = emptySet() } },
-                enabled = currentDir.parentFile != null
-            ) {
-                Icon(Icons.Default.ArrowUpward, contentDescription = "上一级目录")
-            }
-            Surface(
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = currentDir.absolutePath,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("快速访问", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                quickDirs.forEach { (label, dir) ->
+                    val active = currentDir.absolutePath.equals(dir.absolutePath, ignoreCase = true)
+                    SidebarNavItem(
+                        label = label,
+                        icon = when (label) {
+                            "桌面" -> Icons.Default.DesktopWindows
+                            "下载" -> Icons.Default.Download
+                            "文档" -> Icons.Default.Description
+                            "图片" -> Icons.Default.Image
+                            "视频" -> Icons.Default.Movie
+                            "音乐" -> Icons.Default.MusicNote
+                            else -> Icons.Default.Home
+                        },
+                        selected = active,
+                        onClick = { navigateTo(dir) }
                     )
                 }
-            }
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("过滤当前目录...") },
-                singleLine = true,
-                modifier = Modifier.width(220.dp),
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                shape = RoundedCornerShape(10.dp)
-            )
-            IconButton(onClick = {
-                DesktopHelpers.pickDirectory("切换到文件夹", currentDir)?.let {
-                    currentDir = it; selectedPaths = emptySet()
+
+                SidebarNavItem(
+                    label = "最近修改文件",
+                    icon = Icons.Default.History,
+                    selected = false,
+                    onClick = { showRecentDialog = true }
+                )
+                SidebarNavItem(
+                    label = "内置回收站",
+                    icon = Icons.Default.DeleteOutline,
+                    selected = currentDir.absolutePath.equals(AppSettingsStore.builtInTrashDir.absolutePath, ignoreCase = true),
+                    onClick = { navigateTo(AppSettingsStore.builtInTrashDir) }
+                )
+
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                Text("磁盘驱动器", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                drives.forEach { drive ->
+                    val freeGb = drive.usableSpace / (1024.0 * 1024.0 * 1024.0)
+                    val totalGb = drive.totalSpace / (1024.0 * 1024.0 * 1024.0)
+                    val label = if (totalGb > 0.1) "${drive.absolutePath} (${"%.0f".format(freeGb)}G 可用)" else drive.absolutePath
+                    SidebarNavItem(
+                        label = label,
+                        icon = Icons.Default.Storage,
+                        selected = currentDir.absolutePath.equals(drive.absolutePath, ignoreCase = true),
+                        onClick = { navigateTo(drive) }
+                    )
                 }
-            }) {
-                Icon(Icons.Default.DriveFolderUpload, contentDescription = "选择文件夹")
-            }
-            IconButton(onClick = { refreshTrigger++ }) {
-                Icon(Icons.Default.Refresh, contentDescription = "刷新")
-            }
-        }
 
-        // Primary action toolbar
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Button(
-                onClick = {
-                    val target = selectedFiles.firstOrNull { it.isFile }
-                    if (target != null) extractTarget = target
-                    else onShowMessage("请先选中一个压缩包或分卷文件")
-                },
-                enabled = selectedFiles.any { it.isFile } && busyMessage == null
-            ) {
-                Icon(Icons.Default.Unarchive, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("解压选中")
-            }
-
-            FilledTonalButton(
-                onClick = { showCompressDialog = true },
-                enabled = selectedFiles.isNotEmpty() && busyMessage == null
-            ) {
-                Icon(Icons.Default.Archive, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("压缩打包 (${selectedFiles.size})")
-            }
-
-            FilledTonalButton(
-                onClick = {
-                    val target = selectedFiles.firstOrNull { it.isFile } ?: return@FilledTonalButton
-                    scope.launch {
-                        busyMessage = "正在读取压缩包目录..."
-                        busyProgress = 0.5f
-                        val list = withContext(Dispatchers.IO) { ArchiveEngine.listArchiveEntries(target) }
-                        busyMessage = null
-                        previewEntries = list
-                        previewTarget = target
+                if (favorites.isNotEmpty()) {
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                    Text("收藏夹", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                    favorites.forEach { favPath ->
+                        val f = File(favPath)
+                        SidebarNavItem(
+                            label = f.name.ifBlank { favPath },
+                            icon = Icons.Default.Star,
+                            selected = currentDir.absolutePath.equals(f.absolutePath, ignoreCase = true),
+                            onClick = { navigateTo(f) }
+                        )
                     }
-                },
-                enabled = selectedFiles.size == 1 && selectedFiles.first().isFile && busyMessage == null
-            ) {
-                Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("预览包内文件")
-            }
-
-            FilledTonalButton(
-                onClick = {
-                    scope.launch {
-                        busyMessage = "正在进行真伪分卷与二进制魔数深度扫描..."
-                        busyProgress = 0.4f
-                        val targetList = if (selectedFiles.any { it.isFile }) selectedFiles else entries.filter { it.isFile }
-                        val plan = withContext(Dispatchers.IO) { ArchiveEngine.planBatchCorrection(targetList) }
-                        busyMessage = null
-                        if (plan.isEmpty()) {
-                            onShowMessage("检测完成：所选文件的格式与分卷后缀均正常，无需纠错")
-                        } else {
-                            renamePlanItems = plan
-                        }
-                    }
-                },
-                enabled = entries.any { it.isFile } && busyMessage == null
-            ) {
-                Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("真伪分卷智能纠错")
-            }
-
-            OutlinedButton(onClick = { showNewFolderDialog = true }, enabled = busyMessage == null) {
-                Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("新建文件夹")
-            }
-
-            OutlinedButton(
-                onClick = { DesktopHelpers.openInSystemExplorer(selectedFiles.firstOrNull() ?: currentDir) }
-            ) {
-                Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("系统打开")
-            }
-
-            if (selectedPaths.isNotEmpty()) {
-                TextButton(onClick = { selectedPaths = emptySet() }) {
-                    Text("取消选择 (${selectedPaths.size})")
                 }
             }
         }
 
-        // Progress banner
-        busyMessage?.let { msg ->
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
-                Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(msg, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                    LinearProgressIndicator(progress = { busyProgress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
-                }
-            }
-        }
-
-        // File list card
-        Card(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-        ) {
-            if (entries.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("目录为空（支持直接拖入文件或压缩包到窗口）", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            } else {
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    items(entries, key = { it.absolutePath }) { file ->
-                        val isSelected = file.absolutePath in selectedPaths
-                        val isArchive = remember(file.absolutePath, file.length()) {
-                            !file.isDirectory && ArchiveEngine.isArchiveOrSplitFile(file)
+        // Main File Explorer Glass Area
+        Box(Modifier.weight(1f).fillMaxHeight()) {
+            LiquidGlassCard(Modifier.fillMaxSize(), cornerRadius = 20.dp) {
+                Column(Modifier.fillMaxSize().padding(14.dp)) {
+                    // Top Toolbar Row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        IconButton(onClick = { navigateBack() }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
                         }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(
-                                    if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                                    else MaterialTheme.colorScheme.surface
-                                )
-                                .combinedClickable(
-                                    onClick = {
-                                        selectedPaths = if (isSelected) selectedPaths - file.absolutePath else selectedPaths + file.absolutePath
-                                    },
-                                    onDoubleClick = {
-                                        if (file.isDirectory) {
-                                            currentDir = file
-                                            selectedPaths = emptySet()
-                                        } else if (isArchive) {
-                                            extractTarget = file
-                                        } else {
-                                            DesktopHelpers.openInSystemExplorer(file)
+                        IconButton(onClick = { currentDir.parentFile?.let { navigateTo(it) } }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Default.ArrowUpward, "上级目录")
+                        }
+                        IconButton(onClick = { refreshNonce++ }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Default.Refresh, "刷新 (F5)")
+                        }
+
+                        // Breadcrumbs / Editable Address Bar
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            modifier = Modifier.weight(1f).height(40.dp)
+                        ) {
+                            if (editingPath) {
+                                Row(Modifier.fillMaxSize().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    BasicTextFieldCompat(
+                                        value = pathInput,
+                                        onValueChange = { pathInput = it },
+                                        onEnter = { navigateTo(File(pathInput.trim())) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(onClick = { navigateTo(File(pathInput.trim())) }, modifier = Modifier.size(28.dp)) {
+                                        Icon(Icons.Default.Check, "跳转", modifier = Modifier.size(16.dp))
+                                    }
+                                    IconButton(onClick = { editingPath = false; pathInput = currentDir.absolutePath }, modifier = Modifier.size(28.dp)) {
+                                        Icon(Icons.Default.Close, "取消", modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxSize().clickable { editingPath = true; pathInput = currentDir.absolutePath }.padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    val crumbs = remember(currentDir) {
+                                        val list = mutableListOf<File>()
+                                        var p: File? = currentDir
+                                        while (p != null) {
+                                            list.add(p)
+                                            p = p.parentFile
+                                        }
+                                        list.reversed()
+                                    }
+                                    Row(
+                                        modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        crumbs.forEachIndexed { idx, seg ->
+                                            if (idx > 0) Text(" › ", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                                            Text(
+                                                text = seg.name.ifBlank { seg.absolutePath },
+                                                fontSize = 13.sp,
+                                                fontWeight = if (idx == crumbs.lastIndex) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (idx == crumbs.lastIndex) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .clickable { navigateTo(seg) }
+                                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                            )
                                         }
                                     }
-                                )
-                                .padding(horizontal = 14.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Checkbox(
-                                checked = isSelected,
-                                onCheckedChange = { checked ->
-                                    selectedPaths = if (checked) selectedPaths + file.absolutePath else selectedPaths - file.absolutePath
-                                }
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Icon(
-                                imageVector = when {
-                                    file.isDirectory -> Icons.Default.Folder
-                                    isArchive -> Icons.Default.FolderZip
-                                    else -> Icons.Default.InsertDriveFile
-                                },
-                                contentDescription = null,
-                                tint = when {
-                                    file.isDirectory -> MaterialTheme.colorScheme.primary
-                                    isArchive -> MaterialTheme.colorScheme.secondary
-                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = file.name,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = if (file.isDirectory) FontWeight.SemiBold else FontWeight.Normal,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (isArchive) {
-                                    Text(
-                                        text = "压缩包/分卷 · 双击解压",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.secondary
-                                    )
-                                }
-                            }
-                            Text(
-                                text = if (file.isDirectory) "文件夹" else ArchiveEngine.formatFileSize(file.length()),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.width(100.dp)
-                            )
-                            if (isArchive) {
-                                TextButton(onClick = { extractTarget = file }) {
-                                    Text("解压")
+                                    IconButton(onClick = { editingPath = true; pathInput = currentDir.absolutePath }, modifier = Modifier.size(28.dp)) {
+                                        Icon(Icons.Default.Edit, "输入路径", modifier = Modifier.size(15.dp))
+                                    }
                                 }
                             }
                         }
-                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+
+                        // Favorite star
+                        val isFav = favorites.any { it.equals(currentDir.absolutePath, ignoreCase = true) }
+                        IconButton(onClick = {
+                            favorites = AppSettingsStore.toggleFavorite(currentDir.absolutePath)
+                            onShowMessage(if (!isFav) "已添加到收藏夹" else "已取消收藏")
+                        }, modifier = Modifier.size(36.dp)) {
+                            Icon(if (isFav) Icons.Default.Star else Icons.Default.StarBorder, "收藏目录", tint = if (isFav) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+
+                        // Undo button
+                        IconButton(
+                            onClick = {
+                                scope.launch {
+                                    val msg = withContext(Dispatchers.IO) { DesktopUndoManager.undoLast() }
+                                    refreshNonce++
+                                    onShowMessage(msg ?: "没有可撤销的操作")
+                                }
+                            },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Undo, "撤销 (Ctrl+Z)")
+                        }
+
+                        // New folder
+                        IconButton(onClick = { showNewFolderDialog = true }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Default.CreateNewFolder, "新建文件夹")
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    // Second Toolbar Row: Search + Quick Actions + Sort + Grid/List + Hidden
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("过滤当前目录文件...", fontSize = 12.sp) },
+                            leadingIcon = { Icon(Icons.Default.Search, null, modifier = Modifier.size(16.dp)) },
+                            trailingIcon = if (searchQuery.isNotEmpty()) {
+                                { IconButton(onClick = { searchQuery = "" }) { Icon(Icons.Default.Close, "清空", modifier = Modifier.size(14.dp)) } }
+                            } else null,
+                            singleLine = true,
+                            modifier = Modifier.width(240.dp).height(46.dp),
+                            textStyle = LocalTextStyle.current.copy(fontSize = 13.sp)
+                        )
+
+                        if (clipboard != null) {
+                            FilledTonalButton(onClick = { initiatePaste() }) {
+                                Icon(Icons.Default.ContentPaste, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("粘贴 (${clipboard!!.files.size})", fontSize = 12.sp)
+                            }
+                        }
+
+                        OutlinedButton(onClick = { runBinaryCorrectionScan(if (selectedFiles.isNotEmpty()) selectedFiles else files) }) {
+                            Icon(Icons.Default.AutoFixHigh, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("真伪分卷/后缀纠错", fontSize = 12.sp)
+                        }
+
+                        Spacer(Modifier.weight(1f))
+
+                        // Sort dropdown
+                        Box {
+                            OutlinedButton(onClick = { sortMenuOpen = true }) {
+                                Icon(Icons.AutoMirrored.Filled.Sort, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("${sortField.label} ${if (sortAsc) "↑" else "↓"}", fontSize = 12.sp)
+                            }
+                            DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
+                                FileSortField.entries.forEach { sf ->
+                                    DropdownMenuItem(
+                                        text = { Text(sf.label) },
+                                        onClick = {
+                                            if (sortField == sf) sortAsc = !sortAsc else { sortField = sf; sortAsc = true }
+                                            sortMenuOpen = false
+                                        }
+                                    )
+                                }
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text(if (showHidden) "隐藏隐藏文件" else "显示隐藏文件") },
+                                    onClick = {
+                                        showHidden = !showHidden
+                                        AppSettingsStore.setShowHidden(showHidden)
+                                        sortMenuOpen = false
+                                    }
+                                )
+                            }
+                        }
+
+                        IconButton(onClick = {
+                            isGridView = !isGridView
+                            AppSettingsStore.setGridView(isGridView)
+                        }) {
+                            Icon(if (isGridView) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView, "切换视图")
+                        }
+                    }
+
+                    // Active Progress Banner
+                    if (busyMessage != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(busyMessage!!, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                val prog = busyProgress
+                                if (prog != null) LinearProgressIndicator(progress = { prog.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                                else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    // File list or grid
+                    if (files.isEmpty()) {
+                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
+                                Text("当前目录为空（可将 Windows 文件直接拖入此窗口）", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    } else if (isGridView) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 148.dp),
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(bottom = if (selectedFiles.isNotEmpty()) 72.dp else 8.dp)
+                        ) {
+                            itemsIndexed(files, key = { _, f -> f.absolutePath }) { idx, file ->
+                                FileItemContainer(
+                                    file = file,
+                                    isSelected = file.absolutePath in selectedPaths,
+                                    isGrid = true,
+                                    onSelect = { ctrl, shift ->
+                                        focusRequester.requestFocus()
+                                        selectedPaths = computeNextSelection(files, selectedPaths, idx, lastClickedIndex, ctrl, shift)
+                                        lastClickedIndex = idx
+                                    },
+                                    onDoubleClick = { openFileItem(file) },
+                                    onExtractCurrent = { runQuickExtract(file, toSubfolder = false) },
+                                    onExtractSubfolder = { runQuickExtract(file, toSubfolder = true) },
+                                    onOpenExtractDialog = { extractTargetFile = file },
+                                    onCompress = {
+                                        if (file.absolutePath !in selectedPaths) selectedPaths = setOf(file.absolutePath)
+                                        showCompressDialog = true
+                                    },
+                                    onRename = { renameTargetFile = file },
+                                    onCopy = {
+                                        val targets = if (file.absolutePath in selectedPaths) selectedFiles else listOf(file)
+                                        clipboard = FileClipboard(targets, isCut = false)
+                                        onShowMessage("已复制 ${targets.size} 项")
+                                    },
+                                    onCut = {
+                                        val targets = if (file.absolutePath in selectedPaths) selectedFiles else listOf(file)
+                                        clipboard = FileClipboard(targets, isCut = true)
+                                        onShowMessage("已剪切 ${targets.size} 项")
+                                    },
+                                    onDelete = {
+                                        if (file.absolutePath !in selectedPaths) selectedPaths = setOf(file.absolutePath)
+                                        deleteSelected(permanent = false)
+                                    },
+                                    onSendToTool = { tool ->
+                                        val targets = if (file.absolutePath in selectedPaths) selectedFiles else listOf(file)
+                                        onSendToTool(tool, targets)
+                                    },
+                                    onProperties = { propertiesFile = file },
+                                    onHexView = { largeViewerFile = file }
+                                )
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            contentPadding = PaddingValues(bottom = if (selectedFiles.isNotEmpty()) 72.dp else 8.dp)
+                        ) {
+                            itemsIndexed(files, key = { _, f -> f.absolutePath }) { idx, file ->
+                                FileItemContainer(
+                                    file = file,
+                                    isSelected = file.absolutePath in selectedPaths,
+                                    isGrid = false,
+                                    onSelect = { ctrl, shift ->
+                                        focusRequester.requestFocus()
+                                        selectedPaths = computeNextSelection(files, selectedPaths, idx, lastClickedIndex, ctrl, shift)
+                                        lastClickedIndex = idx
+                                    },
+                                    onDoubleClick = { openFileItem(file) },
+                                    onExtractCurrent = { runQuickExtract(file, toSubfolder = false) },
+                                    onExtractSubfolder = { runQuickExtract(file, toSubfolder = true) },
+                                    onOpenExtractDialog = { extractTargetFile = file },
+                                    onCompress = {
+                                        if (file.absolutePath !in selectedPaths) selectedPaths = setOf(file.absolutePath)
+                                        showCompressDialog = true
+                                    },
+                                    onRename = { renameTargetFile = file },
+                                    onCopy = {
+                                        val targets = if (file.absolutePath in selectedPaths) selectedFiles else listOf(file)
+                                        clipboard = FileClipboard(targets, isCut = false)
+                                        onShowMessage("已复制 ${targets.size} 项")
+                                    },
+                                    onCut = {
+                                        val targets = if (file.absolutePath in selectedPaths) selectedFiles else listOf(file)
+                                        clipboard = FileClipboard(targets, isCut = true)
+                                        onShowMessage("已剪切 ${targets.size} 项")
+                                    },
+                                    onDelete = {
+                                        if (file.absolutePath !in selectedPaths) selectedPaths = setOf(file.absolutePath)
+                                        deleteSelected(permanent = false)
+                                    },
+                                    onSendToTool = { tool ->
+                                        val targets = if (file.absolutePath in selectedPaths) selectedFiles else listOf(file)
+                                        onSendToTool(tool, targets)
+                                    },
+                                    onProperties = { propertiesFile = file },
+                                    onHexView = { largeViewerFile = file }
+                                )
+                            }
+                        }
+                    }
+
+                    // Status Footer
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "共 ${files.size} 项${if (selectedFiles.isNotEmpty()) "  ·  已选 ${selectedFiles.size} 项" else ""}",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            "右键打开菜单 · 双击预览/播放 · 支持 Ctrl/Shift 多选与全局拖拽",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                        )
+                    }
+                }
+            }
+
+            // Floating Android-style LiquidGlass Batch Selection Toolbar
+            if (selectedFiles.isNotEmpty()) {
+                LiquidGlassCapsule(
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 26.dp),
+                    cornerRadius = 24.dp
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text("已选 ${selectedFiles.size} 项", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 6.dp))
+                        TextButton(onClick = { showCompressDialog = true }) {
+                            Icon(Icons.Default.FolderZip, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("压缩/分卷", fontSize = 12.sp)
+                        }
+                        TextButton(onClick = {
+                            clipboard = FileClipboard(selectedFiles, isCut = false)
+                            onShowMessage("已复制 ${selectedFiles.size} 项")
+                        }) { Text("复制", fontSize = 12.sp) }
+                        TextButton(onClick = {
+                            clipboard = FileClipboard(selectedFiles, isCut = true)
+                            onShowMessage("已剪切 ${selectedFiles.size} 项")
+                        }) { Text("剪切", fontSize = 12.sp) }
+                        TextButton(onClick = { onSendToTool("batch_rename", selectedFiles) }) { Text("批量重命名", fontSize = 12.sp) }
+                        TextButton(
+                            onClick = { deleteSelected(permanent = false) },
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                        ) { Text("删除", fontSize = 12.sp) }
+                        IconButton(onClick = { selectedPaths = emptySet() }, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Default.Close, "取消多选", modifier = Modifier.size(16.dp))
+                        }
                     }
                 }
             }
         }
     }
 
-    // Extract dialog
-    extractTarget?.let { target ->
-        var password by remember(target) { mutableStateOf("") }
-        var codePage by remember(target) { mutableStateOf(0) }
-        var destPath by remember(target) {
-            val cleanBase = ArchiveEngine.getBaseCleanName(target).substringBeforeLast('.')
-            mutableStateOf(File(target.parentFile ?: currentDir, cleanBase.ifBlank { "extracted" }).absolutePath)
-        }
-        AlertDialog(
-            onDismissRequest = { extractTarget = null },
-            title = { Text("解压压缩包") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("源文件：${target.name}", style = MaterialTheme.typography.bodySmall)
-                    OutlinedTextField(
-                        value = destPath,
-                        onValueChange = { destPath = it },
-                        label = { Text("解压输出目录") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        trailingIcon = {
-                            IconButton(onClick = {
-                                DesktopHelpers.pickDirectory("选择解压目标目录", File(destPath).parentFile)?.let {
-                                    destPath = it.absolutePath
-                                }
-                            }) { Icon(Icons.Default.FolderOpen, contentDescription = "浏览") }
-                        }
-                    )
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it },
-                        label = { Text("解压密码（无密码可留空）") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("文件名编码：", style = MaterialTheme.typography.bodySmall)
-                        listOf(0 to "自动", 936 to "GBK/中文", 950 to "Big5", 932 to "Shift-JIS").forEach { (cp, lbl) ->
-                            FilterChip(selected = codePage == cp, onClick = { codePage = cp }, label = { Text(lbl) })
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    val outDir = File(destPath)
-                    val pwd = password
-                    val cp = codePage
-                    extractTarget = null
-                    scope.launch {
-                        busyMessage = "正在解压 ${target.name}..."
-                        busyProgress = 0.05f
-                        val err = withContext(Dispatchers.IO) {
-                            runCatching {
-                                ArchiveEngine.extractArchive(target, outDir, pwd, cp) { p, m ->
-                                    busyProgress = p
-                                    busyMessage = m
-                                }
-                            }.exceptionOrNull()
-                        }
-                        busyMessage = null
-                        refreshTrigger++
-                        if (err == null) {
-                            onShowMessage("解压成功！已输出至：${outDir.absolutePath}")
-                        } else {
-                            onShowMessage("解压失败：${err.message}")
-                        }
-                    }
-                }) { Text("开始解压") }
-            },
-            dismissButton = { TextButton(onClick = { extractTarget = null }) { Text("取消") } }
-        )
-    }
-
-    // Compress dialog
-    if (showCompressDialog) {
-        val defaultName = remember(selectedFiles) {
-            if (selectedFiles.size == 1) selectedFiles.first().nameWithoutExtension.ifBlank { selectedFiles.first().name }
-            else "archive_${System.currentTimeMillis() % 10000}"
-        }
-        var archiveName by remember { mutableStateOf(defaultName) }
-        var format by remember { mutableStateOf("zip") }
-        var password by remember { mutableStateOf("") }
-        var splitMbText by remember { mutableStateOf("") }
-        var level by remember { mutableStateOf(5) }
-        AlertDialog(
-            onDismissRequest = { showCompressDialog = false },
-            title = { Text("压缩打包 (${selectedFiles.size} 项)") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = archiveName,
-                        onValueChange = { archiveName = it },
-                        label = { Text("压缩包文件名（不含后缀）") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                        listOf("zip", "7z", "tar", "gz", "bz2", "xz", "wim").forEach { fmt ->
-                            FilterChip(selected = format == fmt, onClick = { format = fmt }, label = { Text(fmt.uppercase()) })
-                        }
-                    }
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it },
-                        label = { Text("加密密码（可选，7z/zip 支持）") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = splitMbText,
-                        onValueChange = { splitMbText = it.filter { c -> c.isDigit() } },
-                        label = { Text("分卷大小 (MB，留空为不分卷)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Text("压缩等级：$level (0=存储, 5=标准, 9=极限)", style = MaterialTheme.typography.bodySmall)
-                    Slider(value = level.toFloat(), onValueChange = { level = it.toInt() }, valueRange = 0f..9f, steps = 8)
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    val destFile = File(currentDir, "$archiveName.$format")
-                    val splitBytes = (splitMbText.toLongOrNull() ?: 0L) * 1024L * 1024L
-                    val srcList = selectedFiles.toList()
-                    val fmt = format
-                    val pwd = password
-                    val lv = level
-                    showCompressDialog = false
-                    scope.launch {
-                        busyMessage = "正在压缩 ${destFile.name}..."
-                        busyProgress = 0.05f
-                        val err = withContext(Dispatchers.IO) {
-                            runCatching {
-                                ArchiveEngine.compressArchive(
-                                    sourceFiles = srcList,
-                                    destFile = destFile,
-                                    format = fmt,
-                                    password = pwd,
-                                    level = lv,
-                                    volumeSizeBytes = splitBytes
-                                ) { p, m ->
-                                    busyProgress = p
-                                    busyMessage = m
-                                }
-                            }.exceptionOrNull()
-                        }
-                        busyMessage = null
-                        refreshTrigger++
-                        if (err == null) onShowMessage("压缩完成：${destFile.name}")
-                        else onShowMessage("压缩失败：${err.message}")
-                    }
-                }) { Text("开始压缩") }
-            },
-            dismissButton = { TextButton(onClick = { showCompressDialog = false }) { Text("取消") } }
-        )
-    }
-
-    // Archive preview dialog
-    previewTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { previewTarget = null },
-            title = { Text("压缩包内容预览 (${previewEntries.size} 项)") },
-            text = {
-                Box(modifier = Modifier.width(520.dp).height(360.dp)) {
-                    if (previewEntries.isEmpty()) {
-                        Text("未能读取条目（可能需要密码或依赖原生引擎）", modifier = Modifier.align(Alignment.Center))
-                    } else {
-                        LazyColumn {
-                            items(previewEntries) { entry ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = (if (entry.isDirectory) "📁 " else "📄 ") + entry.name,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.weight(1f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = if (entry.isDirectory) "" else ArchiveEngine.formatFileSize(entry.size),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+    // ---- Dialogs ----
+    if (showCompressDialog && selectedFiles.isNotEmpty()) {
+        CompressArchiveDialog(
+            sourceFiles = selectedFiles,
+            defaultDir = currentDir,
+            onDismiss = { showCompressDialog = false },
+            onConfirm = { req ->
+                showCompressDialog = false
+                scope.launch {
+                    busyMessage = "正在压缩打包 ${req.destFile.name}..."
+                    busyProgress = 0.05f
+                    val res = withContext(Dispatchers.IO) {
+                        runCatching {
+                            ArchiveEngine.compressArchive(
+                                sourceFiles = selectedFiles,
+                                destFile = req.destFile,
+                                format = req.format,
+                                password = req.password,
+                                level = req.level,
+                                solid = req.solid,
+                                volumeSizeBytes = req.volumeSizeBytes,
+                                zipSplitMode = req.zipSplitMode,
+                                zipEnginePreference = req.zipEnginePreference,
+                                zipEncryptionMode = req.zipEncryptionMode
+                            ) { p, msg ->
+                                busyProgress = p
+                                busyMessage = msg
                             }
                         }
                     }
-                }
-            },
-            confirmButton = {
-                Button(onClick = { previewTarget = null; extractTarget = target }) { Text("去解压") }
-            },
-            dismissButton = { TextButton(onClick = { previewTarget = null }) { Text("关闭") } }
-        )
-    }
-
-    // Batch smart split/format correction preview dialog
-    renamePlanItems?.let { plan ->
-        AlertDialog(
-            onDismissRequest = { renamePlanItems = null },
-            title = { Text("真伪分卷智能纠错方案 (${plan.size} 项)") },
-            text = {
-                Box(modifier = Modifier.width(560.dp).height(340.dp)) {
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(plan) { item ->
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                            ) {
-                                Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text("${item.sourceFile.name}  →  ${item.targetName}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
-                                    Text(item.reason, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    val itemsToApply = plan
-                    renamePlanItems = null
-                    scope.launch {
-                        val count = withContext(Dispatchers.IO) { ArchiveEngine.applyBatchRenamePlan(itemsToApply) }
-                        refreshTrigger++
+                    busyMessage = null
+                    busyProgress = null
+                    res.onSuccess {
                         selectedPaths = emptySet()
-                        onShowMessage("已完成安全两阶段重命名，成功纠错 $count 个文件")
+                        refreshNonce++
+                        onShowMessage("压缩完成: ${req.destFile.name}")
+                    }.onFailure {
+                        onShowMessage("压缩失败: ${it.message}")
                     }
-                }) { Text("确认执行纠错") }
-            },
-            dismissButton = { TextButton(onClick = { renamePlanItems = null }) { Text("取消") } }
+                }
+            }
         )
     }
 
-    // New folder dialog
+    extractTargetFile?.let { target ->
+        ExtractArchiveDialog(
+            archiveFile = target,
+            onDismiss = { extractTargetFile = null },
+            onExtract = { destDir, pwd, cp ->
+                extractTargetFile = null
+                scope.launch {
+                    busyMessage = "正在解压 ${target.name}..."
+                    busyProgress = 0.05f
+                    val res = withContext(Dispatchers.IO) {
+                        runCatching {
+                            ArchiveEngine.extractArchive(target, destDir, pwd, cp) { p, msg ->
+                                busyProgress = p
+                                busyMessage = msg
+                            }
+                        }
+                    }
+                    busyMessage = null
+                    busyProgress = null
+                    res.onSuccess {
+                        refreshNonce++
+                        onShowMessage("解压完成 -> ${destDir.absolutePath}")
+                    }.onFailure {
+                        onShowMessage("解压失败: ${it.message}")
+                    }
+                }
+            }
+        )
+    }
+
+    imageViewerState?.let { (imgs, idx) ->
+        ImageViewerDialog(images = imgs, initialIndex = idx, onDismiss = { imageViewerState = null })
+    }
+
+    largeViewerFile?.let { f ->
+        LargeFileViewerDialog(file = f, onDismiss = { largeViewerFile = null })
+    }
+
+    propertiesFile?.let { f ->
+        FilePropertiesDialog(file = f, onDismiss = { propertiesFile = null })
+    }
+
+    if (showRecentDialog) {
+        RecentFilesDialog(
+            onDismiss = { showRecentDialog = false },
+            onLocateFile = { f ->
+                f.parentFile?.let { navigateTo(it) }
+                selectedPaths = setOf(f.absolutePath)
+            }
+        )
+    }
+
     if (showNewFolderDialog) {
-        var folderName by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showNewFolderDialog = false },
-            title = { Text("新建文件夹") },
-            text = {
-                OutlinedTextField(
-                    value = folderName,
-                    onValueChange = { folderName = it },
-                    label = { Text("文件夹名称") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
+        var name by remember { mutableStateOf("新建文件夹") }
+        BouncyGlassDialog(onDismissRequest = { showNewFolderDialog = false }, width = 420.dp) {
+            Text("新建文件夹", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("文件夹名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(14.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = { showNewFolderDialog = false }) { Text("取消") }
+                Spacer(Modifier.width(8.dp))
                 Button(onClick = {
-                    val err = ArchiveEngine.validateFileName(folderName)
+                    val err = ArchiveEngine.validateFileName(name.trim())
                     if (err != null) {
                         onShowMessage(err)
                     } else {
-                        File(currentDir, folderName.trim()).mkdirs()
-                        refreshTrigger++
-                        showNewFolderDialog = false
+                        val f = File(currentDir, name.trim())
+                        if (f.mkdirs()) {
+                            refreshNonce++
+                            showNewFolderDialog = false
+                            onShowMessage("已创建文件夹: ${f.name}")
+                        } else {
+                            onShowMessage("创建失败（文件夹可能已存在）")
+                        }
                     }
                 }) { Text("创建") }
-            },
-            dismissButton = { TextButton(onClick = { showNewFolderDialog = false }) { Text("取消") } }
+            }
+        }
+    }
+
+    renameTargetFile?.let { f ->
+        var newName by remember(f) { mutableStateOf(f.name) }
+        BouncyGlassDialog(onDismissRequest = { renameTargetFile = null }, width = 440.dp) {
+            Text("重命名", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(value = newName, onValueChange = { newName = it }, label = { Text("新名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(14.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = { renameTargetFile = null }) { Text("取消") }
+                Spacer(Modifier.width(8.dp))
+                Button(onClick = {
+                    val clean = newName.trim()
+                    val err = ArchiveEngine.validateFileName(clean)
+                    if (err != null) {
+                        onShowMessage(err)
+                    } else {
+                        val dst = File(f.parentFile, clean)
+                        if (f.renameTo(dst)) {
+                            DesktopUndoManager.push(UndoRecord.Rename(f.absolutePath, dst.absolutePath))
+                            renameTargetFile = null
+                            refreshNonce++
+                            onShowMessage("已重命名为: $clean")
+                        } else {
+                            onShowMessage("重命名失败（目标可能已存在或被占用）")
+                        }
+                    }
+                }) { Text("确定") }
+            }
+        }
+    }
+
+    pendingPasteConflicts?.let { (cb, count) ->
+        ConflictStrategyDialog(
+            conflictCount = count,
+            isMove = cb.isCut,
+            onDismiss = { pendingPasteConflicts = null },
+            onSelect = { strat ->
+                pendingPasteConflicts = null
+                runPaste(cb, strat)
+            }
         )
     }
+
+    batchCorrectionPlan?.let { plan ->
+        BouncyGlassDialog(onDismissRequest = { batchCorrectionPlan = null }, width = 640.dp, maxHeight = 680.dp) {
+            Text("二进制真伪分卷与后缀纠错预览 (${plan.size} 项)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(10.dp))
+            LazyColumn(Modifier.weight(1f, fill = false).heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                itemsIndexed(plan) { _, item ->
+                    Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(10.dp)) {
+                            Text("${item.source.name}  →  ${item.targetName}", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
+                            Text("真实类型：${item.detectedExtension.uppercase()}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = { batchCorrectionPlan = null }) { Text("取消") }
+                Spacer(Modifier.width(8.dp))
+                Button(onClick = {
+                    val toRun = plan
+                    batchCorrectionPlan = null
+                    scope.launch {
+                        val n = withContext(Dispatchers.IO) { ArchiveEngine.applyBatchRenamePlan(toRun) }
+                        refreshNonce++
+                        onShowMessage("已纠错重命名 $n 个文件")
+                    }
+                }) { Text("执行批量纠错") }
+            }
+        }
+    }
+}
+
+private fun computeNextSelection(
+    files: List<File>,
+    current: Set<String>,
+    index: Int,
+    lastIndex: Int,
+    ctrl: Boolean,
+    shift: Boolean
+): Set<String> {
+    val path = files.getOrNull(index)?.absolutePath ?: return current
+    return when {
+        shift && lastIndex in files.indices -> {
+            val lo = minOf(lastIndex, index)
+            val hi = maxOf(lastIndex, index)
+            current + files.subList(lo, hi + 1).map { it.absolutePath }
+        }
+        ctrl -> if (path in current) current - path else current + path
+        else -> setOf(path)
+    }
+}
+
+@Composable
+private fun SidebarNavItem(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val bg = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f) else Color.Transparent
+    val fg = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, modifier = Modifier.size(16.dp), tint = fg)
+        Spacer(Modifier.width(8.dp))
+        Text(label, fontSize = 12.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun BasicTextFieldCompat(
+    value: String,
+    onValueChange: (String) -> Unit,
+    onEnter: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    androidx.compose.foundation.text.BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        textStyle = LocalTextStyle.current.copy(fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface),
+        modifier = modifier.onPreviewKeyEvent { ev ->
+            if (ev.type == KeyEventType.KeyDown && (ev.key == Key.Enter || ev.key == Key.NumPadEnter)) {
+                onEnter(); true
+            } else false
+        }
+    )
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun FileItemContainer(
+    file: File,
+    isSelected: Boolean,
+    isGrid: Boolean,
+    onSelect: (ctrl: Boolean, shift: Boolean) -> Unit,
+    onDoubleClick: () -> Unit,
+    onExtractCurrent: () -> Unit,
+    onExtractSubfolder: () -> Unit,
+    onOpenExtractDialog: () -> Unit,
+    onCompress: () -> Unit,
+    onRename: () -> Unit,
+    onCopy: () -> Unit,
+    onCut: () -> Unit,
+    onDelete: () -> Unit,
+    onSendToTool: (String) -> Unit,
+    onProperties: () -> Unit,
+    onHexView: () -> Unit
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    var isHovered by remember { mutableStateOf(false) }
+    val isArchive = remember(file) { !file.isDirectory && ArchiveEngine.isArchiveOrSplitFile(file) }
+    val isImage = remember(file) { DesktopHelpers.isImageFile(file) }
+    val isVideo = remember(file) { DesktopHelpers.isVideoFile(file) }
+    val isAudio = remember(file) { DesktopHelpers.isAudioFile(file) }
+
+    val thumb by produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, file, isGrid) {
+        if (isImage && file.length() in 1L..(15L * 1024 * 1024)) {
+            value = withContext(Dispatchers.IO) { DesktopHelpers.loadImageBitmap(file) }
+        }
+    }
+
+    val bg = when {
+        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+        isHovered -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+        else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.45f)
+    }
+    val border = if (isSelected) BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary)
+    else BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+    Box {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = bg,
+            border = border,
+            modifier = Modifier
+                .fillMaxWidth()
+                .onPointerEvent(PointerEventType.Enter) { isHovered = true }
+                .onPointerEvent(PointerEventType.Exit) { isHovered = false }
+                .onPointerEvent(PointerEventType.Press) { ev ->
+                    if (ev.buttons.isSecondaryPressed) {
+                        menuExpanded = true
+                    } else if (ev.buttons.isPrimaryPressed) {
+                        onSelect(ev.keyboardModifiers.isCtrlPressed, ev.keyboardModifiers.isShiftPressed)
+                    }
+                }
+                .pointerInput(file.absolutePath) {
+                    detectTapGestures(onDoubleTap = { onDoubleClick() })
+                }
+        ) {
+            if (isGrid) {
+                Column(
+                    modifier = Modifier.padding(10.dp).height(118.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
+                        when {
+                            file.isDirectory -> ModernFolderIcon(Modifier.size(50.dp))
+                            thumb != null -> Image(thumb!!, file.name, contentScale = ContentScale.Crop, modifier = Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)))
+                            else -> FileTypeGlyph(file, isArchive, isImage, isVideo, isAudio, 38.dp)
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(file.name, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        if (file.isDirectory) "文件夹" else ArchiveEngine.formatFileSize(file.length()),
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
+                        when {
+                            file.isDirectory -> ModernFolderIcon(Modifier.size(30.dp))
+                            thumb != null -> Image(thumb!!, file.name, contentScale = ContentScale.Crop, modifier = Modifier.size(32.dp).clip(RoundedCornerShape(7.dp)))
+                            else -> FileTypeGlyph(file, isArchive, isImage, isVideo, isAudio, 24.dp)
+                        }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(file.name, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                if (file.isDirectory) "文件夹" else ArchiveEngine.formatFileSize(file.length()),
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(DesktopHelpers.formatDateTime(file.lastModified()), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (isArchive) {
+                                Text("压缩/分卷", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                    IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.MoreVert, "更多操作", modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+
+        // Full Windows Desktop Context Menu
+        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+            DropdownMenuItem(text = { Text("打开") }, leadingIcon = { Icon(Icons.Default.OpenInNew, null) }, onClick = { menuExpanded = false; onDoubleClick() })
+            if (file.isFile) {
+                DropdownMenuItem(text = { Text("用系统默认程序打开") }, leadingIcon = { Icon(Icons.Default.Launch, null) }, onClick = { menuExpanded = false; DesktopHelpers.openWithSystemDefault(file) })
+            }
+            if (isArchive) {
+                HorizontalDivider()
+                DropdownMenuItem(text = { Text("解压到独立同名文件夹") }, leadingIcon = { Icon(Icons.Default.Unarchive, null) }, onClick = { menuExpanded = false; onExtractSubfolder() })
+                DropdownMenuItem(text = { Text("解压到当前文件夹") }, leadingIcon = { Icon(Icons.Default.Unarchive, null) }, onClick = { menuExpanded = false; onExtractCurrent() })
+                DropdownMenuItem(text = { Text("高级解压与预览...") }, leadingIcon = { Icon(Icons.Default.Preview, null) }, onClick = { menuExpanded = false; onOpenExtractDialog() })
+            }
+            HorizontalDivider()
+            DropdownMenuItem(text = { Text("压缩 / 自定义分卷打包...") }, leadingIcon = { Icon(Icons.Default.FolderZip, null) }, onClick = { menuExpanded = false; onCompress() })
+            DropdownMenuItem(text = { Text("复制 (Ctrl+C)") }, leadingIcon = { Icon(Icons.Default.ContentCopy, null) }, onClick = { menuExpanded = false; onCopy() })
+            DropdownMenuItem(text = { Text("剪切 (Ctrl+X)") }, leadingIcon = { Icon(Icons.Default.ContentCut, null) }, onClick = { menuExpanded = false; onCut() })
+            DropdownMenuItem(text = { Text("重命名 (F2)") }, leadingIcon = { Icon(Icons.Default.DriveFileRenameOutline, null) }, onClick = { menuExpanded = false; onRename() })
+            DropdownMenuItem(text = { Text("移入回收站 (Delete)") }, leadingIcon = { Icon(Icons.Default.DeleteOutline, null, tint = MaterialTheme.colorScheme.error) }, onClick = { menuExpanded = false; onDelete() })
+            if (file.isFile) {
+                HorizontalDivider()
+                DropdownMenuItem(text = { Text("发送到：文件伪装") }, leadingIcon = { Icon(Icons.Default.EnhancedEncryption, null) }, onClick = { menuExpanded = false; onSendToTool("camouflage") })
+                if (isImage) {
+                    DropdownMenuItem(text = { Text("发送到：图片混淆") }, leadingIcon = { Icon(Icons.Default.GridOn, null) }, onClick = { menuExpanded = false; onSendToTool("confusion") })
+                    DropdownMenuItem(text = { Text("发送到：EXIF 元数据编辑") }, leadingIcon = { Icon(Icons.Default.CameraAlt, null) }, onClick = { menuExpanded = false; onSendToTool("exif") })
+                }
+                if (isVideo || isAudio) {
+                    DropdownMenuItem(text = { Text("发送到：音视频转换") }, leadingIcon = { Icon(Icons.Default.MovieFilter, null) }, onClick = { menuExpanded = false; onSendToTool("ezconvert") })
+                }
+                DropdownMenuItem(text = { Text("文本 / Hex 十六进制查看") }, leadingIcon = { Icon(Icons.Default.Code, null) }, onClick = { menuExpanded = false; onHexView() })
+            }
+            HorizontalDivider()
+            DropdownMenuItem(text = { Text("复制完整路径") }, leadingIcon = { Icon(Icons.Default.Link, null) }, onClick = { menuExpanded = false; DesktopHelpers.copyToClipboard(file.absolutePath) })
+            DropdownMenuItem(text = { Text("在资源管理器中显示") }, leadingIcon = { Icon(Icons.Default.FolderOpen, null) }, onClick = { menuExpanded = false; DesktopHelpers.revealInExplorer(file) })
+            DropdownMenuItem(text = { Text("属性与 SHA-256") }, leadingIcon = { Icon(Icons.Default.Info, null) }, onClick = { menuExpanded = false; onProperties() })
+        }
+    }
+}
+
+@Composable
+private fun FileTypeGlyph(
+    file: File,
+    isArchive: Boolean,
+    isImage: Boolean,
+    isVideo: Boolean,
+    isAudio: Boolean,
+    size: androidx.compose.ui.unit.Dp
+) {
+    val (icon, tint) = when {
+        isArchive -> Icons.Default.FolderZip to Color(0xFF4F46E5)
+        DesktopHelpers.isApkFile(file) -> Icons.Default.Android to Color(0xFF10B981)
+        isImage -> Icons.Default.Image to Color(0xFFEC4899)
+        isVideo -> Icons.Default.Movie to Color(0xFF8B5CF6)
+        isAudio -> Icons.Default.Audiotrack to Color(0xFF06B6D4)
+        DesktopHelpers.isTextFile(file) -> Icons.Default.Description to Color(0xFF2563EB)
+        else -> Icons.Default.InsertDriveFile to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Icon(icon, null, tint = tint, modifier = Modifier.size(size))
 }

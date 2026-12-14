@@ -1,134 +1,213 @@
 package com.angitq.toolbox.desktop.ui
 
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import java.awt.Desktop
+import java.awt.Toolkit
 import java.awt.datatransfer.DataFlavor
+import java.awt.datatransfer.StringSelection
 import java.awt.dnd.DnDConstants
 import java.awt.dnd.DropTarget
 import java.awt.dnd.DropTargetAdapter
 import java.awt.dnd.DropTargetDropEvent
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import javax.imageio.ImageIO
 import javax.swing.JFileChooser
 import javax.swing.SwingUtilities
 import javax.swing.filechooser.FileNameExtensionFilter
 
 object DesktopHelpers {
 
+    val isWindows: Boolean = System.getProperty("os.name", "").lowercase(Locale.ROOT).contains("win")
+    private val DATE_FMT = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT)
+
+    fun formatDateTime(millis: Long): String = synchronized(DATE_FMT) { DATE_FMT.format(Date(millis)) }
+
+    fun detectSystemDarkMode(): Boolean {
+        if (!isWindows) return false
+        return runCatching {
+            val p = ProcessBuilder(
+                "reg", "query",
+                "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                "/v", "AppsUseLightTheme"
+            ).redirectErrorStream(true).start()
+            val out = p.inputStream.bufferedReader().readText()
+            p.waitFor()
+            out.contains("0x0")
+        }.getOrDefault(false)
+    }
+
+    fun getQuickAccessDirs(): List<Pair<String, File>> {
+        val home = File(System.getProperty("user.home", "."))
+        val candidates = listOf(
+            "桌面" to File(home, "Desktop"),
+            "下载" to File(home, "Downloads"),
+            "文档" to File(home, "Documents"),
+            "图片" to File(home, "Pictures"),
+            "视频" to File(home, "Videos"),
+            "音乐" to File(home, "Music"),
+            "用户主目录" to home
+        )
+        return candidates.filter { it.second.exists() && it.second.isDirectory }
+    }
+
+    fun getSystemDrives(): List<File> =
+        File.listRoots()?.filter { it.exists() }?.sortedBy { it.absolutePath } ?: listOf(File(System.getProperty("user.home", ".")))
+
+    fun isImageFile(file: File): Boolean =
+        file.isFile && file.extension.lowercase(Locale.ROOT) in setOf("png", "jpg", "jpeg", "bmp", "gif", "webp")
+
+    fun isVideoFile(file: File): Boolean =
+        file.isFile && file.extension.lowercase(Locale.ROOT) in setOf("mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "ts", "m4s", "rmvb")
+
+    fun isAudioFile(file: File): Boolean =
+        file.isFile && file.extension.lowercase(Locale.ROOT) in setOf("mp3", "flac", "wav", "aac", "m4a", "ogg", "opus", "wma")
+
+    fun isTextFile(file: File): Boolean =
+        file.isFile && file.extension.lowercase(Locale.ROOT) in setOf("txt", "log", "json", "xml", "yml", "yaml", "md", "ini", "cfg", "properties", "csv", "kt", "java", "cpp", "h", "py", "js", "ts", "html", "css", "bat", "ps1", "sh")
+
+    fun isApkFile(file: File): Boolean =
+        file.isFile && file.extension.lowercase(Locale.ROOT) in setOf("apk", "apks", "xapk", "apkm")
+
+    fun loadImageBitmap(file: File): ImageBitmap? = runCatching {
+        ImageIO.read(file)?.toComposeImageBitmap()
+    }.getOrNull()
+
+    fun loadImageBitmapFromBytes(bytes: ByteArray): ImageBitmap? = runCatching {
+        ImageIO.read(bytes.inputStream())?.toComposeImageBitmap()
+    }.getOrNull()
+
+    fun copyToClipboard(text: String) {
+        runCatching {
+            Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
+        }
+    }
+
+    fun pickFiles(
+        title: String = "选择文件",
+        multiSelect: Boolean = true,
+        directoriesOnly: Boolean = false,
+        initialDir: File? = null,
+        filterDesc: String? = null,
+        extensions: List<String> = emptyList()
+    ): List<File> {
+        var result: List<File> = emptyList()
+        val task = Runnable {
+            val chooser = JFileChooser(initialDir ?: File(System.getProperty("user.home", "."))).apply {
+                dialogTitle = title
+                isMultiSelectionEnabled = multiSelect
+                fileSelectionMode = if (directoriesOnly) JFileChooser.DIRECTORIES_ONLY else JFileChooser.FILES_AND_DIRECTORIES
+                if (!directoriesOnly && filterDesc != null && extensions.isNotEmpty()) {
+                    fileFilter = FileNameExtensionFilter(filterDesc, *extensions.toTypedArray())
+                }
+            }
+            if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
+                result = if (multiSelect) chooser.selectedFiles.toList() else listOfNotNull(chooser.selectedFile)
+            }
+        }
+        if (SwingUtilities.isEventDispatchThread()) task.run() else SwingUtilities.invokeAndWait(task)
+        return result
+    }
+
     fun pickSingleFile(
         title: String = "选择文件",
         initialDir: File? = null,
         filterDesc: String? = null,
         extensions: List<String> = emptyList()
-    ): File? {
-        var result: File? = null
-        val action = {
-            val chooser = JFileChooser(initialDir ?: File(System.getProperty("user.home"))).apply {
+    ): File? = pickFiles(title, multiSelect = false, directoriesOnly = false, initialDir, filterDesc, extensions).firstOrNull()
+
+    fun pickMultipleFiles(
+        title: String = "选择文件",
+        initialDir: File? = null,
+        allowDirectories: Boolean = false,
+        filterDesc: String? = null,
+        extensions: List<String> = emptyList()
+    ): List<File> {
+        var result: List<File> = emptyList()
+        val task = Runnable {
+            val chooser = JFileChooser(initialDir ?: File(System.getProperty("user.home", "."))).apply {
                 dialogTitle = title
-                fileSelectionMode = JFileChooser.FILES_ONLY
-                isMultiSelectionEnabled = false
-                if (filterDesc != null && extensions.isNotEmpty()) {
+                isMultiSelectionEnabled = true
+                fileSelectionMode = if (allowDirectories) JFileChooser.FILES_AND_DIRECTORIES else JFileChooser.FILES_ONLY
+                if (!allowDirectories && filterDesc != null && extensions.isNotEmpty()) {
                     fileFilter = FileNameExtensionFilter(filterDesc, *extensions.toTypedArray())
                 }
             }
             if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
-                result = chooser.selectedFile
+                result = chooser.selectedFiles.toList()
             }
         }
-        if (SwingUtilities.isEventDispatchThread()) action() else SwingUtilities.invokeAndWait(action)
+        if (SwingUtilities.isEventDispatchThread()) task.run() else SwingUtilities.invokeAndWait(task)
         return result
     }
 
-    fun pickMultipleFiles(
-        title: String = "选择文件（可多选）",
-        initialDir: File? = null,
-        allowDirectories: Boolean = false
-    ): List<File> {
-        var result: List<File> = emptyList()
-        val action = {
-            val chooser = JFileChooser(initialDir ?: File(System.getProperty("user.home"))).apply {
-                dialogTitle = title
-                fileSelectionMode = if (allowDirectories) JFileChooser.FILES_AND_DIRECTORIES else JFileChooser.FILES_ONLY
-                isMultiSelectionEnabled = true
-            }
-            if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
-                result = chooser.selectedFiles?.toList().orEmpty()
-            }
-        }
-        if (SwingUtilities.isEventDispatchThread()) action() else SwingUtilities.invokeAndWait(action)
-        return result
-    }
-
-    fun pickDirectory(title: String = "选择文件夹", initialDir: File? = null): File? {
+    fun pickSaveFile(title: String = "保存文件", defaultFile: File? = null): File? {
         var result: File? = null
-        val action = {
-            val chooser = JFileChooser(initialDir ?: File(System.getProperty("user.home"))).apply {
+        val task = Runnable {
+            val chooser = JFileChooser(defaultFile?.parentFile ?: File(System.getProperty("user.home", "."))).apply {
                 dialogTitle = title
-                fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
-                isAcceptAllFileFilterUsed = false
-            }
-            if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
-                result = chooser.selectedFile
-            }
-        }
-        if (SwingUtilities.isEventDispatchThread()) action() else SwingUtilities.invokeAndWait(action)
-        return result
-    }
-
-    fun pickSaveFile(title: String = "保存到...", defaultFile: File): File? {
-        var result: File? = null
-        val action = {
-            val chooser = JFileChooser(defaultFile.parentFile ?: File(System.getProperty("user.home"))).apply {
-                dialogTitle = title
-                selectedFile = defaultFile
+                if (defaultFile != null) selectedFile = defaultFile
             }
             if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
                 result = chooser.selectedFile
             }
         }
-        if (SwingUtilities.isEventDispatchThread()) action() else SwingUtilities.invokeAndWait(action)
+        if (SwingUtilities.isEventDispatchThread()) task.run() else SwingUtilities.invokeAndWait(task)
         return result
     }
 
-    fun openInSystemExplorer(target: File) {
-        try {
-            val isWin = System.getProperty("os.name", "").lowercase().contains("win")
-            if (isWin) {
-                if (target.isFile) {
-                    ProcessBuilder("explorer.exe", "/select,${target.absolutePath}").start()
+    fun openInSystemExplorer(file: File) = revealInExplorer(file)
+
+    fun pickDirectory(title: String = "选择文件夹", initialDir: File? = null): File? =
+        pickFiles(title, multiSelect = false, directoriesOnly = true, initialDir).firstOrNull()
+
+    fun openWithSystemDefault(file: File): Boolean {
+        return runCatching {
+            if (Desktop.isDesktopSupported()) {
+                Desktop.getDesktop().open(file)
+                true
+            } else false
+        }.getOrDefault(false)
+    }
+
+    fun revealInExplorer(file: File) {
+        runCatching {
+            if (isWindows) {
+                if (file.isFile) {
+                    ProcessBuilder("explorer.exe", "/select,${file.absolutePath}").start()
                 } else {
-                    ProcessBuilder("explorer.exe", target.absolutePath).start()
+                    ProcessBuilder("explorer.exe", file.absolutePath).start()
                 }
             } else if (Desktop.isDesktopSupported()) {
-                Desktop.getDesktop().open(if (target.isFile) target.parentFile else target)
+                Desktop.getDesktop().open(if (file.isDirectory) file else file.parentFile)
             }
-        } catch (_: Throwable) {
         }
     }
 
-    fun attachFileDropTarget(component: java.awt.Component, onFilesDropped: (List<File>) -> Unit) {
-        component.dropTarget = DropTarget(
-            component,
-            DnDConstants.ACTION_COPY_OR_MOVE,
-            object : DropTargetAdapter() {
-                @Suppress("UNCHECKED_CAST")
-                override fun drop(event: DropTargetDropEvent) {
-                    try {
-                        event.acceptDrop(DnDConstants.ACTION_COPY)
-                        val transferable = event.transferable
-                        if (transferable.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
-                            val dropped = transferable.getTransferData(DataFlavor.javaFileListFlavor) as? List<File>
-                            if (!dropped.isNullOrEmpty()) {
-                                onFilesDropped(dropped)
-                            }
-                            event.dropComplete(true)
-                        } else {
-                            event.dropComplete(false)
+    fun installGlobalFileDropTarget(
+        window: java.awt.Window,
+        onFilesDropped: (List<File>) -> Unit
+    ) {
+        DropTarget(window, DnDConstants.ACTION_COPY, object : DropTargetAdapter() {
+            override fun drop(event: DropTargetDropEvent) {
+                try {
+                    event.acceptDrop(DnDConstants.ACTION_COPY)
+                    val transferable = event.transferable
+                    if (transferable.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
+                        @Suppress("UNCHECKED_CAST")
+                        val dropped = transferable.getTransferData(DataFlavor.javaFileListFlavor) as? List<File>
+                        if (!dropped.isNullOrEmpty()) {
+                            onFilesDropped(dropped)
                         }
-                    } catch (_: Throwable) {
-                        event.dropComplete(false)
                     }
+                    event.dropComplete(true)
+                } catch (_: Throwable) {
+                    event.dropComplete(false)
                 }
-            },
-            true
-        )
+            }
+        }, true)
     }
 }

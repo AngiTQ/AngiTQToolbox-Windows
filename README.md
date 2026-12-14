@@ -1,38 +1,15 @@
-# AngiTQ工具箱 · Windows 桌面版
+# AngiTQ工具箱 Windows 桌面版 (v2.0.0)
 
-基于 **Kotlin + Jetpack Compose Multiplatform Desktop + 原生 C++ JNI (`unrar-jni.dll`)** 构建的 Windows 轻量核心工具箱，与 Android 端 **AngiTQ工具箱** 100% 互通。
+基于 Kotlin + Compose Multiplatform Desktop + 原生 C++ JNI 引擎打造的 **AngiTQ工具箱** Windows 桌面端（`.exe` 安装版 + 绿色免安装版），100% 同步 Android 端 `v1.12.4` 视觉图标、LiquidGlass 液态玻璃质感与全部核心能力，并针对 Windows 桌面端键鼠操作习惯深度优化。
 
-## 核心功能
+## 核心特性
 
-1. **文件浏览与全能压缩/解压**
-   - 集成 **7-Zip 26.06 + bit7z 4.1.0 + UnRAR 7.30 beta 2 + Zip4j 2.12.0** 与 `LegacyEncoding` (GBK / GB18030 / Big5)。
-   - 支持直接从 Windows 资源管理器拖放文件/压缩包到窗口。
-   - 内置与 Android 版同源的 **6 大二进制真伪分卷识别与拓扑重构引擎**，支持：
-     - 伪分卷识别与一键纠错；
-     - **PKWare ZIP 改后缀分卷免改名直接合并解压**（如 `123.z01zx` + `123.z02` + `123.zip`）；
-     - RAR4/RAR5 跨前缀分卷链与字节切分分卷自动识别；
-     - 压缩支持 `7z / zip / tar / gz / bz2 / xz / wim`、AES 加密及分卷压缩。
-2. **文件伪装与加密还原**
-   - 图种 / 视频种合成（封面图片/视频 + AES-256 ZIP 载荷）与自动偏移探测提取。
-   - `_ANGITQ_MENC_` AES-256-CBC 加密伪装 PNG 制作与解密还原，与手机端完全互通。
-3. **图片像素混淆与还原（6 种算法）**
-   - 完整移植 Android 端全部 6 种算法（番茄混淆 Hilbert 曲线、32×32 方块混淆、行像素混淆、逐像素混淆、PicEncrypt 行打乱、PicEncrypt 行列打乱），支持实时双栏预览与多图无损 PNG 批处理。
-4. **B 站缓存无损合并 (MP4)**
-   - 同时支持 **Windows PC B 站客户端缓存**（`videoInfo.json` / `.videoInfo` + `*-1-*.m4s`，自动剥离头部 9 字节 `'000000000'` 混淆）与 **Android 手机端缓存**（`entry.json` + `video.m4s` / `audio.m4s`）。
-   - 通过 FFmpeg (`-c copy -movflags +faststart`) 极速无损封装为标准 MP4。
-
-## 如何构建 Windows `.exe`
-
-### 方式一：GitHub Actions 云端自动编译（推荐）
-将 `github-workflow-template/build-windows-release.yml` 复制或新建为 `.github/workflows/build-windows-release.yml`，推送后即可在 **Actions** 中自动完成 `unrar-jni.dll` + 便携版 `.zip` + `.exe` 安装包的云端编译（推送 `v1.0.0` 标签时还会自动发布 Release）。
-
-### 方式二：在 Windows 本地一键编译
-需安装 **Visual Studio 2022 (C++ 桌面开发)**、**CMake 3.22+**、**JDK 21+**（打包 `.exe` 安装包还需 WiX Toolset 3.x），在仓库根目录运行：
-
-```bat
-build-windows.bat
-```
-
-产物位于：
-- 免安装便携版：`desktop\build\compose\binaries\main\app\AngiTQToolbox\AngiTQToolbox.exe`
-- Windows 安装程序：`desktop\build\compose\binaries\main\exe\`
+- **视觉与图标同步**：同步 Android 端 `#CBE9FD` 浅蓝背景头像图标（`.ico` / 窗口任务栏 / 关于页），采用 LiquidGlass 液态玻璃卡片与自适应悬浮导航栏（宽屏侧边悬浮 Rail / 窄屏底部悬浮胶囊），支持浅色 Indigo 与暗黑 OLED 主题。
+- **全能压缩与双模式分卷**：
+  - 原生 C++ `unrar-jni.dll` 集成 **UnRAR 7.30 正式版** + **7-Zip 26.06** + **bit7z 4.1.0** + **Zip4j 2.12.0**。
+  - 支持 `zip / 7z / tar / wim / gz / bz2 / xz` 压缩与全格式解压、编码页切换、网盘乱码分卷二进制零重命名解压。
+  - **ZIP 支持双分卷模式**：数字分卷（`.zip.001/.zip.002`）与传统 PKWare 分卷（`.z01/.z02/.zip`），支持自定义小数分卷大小（`KB / MB / GB`）、0~9 压缩等级、固实压缩、AES-256 / ZipCrypto 与密码记忆。
+- **内置 FFmpeg（开箱即用）**：打包阶段自动内置静态 `ffmpeg.exe` 与 `ffprobe.exe`，免配置直接运行 **音视频格式转换 (EzConvert)** 与 **B 站缓存 m4s 无损合并**。
+- **7 大高级工具**：音视频转换压缩/裁剪/转 GIF、B 站手机/PC 缓存无损合并、文件伪装（图种/视频种/AES-256 加密 PNG）、图片像素混淆（4 种算法无损互通）、EXIF 无损编辑与一键去 GPS、批量重命名（两阶段防冲突+撤销）、魔数检测与后缀修复。
+- **应用管理中心**：Windows 已安装软件管理（64/32 位 & 当前用户注册表扫描、定位目录、卸载）+ Android `APK / APKS / XAPK / APKM` 静态解析器。
+- **Windows 桌面交互**：快速访问侧边栏与磁盘列表、右键完整上下文菜单、双击内置高速图片查看器、视频/音频直接调用系统默认播放器、大文件 64KB 分页文本/Hex 查看器、全局拖放及全套快捷键（`Ctrl+C/X/V/Z`、`Ctrl+A`、`F2`、`F5`、`Delete`/`Shift+Delete`、`Backspace`、`Esc`）。

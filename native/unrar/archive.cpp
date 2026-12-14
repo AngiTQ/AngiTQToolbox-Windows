@@ -219,7 +219,7 @@ bool Archive::IsArchive(bool EnableBroken)
       }
       if (SFXSize==0)
         return false;
-
+   
       Seek(SFXSize,SEEK_SET);
       if (Format==RARFMT15 || Format==RARFMT50)
         Read(MarkHead.Mark,SIZEOF_MARKHEAD3);

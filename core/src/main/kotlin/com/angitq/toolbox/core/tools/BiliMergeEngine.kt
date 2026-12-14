@@ -41,43 +41,9 @@ object BiliMergeEngine {
      * Locates a usable `ffmpeg.exe` / `ffmpeg` executable.
      */
     fun detectFfmpegPath(customPath: String? = null): String? {
-        if (!customPath.isNullOrBlank()) {
-            val f = File(customPath.trim())
-            if (f.exists() && f.isFile) return f.absolutePath
-        }
-        val isWin = System.getProperty("os.name", "").lowercase().contains("win")
-        val exeName = if (isWin) "ffmpeg.exe" else "ffmpeg"
-
-        val localCandidates = buildList {
-            System.getProperty("compose.application.resources.dir")?.takeIf { it.isNotBlank() }?.let {
-                add(File(it, exeName))
-            }
-            val userDir = File(System.getProperty("user.dir", "."))
-            add(File(userDir, exeName))
-            add(File(userDir, "ffmpeg/bin/$exeName"))
-            add(File(userDir, "resources/windows-x64/$exeName"))
-            if (isWin) {
-                add(File("C:\\ffmpeg\\bin\\ffmpeg.exe"))
-                add(File(System.getenv("LOCALAPPDATA") ?: "", "Microsoft\\WinGet\\Links\\ffmpeg.exe"))
-            }
-        }
-        for (cand in localCandidates) {
-            if (cand.exists() && cand.isFile) return cand.absolutePath
-        }
-
-        // Check system PATH
-        val pathEnv = System.getenv("PATH") ?: return null
-        for (dir in pathEnv.split(File.pathSeparatorChar)) {
-            if (dir.isBlank()) continue
-            val cand = File(dir.trim(), exeName)
-            if (cand.exists() && cand.isFile) return cand.absolutePath
-        }
-        return null
+        return FfmpegLocator.findFfmpeg(customPath ?: AppSettingsStore.getCustomFfmpegPath().ifBlank { null })
     }
 
-    /**
-     * Returns common Windows PC Bilibili default download directories that exist on disk.
-     */
     fun getDefaultPcBiliDirs(): List<File> {
         val home = File(System.getProperty("user.home", "."))
         return listOf(

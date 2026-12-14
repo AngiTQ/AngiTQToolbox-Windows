@@ -16,6 +16,7 @@
 #include <stdexcept> // For std::length_error.
 #include <memory> // For automatic pointers.
 #include <algorithm>
+#include <climits>
 
 #ifdef _WIN_ALL
 
@@ -154,6 +155,7 @@
 #include <signal.h>
 #include <utime.h>
 #include <locale.h>
+#include <termios.h> // For password input.
 
 #ifdef __GNUC__
   #if defined(__i386__) || defined(__x86_64__)

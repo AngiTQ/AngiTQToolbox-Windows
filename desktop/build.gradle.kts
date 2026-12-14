@@ -26,8 +26,8 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "AngiTQToolbox"
-            packageVersion = "1.0.0"
-            description = "AngiTQToolbox Windows Desktop - Archive, Split Fix, Camouflage, Image Confusion, Bili Merge"
+            packageVersion = "2.0.0"
+            description = "AngiTQToolbox Windows Desktop v2.0 - Full LiquidGlass Suite with Archive Split, Camouflage, Image Confusion, Bili Merge, EzConvert, EXIF, App Manager & APK Analyzer"
             vendor = "AngiTQ"
             copyright = "Copyright (c) 2026 AngiTQ"
 
@@ -36,6 +36,8 @@ compose.desktop {
                 "java.desktop",
                 "java.logging",
                 "java.naming",
+                "java.xml",
+                "jdk.crypto.ec",
                 "jdk.unsupported"
             )
 
@@ -46,6 +48,7 @@ compose.desktop {
                 shortcut = true
                 dirChooser = true
                 perUserInstall = true
+                iconFile.set(project.file("icons/app_icon.ico"))
                 upgradeUuid = "A8D4C92E-6F31-4B7A-9C12-8E4B52F9A103"
             }
         }

@@ -1,0 +1,119 @@
+package com.angitq.toolbox.core.tools
+
+import java.io.File
+
+data class FfmpegStatus(
+    val ffmpegPath: String?,
+    val ffprobePath: String?,
+    val isBundled: Boolean,
+    val versionLine: String
+) {
+    val isAvailable: Boolean get() = !ffmpegPath.isNullOrBlank()
+}
+
+/**
+ * Locates the bundled `ffmpeg.exe` / `ffprobe.exe` shipped inside jpackage app resources first,
+ * falling back to local app directories or system PATH.
+ */
+object FfmpegLocator {
+    private val isWindows: Boolean = System.getProperty("os.name", "").lowercase().contains("win")
+    private val ffmpegExe: String = if (isWindows) "ffmpeg.exe" else "ffmpeg"
+    private val ffprobeExe: String = if (isWindows) "ffprobe.exe" else "ffprobe"
+
+    @Volatile
+    private var cachedStatus: FfmpegStatus? = null
+
+    fun invalidateCache() {
+        cachedStatus = null
+    }
+
+    fun findBundledBinary(exeName: String): File? {
+        val candidates = buildList {
+            System.getProperty("compose.application.resources.dir")?.takeIf { it.isNotBlank() }?.let { dir ->
+                add(File(dir, exeName))
+                add(File(dir, "ffmpeg/$exeName"))
+                add(File(dir, "bin/$exeName"))
+            }
+            val userDir = File(System.getProperty("user.dir", "."))
+            add(File(userDir, exeName))
+            add(File(userDir, "bin/$exeName"))
+            add(File(userDir, "resources/windows-x64/$exeName"))
+            add(File(userDir, "desktop/resources/windows-x64/$exeName"))
+            try {
+                val loc = FfmpegLocator::class.java.protectionDomain?.codeSource?.location?.toURI()?.let { File(it) }
+                val baseDir = if (loc?.isFile == true) loc.parentFile else loc
+                if (baseDir != null) {
+                    add(File(baseDir, exeName))
+                    add(File(baseDir, "resources/$exeName"))
+                    baseDir.parentFile?.let { p ->
+                        add(File(p, exeName))
+                        add(File(p, "resources/$exeName"))
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        return candidates.firstOrNull { it.exists() && it.isFile && it.length() > 0L }
+    }
+
+    fun findFfmpeg(customPath: String? = null): String? {
+        if (!customPath.isNullOrBlank()) {
+            val f = File(customPath)
+            if (f.exists() && f.isFile) return f.absolutePath
+        }
+        findBundledBinary(ffmpegExe)?.let { return it.absolutePath }
+        val commonSystem = if (isWindows) {
+            listOf(
+                File("C:\\ffmpeg\\bin\\ffmpeg.exe"),
+                File("C:\\Program Files\\ffmpeg\\bin\\ffmpeg.exe")
+            )
+        } else {
+            listOf(File("/usr/bin/ffmpeg"), File("/usr/local/bin/ffmpeg"))
+        }
+        commonSystem.firstOrNull { it.exists() && it.isFile }?.let { return it.absolutePath }
+        return if (probeCommand(ffmpegExe) != null) ffmpegExe else null
+    }
+
+    fun findFfprobe(ffmpegPath: String? = null): String? {
+        if (!ffmpegPath.isNullOrBlank()) {
+            val parent = File(ffmpegPath).parentFile
+            if (parent != null) {
+                val sibling = File(parent, ffprobeExe)
+                if (sibling.exists() && sibling.isFile) return sibling.absolutePath
+            }
+        }
+        findBundledBinary(ffprobeExe)?.let { return it.absolutePath }
+        return if (probeCommand(ffprobeExe) != null) ffprobeExe else null
+    }
+
+    fun detectStatus(customPath: String? = null, forceRefresh: Boolean = false): FfmpegStatus {
+        if (!forceRefresh && customPath.isNullOrBlank()) {
+            cachedStatus?.let { return it }
+        }
+        val bundled = if (customPath.isNullOrBlank()) findBundledBinary(ffmpegExe) else null
+        val path = findFfmpeg(customPath)
+        val probePath = findFfprobe(path)
+        val version = if (path != null) probeCommand(path) ?: "可用" else "未检测到 FFmpeg"
+        val status = FfmpegStatus(
+            ffmpegPath = path,
+            ffprobePath = probePath,
+            isBundled = bundled != null && path == bundled.absolutePath,
+            versionLine = version
+        )
+        if (customPath.isNullOrBlank()) {
+            cachedStatus = status
+        }
+        return status
+    }
+
+    private fun probeCommand(cmd: String): String? {
+        return try {
+            val p = ProcessBuilder(cmd, "-version").redirectErrorStream(true).start()
+            val firstLine = p.inputStream.bufferedReader().readLine()?.trim()
+            val ok = p.waitFor() == 0
+            if (ok && !firstLine.isNullOrBlank()) firstLine else null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+}

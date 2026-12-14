@@ -173,9 +173,10 @@ bool RecVolumes5::Restore(CommandData *Cmd,const std::wstring &Name,bool FromExt
 
     Archive *Vol=new Archive(Cmd);
     int ItemPos=-1;
+    bool RevFile=CmpExt(fd.Name,L"rev");
     if (!fd.IsDir && Vol->WOpen(fd.Name))
     {
-      if (CmpExt(fd.Name,L"rev"))
+      if (RevFile)
       {
         uint RecNum=ReadHeader(Vol,FoundRecVolumes==0);
         if (RecNum!=0)
@@ -183,8 +184,7 @@ bool RecVolumes5::Restore(CommandData *Cmd,const std::wstring &Name,bool FromExt
           if (FoundRecVolumes==0)
             RecFileSize=Vol->FileLength();
 
-          ItemPos=RecNum;
-          FoundRecVolumes++;
+          ItemPos=RecNum; // Position to store .rev entry in RecItems.
 
           if (fd.Name.size()>LongestRevName.size())
             LongestRevName=fd.Name;
@@ -237,6 +237,16 @@ bool RecVolumes5::Restore(CommandData *Cmd,const std::wstring &Name,bool FromExt
     {
       // Store found RAR or REV volume.
       RecVolItem *Item=&RecItems[ItemPos];
+
+      if (Item->f!=nullptr)
+      {
+        // Slot is already taken by another volume. Might happen if two
+        // REV files return the same RecNum.
+        delete Vol;
+        continue;
+      }
+      if (RevFile)
+        FoundRecVolumes++;
       Item->f=Vol;
       Item->New=false;
       Item->Name=fd.Name;
@@ -395,12 +405,21 @@ bool RecVolumes5::Restore(CommandData *Cmd,const std::wstring &Name,bool FromExt
       uint VolNum=I;
       if (!ValidFlags[I]) // If next RAR volume is missing or invalid.
       {
-        // We ensured MissingVolumes<=FoundRecVolumes above, so we do not need
-        // to check that J<TotalCount here. There can't be more invalid
-        // or missing RAR volumes than we have valid REV volumes
-        // in ValidFlags[DataCount...TotalCount].
-        while (!ValidFlags[J]) // Find next valid REV volume.
+        // We ensured MissingVolumes<=FoundRecVolumes above, so we do not
+        // really need to check that J<TotalCount here. There can't be more
+        // invalid or missing RAR volumes than we have valid REV volumes
+        // in ValidFlags[DataCount...TotalCount]. Still we keep this check
+        // for extra safety.
+        while (J<TotalCount && !ValidFlags[J]) // Find next valid REV volume.
           J++;
+        if (J==TotalCount)
+        {
+          // Nothing found. Must never happen taking into account preceding
+          // checks. Just for extra safety.
+          uiMsg(UIERROR_RECVOLCANNOTFIX);
+          return false;
+        }
+
         VolNum=J++; // Use next valid REV volume data instead of RAR.
       }
       RecVolItem *Item=&RecItems[VolNum];
@@ -496,8 +515,12 @@ uint RecVolumes5::ReadHeader(File *RecFile,bool FirstRev)
   RecCount=CurRecCount;
   TotalCount=DataCount+RecCount;
 
-  uint RecNum=Raw.Get2(); // Number of recovery volume.
-  if (RecNum>=TotalCount || TotalCount>MaxVolumes)
+  // Number of recovery volume. Must be from DataCount to TotalCount-1.
+  uint RecNum=Raw.Get2();
+
+  // Ensure RecNum isn't less than DataCount, so .rev volumes don't overwrite
+  // .rar volume entries.
+  if (RecNum<DataCount || RecNum>=TotalCount || TotalCount>MaxVolumes)
     return 0;
   uint RevCRC=Raw.Get4(); // CRC of current REV volume.
 

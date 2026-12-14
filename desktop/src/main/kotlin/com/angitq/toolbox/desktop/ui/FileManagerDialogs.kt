@@ -1,0 +1,1032 @@
+package com.angitq.toolbox.desktop.ui
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.RotateLeft
+import androidx.compose.material.icons.automirrored.filled.RotateRight
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.angitq.toolbox.core.archive.*
+import com.angitq.toolbox.core.tools.*
+import com.angitq.toolbox.desktop.theme.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.security.MessageDigest
+
+data class CompressRequest(
+    val destFile: File,
+    val format: String,
+    val password: String,
+    val level: Int,
+    val solid: Boolean,
+    val volumeSizeBytes: Long,
+    val zipSplitMode: ZipSplitMode,
+    val zipEnginePreference: ZipEnginePreference,
+    val zipEncryptionMode: ZipEncryptionMode
+)
+
+/**
+ * 100% Android-synced compression & split-archive dialog:
+ * Supports ZIP numbered (.zip.001) & PKWare (.z01+.zip) split modes, custom decimal split size (KB/MB/GB),
+ * quick presets, 7z/zip/tar/wim/gz/bz2/xz formats, compression levels 0-9, solid mode, and remembered password.
+ */
+@Composable
+fun CompressArchiveDialog(
+    sourceFiles: List<File>,
+    defaultDir: File,
+    onDismiss: () -> Unit,
+    onConfirm: (CompressRequest) -> Unit
+) {
+    val defaultBase = remember(sourceFiles) {
+        if (sourceFiles.size == 1) sourceFiles.first().nameWithoutExtension.ifBlank { sourceFiles.first().name }
+        else "${defaultDir.name.ifBlank { "archive" }}_packed"
+    }
+    var archiveName by remember { mutableStateOf(defaultBase) }
+    var format by remember { mutableStateOf("zip") }
+    var level by remember { mutableStateOf(5) }
+    var solid by remember { mutableStateOf(true) }
+    var zipEngine by remember { mutableStateOf(ZipEnginePreference.NATIVE) }
+    var zipEncMode by remember { mutableStateOf(ZipEncryptionMode.AES_256) }
+
+    var rememberPwd by remember { mutableStateOf(AppSettingsStore.isRememberPassword()) }
+    var password by remember { mutableStateOf(if (rememberPwd) AppSettingsStore.getSavedPassword() else "") }
+    var showPwd by remember { mutableStateOf(false) }
+
+    var enableSplit by remember { mutableStateOf(false) }
+    var splitSizeText by remember { mutableStateOf("100") }
+    var splitUnit by remember { mutableStateOf(SplitSizeUnit.MB) }
+    var splitUnitExpanded by remember { mutableStateOf(false) }
+    var zipSplitMode by remember { mutableStateOf(ZipSplitMode.NUMBERED) }
+    var validationError by remember { mutableStateOf<String?>(null) }
+
+    val formats = listOf("zip", "7z", "tar", "wim", "gz", "bz2", "xz")
+    val levels = listOf(0 to "存储", 1 to "极速", 3 to "快速", 5 to "标准", 7 to "最大", 9 to "极限")
+    val presets = listOf(
+        "10MB" to ("10" to SplitSizeUnit.MB),
+        "50MB" to ("50" to SplitSizeUnit.MB),
+        "100MB" to ("100" to SplitSizeUnit.MB),
+        "500MB" to ("500" to SplitSizeUnit.MB),
+        "1GB" to ("1" to SplitSizeUnit.GB),
+        "2GB" to ("2" to SplitSizeUnit.GB),
+        "4GB" to ("4" to SplitSizeUnit.GB)
+    )
+
+    BouncyGlassDialog(onDismissRequest = onDismiss, width = 620.dp, maxHeight = 760.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.FolderZip, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("压缩与分卷打包", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(
+                    "已选 ${sourceFiles.size} 项 -> 目标目录: ${defaultDir.absolutePath}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, "关闭") }
+        }
+        Spacer(Modifier.height(12.dp))
+
+        Column(
+            modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Archive filename
+            OutlinedTextField(
+                value = archiveName,
+                onValueChange = { archiveName = it; validationError = null },
+                label = { Text("压缩包文件名 (不含扩展名)") },
+                suffix = { Text(".$format", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            // Format selection
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("压缩格式", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                    formats.forEach { f ->
+                        FilterChip(
+                            selected = format == f,
+                            onClick = { format = f },
+                            label = { Text(f.uppercase(), fontWeight = if (format == f) FontWeight.Bold else FontWeight.Normal) }
+                        )
+                    }
+                }
+            }
+
+            // ZIP specific engine & encryption
+            if (format == "zip") {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("ZIP 打包引擎与加密", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ZipEnginePreference.entries.forEach { eng ->
+                                FilterChip(
+                                    selected = zipEngine == eng,
+                                    onClick = { zipEngine = eng },
+                                    label = { Text(eng.label, fontSize = 12.sp) }
+                                )
+                            }
+                        }
+                        if (password.isNotEmpty()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ZipEncryptionMode.entries.forEach { enc ->
+                                    FilterChip(
+                                        selected = zipEncMode == enc,
+                                        onClick = { zipEncMode = enc },
+                                        label = { Text(enc.label, fontSize = 12.sp) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Compression level
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("压缩等级", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                    levels.forEach { (lv, lbl) ->
+                        FilterChip(
+                            selected = level == lv,
+                            onClick = { level = lv },
+                            label = { Text("$lv · $lbl", fontSize = 12.sp) }
+                        )
+                    }
+                }
+            }
+
+            if (format == "7z") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = solid, onCheckedChange = { solid = it })
+                    Text("启用 7z 固实压缩 (Solid，提高压缩率)", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+
+            // Password + Remember toggle
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("压缩密码 (留空则不加密)") },
+                    singleLine = true,
+                    visualTransformation = if (showPwd) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showPwd = !showPwd }) {
+                            Icon(if (showPwd) Icons.Default.VisibilityOff else Icons.Default.Visibility, "显隐密码")
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { rememberPwd = !rememberPwd }) {
+                    Checkbox(checked = rememberPwd, onCheckedChange = { rememberPwd = it })
+                    Text("记住密码", fontSize = 12.sp)
+                }
+            }
+
+            // Split Archive Section (100% synced with Android FileManagerArchiveDialogs)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.ContentCut, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("启用大文件智能分卷拆分", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Switch(checked = enableSplit, onCheckedChange = { enableSplit = it; validationError = null })
+                    }
+
+                    if (enableSplit) {
+                        // Custom numeric input + Unit dropdown
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = splitSizeText,
+                                onValueChange = { txt ->
+                                    if (txt.all { it.isDigit() || it == '.' }) {
+                                        splitSizeText = txt
+                                        validationError = null
+                                    }
+                                },
+                                label = { Text("自定义分卷大小 (支持小数)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Box {
+                                OutlinedButton(onClick = { splitUnitExpanded = true }) {
+                                    Text(splitUnit.label, fontWeight = FontWeight.Bold)
+                                    Icon(Icons.Default.ArrowDropDown, null)
+                                }
+                                DropdownMenu(expanded = splitUnitExpanded, onDismissRequest = { splitUnitExpanded = false }) {
+                                    SplitSizeUnit.entries.forEach { u ->
+                                        DropdownMenuItem(
+                                            text = { Text(u.label) },
+                                            onClick = { splitUnit = u; splitUnitExpanded = false }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Quick presets
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                            presets.forEach { (lbl, pair) ->
+                                val active = splitSizeText == pair.first && splitUnit == pair.second
+                                SuggestionChip(
+                                    onClick = { splitSizeText = pair.first; splitUnit = pair.second; validationError = null },
+                                    label = { Text(lbl, fontSize = 11.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal) }
+                                )
+                            }
+                        }
+
+                        // ZIP dual split format selector (numbered .zip.001 vs PKWare .z01+.zip)
+                        if (format == "zip") {
+                            Text("ZIP 分卷格式选择：", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                ZipSplitMode.entries.forEach { mode ->
+                                    val selected = zipSplitMode == mode
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                        else MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                        ),
+                                        modifier = Modifier.fillMaxWidth().clickable { zipSplitMode = mode }
+                                    ) {
+                                        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            RadioButton(selected = selected, onClick = { zipSplitMode = mode })
+                                            Spacer(Modifier.width(6.dp))
+                                            Column {
+                                                Text(mode.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                                Text(mode.desc, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        val computedBytes = ArchiveEngine.parseCustomSplitSizeBytes(splitSizeText, splitUnit)
+                        val hintText = when {
+                            format == "zip" && zipSplitMode == ZipSplitMode.PKWARE ->
+                                "提示：当前选择 PKWare 传统分卷 (.z01 ... .zip)，系统将自动调度 Zip4j 引擎完成标准跨盘分卷打包；单卷大小为 ${ArchiveEngine.formatFileSize(computedBytes)}。"
+                            format == "zip" ->
+                                "提示：已启用数字连续分卷 (.zip.001、.zip.002)，由 bit7z/7-Zip 原生引擎高速切片，零内存膨胀；单卷大小为 ${ArchiveEngine.formatFileSize(computedBytes)}。"
+                            else ->
+                                "提示：将生成 .$format.001、.$format.002 连续数字分卷，单卷大小为 ${ArchiveEngine.formatFileSize(computedBytes)}。"
+                        }
+                        Text(hintText, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+
+            if (validationError != null) {
+                Text(validationError!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onDismiss) { Text("取消") }
+            Spacer(Modifier.width(10.dp))
+            Button(onClick = {
+                val clean = archiveName.trim()
+                val err = ArchiveEngine.validateFileName(clean)
+                if (err != null) {
+                    validationError = err
+                    return@Button
+                }
+                val volBytes = if (enableSplit) {
+                    val v = splitSizeText.trim().toDoubleOrNull()
+                    if (v == null || v <= 0.0) {
+                        validationError = "请输入有效的分卷大小数值"
+                        return@Button
+                    }
+                    val raw = (v * splitUnit.multiplier.toDouble()).toLong()
+                    if (raw < 65536L) {
+                        validationError = "分卷大小不能小于 64 KB"
+                        return@Button
+                    }
+                    raw
+                } else 0L
+
+                AppSettingsStore.setPasswordMemory(rememberPwd, password)
+                val dest = File(defaultDir, "$clean.$format")
+                onConfirm(
+                    CompressRequest(
+                        destFile = dest,
+                        format = format,
+                        password = password,
+                        level = level,
+                        solid = solid,
+                        volumeSizeBytes = volBytes,
+                        zipSplitMode = zipSplitMode,
+                        zipEnginePreference = zipEngine,
+                        zipEncryptionMode = zipEncMode
+                    )
+                )
+            }) {
+                Icon(Icons.Default.Archive, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("开始压缩")
+            }
+        }
+    }
+}
+
+/**
+ * Full-featured Extract & Archive Preview dialog with binary split diagnosis banner.
+ */
+@Composable
+fun ExtractArchiveDialog(
+    archiveFile: File,
+    onDismiss: () -> Unit,
+    onExtract: (destDir: File, password: String, codePage: Int) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var password by remember { mutableStateOf(if (AppSettingsStore.isRememberPassword()) AppSettingsStore.getSavedPassword() else "") }
+    var showPwd by remember { mutableStateOf(false) }
+    var codePage by remember { mutableStateOf(0) }
+    var destMode by remember { mutableStateOf(1) } // 0 = current dir, 1 = subfolder, 2 = custom
+    var customDir by remember { mutableStateOf(archiveFile.parentFile ?: File(System.getProperty("user.home", "."))) }
+
+    var diagnosis by remember { mutableStateOf<BinarySplitCorrectionResult?>(null) }
+    var splitParts by remember { mutableStateOf<List<File>>(emptyList()) }
+    var entries by remember { mutableStateOf<List<ArchivePreviewEntry>>(emptyList()) }
+    var loadingEntries by remember { mutableStateOf(false) }
+    var previewError by remember { mutableStateOf<String?>(null) }
+
+    val codePages = listOf(0 to "自动检测", 65001 to "UTF-8", 936 to "GBK / 简体中文", 950 to "Big5 / 繁体中文", 932 to "Shift-JIS / 日文")
+
+    LaunchedEffect(archiveFile) {
+        withContext(Dispatchers.IO) {
+            splitParts = ArchiveEngine.findSplitParts(archiveFile)
+            diagnosis = runCatching { SplitArchiveBinaryCorrector.inspectFile(archiveFile) }.getOrNull()
+        }
+    }
+
+    fun loadEntries() {
+        loadingEntries = true
+        previewError = null
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching { ArchiveEngine.listArchiveEntries(archiveFile, password, codePage) }
+            }
+            res.onSuccess { entries = it }.onFailure { previewError = it.message ?: "读取压缩包目录失败" }
+            loadingEntries = false
+        }
+    }
+
+    BouncyGlassDialog(onDismissRequest = onDismiss, width = 640.dp, maxHeight = 760.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Unarchive, null, tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("解压与内容预览", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(archiveFile.name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, "关闭") }
+        }
+        Spacer(Modifier.height(10.dp))
+
+        // Binary Split Diagnosis Banner
+        if (splitParts.size > 1 || diagnosis != null) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val fmtLabel = diagnosis?.detectedFormat?.name ?: "自动识别"
+                    Text(
+                        "二进制真伪分卷探测：$fmtLabel · 关联分卷 ${splitParts.size} 个",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                    diagnosis?.suggestedFileName?.takeIf { it != archiveFile.name }?.let { sug ->
+                        Text("建议纠错文件名：$sug（直接解压也将自动二进制合并/纠错，无需手动改名）", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                    }
+                    if (splitParts.size > 1) {
+                        Text(
+                            "卷链：${splitParts.take(4).joinToString(" → ") { it.name }}${if (splitParts.size > 4) " ... 共 ${splitParts.size} 卷" else ""}",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+
+        // Password & CodePage
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = password,
+                onValueChange = { password = it },
+                label = { Text("解压密码 (无密码留空)") },
+                singleLine = true,
+                visualTransformation = if (showPwd) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { showPwd = !showPwd }) {
+                        Icon(if (showPwd) Icons.Default.VisibilityOff else Icons.Default.Visibility, "显隐")
+                    }
+                },
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedButton(onClick = { loadEntries() }, enabled = !loadingEntries) {
+                Icon(Icons.Default.Preview, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(if (loadingEntries) "读取中..." else "预览目录")
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+
+        // Codepage chips
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            codePages.forEach { (cp, lbl) ->
+                FilterChip(selected = codePage == cp, onClick = { codePage = cp }, label = { Text(lbl, fontSize = 11.sp) })
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+
+        // Destination Mode
+        Text("解压目标位置", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = destMode == 1, onClick = { destMode = 1 }, label = { Text("独立同名文件夹") })
+            FilterChip(selected = destMode == 0, onClick = { destMode = 0 }, label = { Text("当前目录") })
+            FilterChip(selected = destMode == 2, onClick = {
+                DesktopHelpers.pickDirectory("选择解压目标目录", customDir)?.let {
+                    customDir = it
+                    destMode = 2
+                }
+            }, label = { Text("指定目录...") })
+        }
+        val resolvedDest = remember(destMode, customDir, archiveFile) {
+            when (destMode) {
+                0 -> archiveFile.parentFile ?: customDir
+                1 -> File(archiveFile.parentFile ?: customDir, ArchiveEngine.getBaseCleanName(archiveFile))
+                else -> customDir
+            }
+        }
+        Text("将解压至：${resolvedDest.absolutePath}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+        if (previewError != null) {
+            Spacer(Modifier.height(6.dp))
+            Text(previewError!!, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+        }
+
+        if (entries.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Text("压缩包内共 ${entries.size} 项：", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp)
+            ) {
+                LazyColumn(Modifier.padding(8.dp)) {
+                    items(entries.take(300)) { e ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                if (e.isDirectory) Icons.Default.Folder else Icons.Default.InsertDriveFile,
+                                null,
+                                modifier = Modifier.size(15.dp),
+                                tint = if (e.isDirectory) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(e.name, fontSize = 12.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (!e.isDirectory) {
+                                Text(ArchiveEngine.formatFileSize(e.size), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onDismiss) { Text("取消") }
+            Spacer(Modifier.width(10.dp))
+            Button(onClick = { onExtract(resolvedDest, password, codePage) }) {
+                Icon(Icons.Default.Unarchive, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("立即解压")
+            }
+        }
+    }
+}
+
+/**
+ * Built-in high-speed image viewer (User Choice #3: built-in image viewer + system player for videos).
+ * Supports zoom, 90-degree rotation, keyboard arrow switching, and Reveal in Explorer.
+ */
+@Composable
+fun ImageViewerDialog(
+    images: List<File>,
+    initialIndex: Int,
+    onDismiss: () -> Unit
+) {
+    var index by remember { mutableStateOf(initialIndex.coerceIn(0, (images.size - 1).coerceAtLeast(0))) }
+    var zoom by remember { mutableStateOf(1f) }
+    var rotation by remember { mutableStateOf(0f) }
+    val currentFile = images.getOrNull(index)
+
+    var bitmap by remember(currentFile) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    LaunchedEffect(currentFile) {
+        zoom = 1f
+        rotation = 0f
+        bitmap = currentFile?.let { withContext(Dispatchers.IO) { DesktopHelpers.loadImageBitmap(it) } }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xEB05070E))
+                .onPreviewKeyEvent { ev ->
+                    if (ev.type == KeyEventType.KeyDown) {
+                        when (ev.key) {
+                            Key.Escape -> { onDismiss(); true }
+                            Key.DirectionLeft -> { if (index > 0) index--; true }
+                            Key.DirectionRight -> { if (index < images.lastIndex) index++; true }
+                            Key.Equals, Key.NumPadAdd -> { zoom = (zoom * 1.2f).coerceAtMost(5f); true }
+                            Key.Minus, Key.NumPadSubtract -> { zoom = (zoom / 1.2f).coerceAtLeast(0.25f); true }
+                            else -> false
+                        }
+                    } else false
+                }
+        ) {
+            // Image Canvas
+            Box(Modifier.fillMaxSize().padding(top = 64.dp, bottom = 76.dp), contentAlignment = Alignment.Center) {
+                val bmp = bitmap
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp,
+                        contentDescription = currentFile?.name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(20.dp)
+                            .graphicsLayer(
+                                scaleX = zoom,
+                                scaleY = zoom,
+                                rotationZ = rotation
+                            )
+                    )
+                } else {
+                    Text("无法预览该图片或正在加载...", color = Color.White.copy(alpha = 0.7f))
+                }
+            }
+
+            // Top Glass Header
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .background(Color(0x99000000))
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(currentFile?.name.orEmpty(), color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val info = buildString {
+                        append("${index + 1} / ${images.size}")
+                        bitmap?.let { append("  ·  ${it.width} × ${it.height}") }
+                        currentFile?.let { append("  ·  ${ArchiveEngine.formatFileSize(it.length())}") }
+                        append("  ·  缩放 ${(zoom * 100).toInt()}%")
+                    }
+                    Text(info, color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp)
+                }
+                if (currentFile != null) {
+                    TextButton(onClick = { DesktopHelpers.revealInExplorer(currentFile) }) {
+                        Icon(Icons.Default.FolderOpen, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("定位文件", color = Color.White)
+                    }
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Default.Close, "关闭预览", tint = Color.White)
+                }
+            }
+
+            // Bottom Floating Glass Controls
+            LiquidGlassCapsule(
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp),
+                cornerRadius = 24.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    IconButton(onClick = { if (index > 0) index-- }, enabled = index > 0) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "上一张")
+                    }
+                    IconButton(onClick = { zoom = (zoom / 1.25f).coerceAtLeast(0.25f) }) {
+                        Icon(Icons.Default.ZoomOut, "缩小")
+                    }
+                    TextButton(onClick = { zoom = 1f; rotation = 0f }) { Text("1:1") }
+                    IconButton(onClick = { zoom = (zoom * 1.25f).coerceAtMost(5f) }) {
+                        Icon(Icons.Default.ZoomIn, "放大")
+                    }
+                    IconButton(onClick = { rotation -= 90f }) {
+                        Icon(Icons.AutoMirrored.Filled.RotateLeft, "左旋90°")
+                    }
+                    IconButton(onClick = { rotation += 90f }) {
+                        Icon(Icons.AutoMirrored.Filled.RotateRight, "右旋90°")
+                    }
+                    IconButton(onClick = { if (index < images.lastIndex) index++ }, enabled = index < images.lastIndex) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, "下一张")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Large file chunked Text (UTF-8 / GBK) & Hex binary viewer synced with Android LargeFileViewerDialog.
+ */
+@Composable
+fun LargeFileViewerDialog(
+    file: File,
+    onDismiss: () -> Unit
+) {
+    val pageSize = 64 * 1024
+    val totalLen = file.length()
+    var offset by remember { mutableStateOf(0L) }
+    var hexMode by remember { mutableStateOf(!DesktopHelpers.isTextFile(file)) }
+    var charset by remember { mutableStateOf("UTF-8") }
+    var content by remember { mutableStateOf("正在读取...") }
+
+    LaunchedEffect(file, offset, hexMode, charset) {
+        content = withContext(Dispatchers.IO) {
+            val bytes = FileOperationsEngine.readFileChunk(file, offset, pageSize)
+            if (hexMode) FileOperationsEngine.formatHexDump(bytes, offset)
+            else FileOperationsEngine.formatTextChunk(bytes, charset)
+        }
+    }
+
+    BouncyGlassDialog(onDismissRequest = onDismiss, width = 820.dp, maxHeight = 760.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Description, null, tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(file.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    "总大小 ${ArchiveEngine.formatFileSize(totalLen)} · 当前偏移 0x${offset.toString(16).uppercase()} (${offset / pageSize + 1} / ${(totalLen / pageSize + 1).coerceAtLeast(1)} 页)",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            FilterChip(selected = !hexMode, onClick = { hexMode = false }, label = { Text("文本", fontSize = 12.sp) })
+            Spacer(Modifier.width(6.dp))
+            FilterChip(selected = hexMode, onClick = { hexMode = true }, label = { Text("Hex 十六进制", fontSize = 12.sp) })
+            if (!hexMode) {
+                Spacer(Modifier.width(6.dp))
+                FilterChip(
+                    selected = charset == "GBK",
+                    onClick = { charset = if (charset == "UTF-8") "GBK" else "UTF-8" },
+                    label = { Text(charset, fontSize = 12.sp) }
+                )
+            }
+            IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, "关闭") }
+        }
+        Spacer(Modifier.height(10.dp))
+
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+            modifier = Modifier.fillMaxWidth().weight(1f)
+        ) {
+            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()).padding(12.dp)) {
+                Text(
+                    text = content,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { offset = (offset - pageSize).coerceAtLeast(0L) }, enabled = offset > 0L) {
+                    Text("上一页 64KB")
+                }
+                OutlinedButton(onClick = { offset = (offset + pageSize).coerceAtMost((totalLen - 1).coerceAtLeast(0L)) }, enabled = offset + pageSize < totalLen) {
+                    Text("下一页 64KB")
+                }
+            }
+            TextButton(onClick = { DesktopHelpers.copyToClipboard(content) }) {
+                Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("复制当前页")
+            }
+        }
+    }
+}
+
+@Composable
+fun ConflictStrategyDialog(
+    conflictCount: Int,
+    isMove: Boolean,
+    onDismiss: () -> Unit,
+    onSelect: (ConflictStrategy) -> Unit
+) {
+    BouncyGlassDialog(onDismissRequest = onDismiss, width = 460.dp) {
+        Text("检测到 $conflictCount 个同名文件冲突", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        Text("请选择${if (isMove) "移动" else "复制"}遇到同名目标时的处理方式：", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(16.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { onSelect(ConflictStrategy.RENAME) }, modifier = Modifier.fillMaxWidth()) {
+                Text("自动重命名保留两者 (推荐)")
+            }
+            OutlinedButton(onClick = { onSelect(ConflictStrategy.SKIP) }, modifier = Modifier.fillMaxWidth()) {
+                Text("跳过冲突文件")
+            }
+            OutlinedButton(
+                onClick = { onSelect(ConflictStrategy.OVERWRITE) },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+            ) {
+                Text("覆盖已有目标文件")
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    }
+}
+
+@Composable
+fun RecentFilesDialog(
+    onDismiss: () -> Unit,
+    onLocateFile: (File) -> Unit
+) {
+    var recent by remember { mutableStateOf<List<File>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+
+    LaunchedEffect(Unit) {
+        recent = withContext(Dispatchers.IO) {
+            val roots = DesktopHelpers.getQuickAccessDirs().take(5).map { it.second }
+            FileOperationsEngine.scanRecentFiles(roots, maxDepth = 3, maxResults = 100)
+        }
+        loading = false
+    }
+
+    BouncyGlassDialog(onDismissRequest = onDismiss, width = 680.dp, maxHeight = 680.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.History, null, tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(8.dp))
+            Text("最近修改文件 (桌面/下载/文档/图片/视频)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, "关闭") }
+        }
+        Spacer(Modifier.height(10.dp))
+        if (loading) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        } else if (recent.isEmpty()) {
+            Text("未扫描到最近文件", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            LazyColumn(Modifier.weight(1f)) {
+                items(recent) { f ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onLocateFile(f); onDismiss() }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.InsertDriveFile, null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(f.name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(f.parent.orEmpty(), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(ArchiveEngine.formatFileSize(f.length()), fontSize = 12.sp)
+                            Text(DesktopHelpers.formatDateTime(f.lastModified()), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun FilePropertiesDialog(
+    file: File,
+    onDismiss: () -> Unit
+) {
+    var sha256 by remember { mutableStateOf("点击计算...") }
+    var detectedMagic by remember { mutableStateOf("检测中...") }
+    var computingHash by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(file) {
+        detectedMagic = withContext(Dispatchers.IO) {
+            if (file.isDirectory) "文件夹"
+            else FileDetector.detectExtension(file)?.uppercase() ?: "未知 / 普通文件"
+        }
+    }
+
+    BouncyGlassDialog(onDismissRequest = onDismiss, width = 540.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(if (file.isDirectory) Icons.Default.Folder else Icons.Default.Info, null, tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(8.dp))
+            Text("文件属性与魔数校验", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, "关闭") }
+        }
+        Spacer(Modifier.height(12.dp))
+
+        val rows = listOf(
+            "文件名" to file.name,
+            "所在路径" to (file.parent ?: file.absolutePath),
+            "大小" to if (file.isFile) "${ArchiveEngine.formatFileSize(file.length())} (${file.length()} 字节)" else "目录 (${file.listFiles()?.size ?: 0} 项)",
+            "修改时间" to DesktopHelpers.formatDateTime(file.lastModified()),
+            "真实文件头魔数" to detectedMagic
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            rows.forEach { (k, v) ->
+                Row(Modifier.fillMaxWidth()) {
+                    Text("$k：", fontWeight = FontWeight.SemiBold, modifier = Modifier.width(120.dp), fontSize = 13.sp)
+                    Text(v, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                }
+            }
+            if (file.isFile) {
+                HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("SHA-256：", fontWeight = FontWeight.SemiBold, modifier = Modifier.width(120.dp), fontSize = 13.sp)
+                    Text(sha256, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        enabled = !computingHash,
+                        onClick = {
+                            computingHash = true
+                            sha256 = "计算中..."
+                            scope.launch {
+                                sha256 = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val md = MessageDigest.getInstance("SHA-256")
+                                        file.inputStream().use { ins ->
+                                            val buf = ByteArray(256 * 1024)
+                                            var n: Int
+                                            while (ins.read(buf).also { n = it } != -1) md.update(buf, 0, n)
+                                        }
+                                        md.digest().joinToString("") { "%02x".format(it) }
+                                    }.getOrElse { "计算失败: ${it.message}" }
+                                }
+                                computingHash = false
+                            }
+                        }
+                    ) { Text("计算 SHA-256") }
+                    TextButton(onClick = { DesktopHelpers.copyToClipboard(file.absolutePath) }) { Text("复制完整路径") }
+                    TextButton(onClick = { DesktopHelpers.revealInExplorer(file) }) { Text("资源管理器定位") }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Synced Settings, Engine Diagnostics, Keyboard Shortcuts & About dialog with Android avatar.
+ */
+@Composable
+fun SettingsAboutDialog(
+    themeMode: Int,
+    onThemeModeChange: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var customFfmpeg by remember { mutableStateOf(AppSettingsStore.getCustomFfmpegPath()) }
+    var ffmpegStatus by remember { mutableStateOf(FfmpegLocator.detectStatus(customFfmpeg.ifBlank { null }, forceRefresh = true)) }
+
+    BouncyGlassDialog(onDismissRequest = onDismiss, width = 640.dp, maxHeight = 760.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            AppIconResources.avatarBitmap?.let { av ->
+                Image(
+                    bitmap = av,
+                    contentDescription = "AngiTQ工具箱图标",
+                    modifier = Modifier.size(54.dp).clip(CircleShape).border(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f), CircleShape)
+                )
+                Spacer(Modifier.width(12.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text("AngiTQ工具箱 Windows 桌面版", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("v2.0.0 全功能液态玻璃同步版 · 同步 Android v1.12.4 内核", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, "关闭") }
+        }
+        Spacer(Modifier.height(14.dp))
+
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // Theme Mode
+            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("外观主题（同步 Android LiquidGlass 配色）", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(0 to "跟随 Windows 系统", 1 to "浅色液态玻璃", 2 to "深色 OLED 纯黑").forEach { (m, lbl) ->
+                            FilterChip(selected = themeMode == m, onClick = { onThemeModeChange(m) }, label = { Text(lbl) })
+                        }
+                    }
+                }
+            }
+
+            // Native & FFmpeg Engine Status
+            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("底层原生内核状态", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text("• 7-Zip / LZMA SDK：${NativeArchiveBridge.get7zVersion()}  |  bit7z：${NativeArchiveBridge.getBit7zVersion()}", fontSize = 12.sp)
+                    Text("• UnRAR 原生引擎：${NativeArchiveBridge.getUnrarVersion()} (正式版，支持 64位伪装偏移 & 128MB 扫描)", fontSize = 12.sp)
+                    Text("• Zip4j 引擎：2.12.0 (支持 PKWare .z01/.zip 分卷 & 后缀篡改直解)", fontSize = 12.sp)
+                    Text(
+                        "• FFmpeg 媒体引擎：${if (ffmpegStatus.isAvailable) (if (ffmpegStatus.isBundled) "已内置开箱即用" else "外部可用") else "未检测到"} (${ffmpegStatus.versionLine.take(60)})",
+                        fontSize = 12.sp,
+                        color = if (ffmpegStatus.isAvailable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = customFfmpeg,
+                            onValueChange = { customFfmpeg = it },
+                            label = { Text("自定义 FFmpeg 路径 (留空优先使用内置)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(onClick = {
+                            DesktopHelpers.pickSingleFile("选择 ffmpeg.exe", filterDesc = "可执行文件", extensions = listOf("exe"))?.let {
+                                customFfmpeg = it.absolutePath
+                                AppSettingsStore.setCustomFfmpegPath(customFfmpeg)
+                                ffmpegStatus = FfmpegLocator.detectStatus(customFfmpeg, forceRefresh = true)
+                            }
+                        }) { Text("浏览") }
+                        Button(onClick = {
+                            AppSettingsStore.setCustomFfmpegPath(customFfmpeg)
+                            ffmpegStatus = FfmpegLocator.detectStatus(customFfmpeg.ifBlank { null }, forceRefresh = true)
+                        }) { Text("应用") }
+                    }
+                }
+            }
+
+            // Windows Keyboard Shortcuts
+            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Windows 桌面快捷键速查", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text("• Ctrl+单击 / Shift+单击 / Ctrl+A：散选 / 连选 / 全选", fontSize = 12.sp)
+                    Text("• 双击文件：图片内置查看、视频调用系统播放器、压缩包直开解压弹窗", fontSize = 12.sp)
+                    Text("• 右键条目：打开桌面完整上下文菜单（解压/分卷/纠错/伪装/定位）", fontSize = 12.sp)
+                    Text("• Ctrl+C / Ctrl+X / Ctrl+V / Ctrl+Z：复制 / 剪切 / 粘贴 / 撤销", fontSize = 12.sp)
+                    Text("• F2 重命名 · F5 刷新 · Delete 回收站 · Shift+Delete 永久删除 · Backspace 返回上级", fontSize = 12.sp)
+                    Text("• 全局拖拽：直接从 Windows 资源管理器拖入文件/文件夹即可操作", fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}

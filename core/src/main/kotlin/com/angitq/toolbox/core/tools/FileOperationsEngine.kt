@@ -1,0 +1,348 @@
+package com.angitq.toolbox.core.tools
+
+import java.awt.Desktop
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.RandomAccessFile
+import java.nio.charset.Charset
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.Locale
+import java.util.Properties
+
+enum class ConflictStrategy(val label: String) {
+    ASK("逐个询问"),
+    OVERWRITE("覆盖目标"),
+    SKIP("跳过冲突"),
+    RENAME("自动重命名")
+}
+
+sealed class UndoRecord(val label: String) {
+    data class Rename(val oldPath: String, val newPath: String) : UndoRecord("重命名: ${File(newPath).name}")
+    data class BatchRename(val pairs: List<CompletedRenamePair>) : UndoRecord("批量重命名 (${pairs.size} 项)")
+    data class Move(val pairs: List<Pair<String, String>>) : UndoRecord("移动 (${pairs.size} 项)")
+    data class SoftTrash(val pairs: List<Pair<String, String>>) : UndoRecord("移入内置回收站 (${pairs.size} 项)")
+}
+
+object DesktopUndoManager {
+    private val stack = ArrayDeque<UndoRecord>()
+    private const val MAX_SIZE = 40
+
+    @Synchronized
+    fun push(record: UndoRecord) {
+        if (stack.size >= MAX_SIZE) stack.removeFirst()
+        stack.addLast(record)
+    }
+
+    @Synchronized
+    fun peekLabel(): String? = stack.lastOrNull()?.label
+
+    @Synchronized
+    fun size(): Int = stack.size
+
+    @Synchronized
+    fun undoLast(): String? {
+        val rec = stack.removeLastOrNull() ?: return null
+        return when (rec) {
+            is UndoRecord.Rename -> {
+                val cur = File(rec.newPath)
+                val old = File(rec.oldPath)
+                if (cur.exists() && !old.exists() && cur.renameTo(old)) "已撤销重命名 -> ${old.name}"
+                else "无法撤销重命名（目标已变化）"
+            }
+            is UndoRecord.BatchRename -> {
+                val n = BatchRenameEngine.undo(rec.pairs)
+                "已撤销批量重命名，恢复 $n 项"
+            }
+            is UndoRecord.Move -> {
+                var n = 0
+                for ((orig, dest) in rec.pairs.reversed()) {
+                    val c = File(dest)
+                    val o = File(orig)
+                    if (c.exists() && !o.exists()) {
+                        o.parentFile?.mkdirs()
+                        if (runCatching { Files.move(c.toPath(), o.toPath()) }.isSuccess) n++
+                    }
+                }
+                "已撤销移动，恢复 $n 项"
+            }
+            is UndoRecord.SoftTrash -> {
+                var n = 0
+                for ((orig, trashed) in rec.pairs.reversed()) {
+                    val t = File(trashed)
+                    val o = File(orig)
+                    if (t.exists()) {
+                        o.parentFile?.mkdirs()
+                        val target = if (o.exists()) FileOperationsEngine.deduplicateTarget(o) else o
+                        if (runCatching { Files.move(t.toPath(), target.toPath()) }.isSuccess) n++
+                    }
+                }
+                "已从内置回收站还原 $n 项"
+            }
+        }
+    }
+}
+
+object AppSettingsStore {
+    private val configDir: File by lazy {
+        val appData = System.getenv("APPDATA")?.takeIf { it.isNotBlank() }
+            ?: System.getProperty("user.home", ".")
+        File(appData, "AngiTQToolbox").apply { mkdirs() }
+    }
+    private val configFile: File get() = File(configDir, "settings.properties")
+    val builtInTrashDir: File get() = File(configDir, "RecycleBin").apply { mkdirs() }
+
+    private fun loadProps(): Properties {
+        val p = Properties()
+        if (configFile.exists()) {
+            runCatching { FileInputStream(configFile).use { p.load(it) } }
+        }
+        return p
+    }
+
+    private fun saveProps(p: Properties) {
+        runCatching { FileOutputStream(configFile).use { p.store(it, "AngiTQToolbox Desktop Settings") } }
+    }
+
+    // 0 = System, 1 = Light, 2 = Dark
+    fun getThemeMode(): Int = loadProps().getProperty("theme_mode", "0").toIntOrNull() ?: 0
+    fun setThemeMode(mode: Int) {
+        val p = loadProps()
+        p.setProperty("theme_mode", mode.toString())
+        saveProps(p)
+    }
+
+    fun isGridView(): Boolean = loadProps().getProperty("grid_view", "false").toBoolean()
+    fun setGridView(grid: Boolean) {
+        val p = loadProps()
+        p.setProperty("grid_view", grid.toString())
+        saveProps(p)
+    }
+
+    fun isShowHidden(): Boolean = loadProps().getProperty("show_hidden", "false").toBoolean()
+    fun setShowHidden(show: Boolean) {
+        val p = loadProps()
+        p.setProperty("show_hidden", show.toString())
+        saveProps(p)
+    }
+
+    fun isRememberPassword(): Boolean = loadProps().getProperty("remember_pwd", "false").toBoolean()
+    fun getSavedPassword(): String = loadProps().getProperty("saved_pwd", "")
+    fun setPasswordMemory(remember: Boolean, password: String) {
+        val p = loadProps()
+        p.setProperty("remember_pwd", remember.toString())
+        p.setProperty("saved_pwd", if (remember) password else "")
+        saveProps(p)
+    }
+
+    fun getFavorites(): List<String> {
+        val raw = loadProps().getProperty("favorites", "")
+        return raw.split("|").map { it.trim() }.filter { it.isNotEmpty() && File(it).exists() }
+    }
+
+    fun toggleFavorite(path: String): List<String> {
+        val cur = getFavorites().toMutableList()
+        if (cur.any { it.equals(path, ignoreCase = true) }) {
+            cur.removeAll { it.equals(path, ignoreCase = true) }
+        } else {
+            cur.add(path)
+        }
+        val p = loadProps()
+        p.setProperty("favorites", cur.joinToString("|"))
+        saveProps(p)
+        return cur
+    }
+
+    fun getCustomFfmpegPath(): String = loadProps().getProperty("custom_ffmpeg", "")
+    fun setCustomFfmpegPath(path: String) {
+        val p = loadProps()
+        p.setProperty("custom_ffmpeg", path.trim())
+        saveProps(p)
+        FfmpegLocator.invalidateCache()
+    }
+}
+
+object FileOperationsEngine {
+
+    fun deduplicateTarget(target: File): File {
+        if (!target.exists()) return target
+        val parent = target.parentFile
+        val base = if (target.isDirectory) target.name else target.nameWithoutExtension
+        val ext = if (target.isDirectory || target.extension.isEmpty()) "" else ".${target.extension}"
+        var idx = 1
+        while (true) {
+            val cand = File(parent, "${base} ($idx)$ext")
+            if (!cand.exists()) return cand
+            idx++
+        }
+    }
+
+    fun copyOrMoveItems(
+        sources: List<File>,
+        destDir: File,
+        isMove: Boolean,
+        strategy: ConflictStrategy,
+        onProgress: ((Float, String) -> Unit)? = null
+    ): Pair<Int, Int> {
+        if (!destDir.exists()) destDir.mkdirs()
+        var okCount = 0
+        var skipCount = 0
+        val movedPairs = mutableListOf<Pair<String, String>>()
+
+        sources.forEachIndexed { idx, src ->
+            onProgress?.invoke(idx.toFloat() / sources.size.coerceAtLeast(1), "${if (isMove) "移动" else "复制"}: ${src.name}")
+            if (!src.exists()) return@forEachIndexed
+            var target = File(destDir, src.name)
+            if (target.canonicalPath.equals(src.canonicalPath, ignoreCase = true)) {
+                if (isMove) {
+                    skipCount++
+                    return@forEachIndexed
+                } else {
+                    target = deduplicateTarget(target)
+                }
+            } else if (target.exists()) {
+                when (strategy) {
+                    ConflictStrategy.SKIP -> {
+                        skipCount++
+                        return@forEachIndexed
+                    }
+                    ConflictStrategy.RENAME -> {
+                        target = deduplicateTarget(target)
+                    }
+                    ConflictStrategy.OVERWRITE, ConflictStrategy.ASK -> {
+                        if (target.isDirectory) target.deleteRecursively() else target.delete()
+                    }
+                }
+            }
+            if (isMove) {
+                val moved = runCatching {
+                    Files.move(src.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                    true
+                }.getOrElse {
+                    if (src.isDirectory) src.copyRecursively(target, overwrite = true) else src.copyTo(target, overwrite = true)
+                    if (src.isDirectory) src.deleteRecursively() else src.delete()
+                    true
+                }
+                if (moved) {
+                    movedPairs.add(src.absolutePath to target.absolutePath)
+                    okCount++
+                }
+            } else {
+                if (src.isDirectory) {
+                    src.copyRecursively(target, overwrite = true)
+                } else {
+                    src.copyTo(target, overwrite = true)
+                }
+                okCount++
+            }
+        }
+        if (isMove && movedPairs.isNotEmpty()) {
+            DesktopUndoManager.push(UndoRecord.Move(movedPairs))
+        }
+        onProgress?.invoke(1f, "完成")
+        return okCount to skipCount
+    }
+
+    fun deleteItems(files: List<File>, permanent: Boolean): Int {
+        var count = 0
+        val softTrashed = mutableListOf<Pair<String, String>>()
+        val canNativeTrash = !permanent && Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.MOVE_TO_TRASH)
+        for (f in files) {
+            if (!f.exists()) continue
+            if (permanent) {
+                val ok = if (f.isDirectory) f.deleteRecursively() else f.delete()
+                if (ok) count++
+            } else {
+                val trashedNative = if (canNativeTrash) runCatching { Desktop.getDesktop().moveToTrash(f) }.getOrDefault(false) else false
+                if (trashedNative) {
+                    count++
+                } else {
+                    val dest = deduplicateTarget(File(AppSettingsStore.builtInTrashDir, "${System.currentTimeMillis()}_${f.name}"))
+                    val moved = runCatching {
+                        Files.move(f.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                        true
+                    }.getOrElse {
+                        runCatching {
+                            if (f.isDirectory) f.copyRecursively(dest, overwrite = true) else f.copyTo(dest, overwrite = true)
+                            if (f.isDirectory) f.deleteRecursively() else f.delete()
+                            true
+                        }.getOrDefault(false)
+                    }
+                    if (moved) {
+                        softTrashed.add(f.absolutePath to dest.absolutePath)
+                        count++
+                    }
+                }
+            }
+        }
+        if (softTrashed.isNotEmpty()) {
+            DesktopUndoManager.push(UndoRecord.SoftTrash(softTrashed))
+        }
+        return count
+    }
+
+    fun scanRecentFiles(roots: List<File>, maxDepth: Int = 3, maxResults: Int = 120): List<File> {
+        val found = mutableListOf<File>()
+        fun walk(dir: File, depth: Int) {
+            if (depth > maxDepth || found.size >= 800) return
+            val children = dir.listFiles() ?: return
+            for (c in children) {
+                if (c.isHidden || c.name.startsWith(".")) continue
+                if (c.isFile) {
+                    found.add(c)
+                } else if (c.isDirectory) {
+                    val lower = c.name.lowercase(Locale.ROOT)
+                    if (lower !in setOf("node_modules", ".git", "windows", "program files", "program files (x86)", "appdata", "\$recycle.bin")) {
+                        walk(c, depth + 1)
+                    }
+                }
+            }
+        }
+        roots.forEach { if (it.exists() && it.isDirectory) walk(it, 0) }
+        return found.sortedByDescending { it.lastModified() }.take(maxResults)
+    }
+
+    fun readFileChunk(file: File, offset: Long, maxBytes: Int = 64 * 1024): ByteArray {
+        if (!file.exists() || !file.isFile) return ByteArray(0)
+        RandomAccessFile(file, "r").use { raf ->
+            val safeOffset = offset.coerceIn(0L, file.length())
+            raf.seek(safeOffset)
+            val len = minOf(maxBytes.toLong(), file.length() - safeOffset).toInt().coerceAtLeast(0)
+            val buf = ByteArray(len)
+            val n = raf.read(buf)
+            return if (n <= 0) ByteArray(0) else if (n == len) buf else buf.copyOf(n)
+        }
+    }
+
+    fun formatTextChunk(bytes: ByteArray, charsetName: String = "UTF-8"): String {
+        val cs = runCatching { Charset.forName(charsetName) }.getOrDefault(Charsets.UTF_8)
+        return String(bytes, cs)
+    }
+
+    fun formatHexDump(bytes: ByteArray, baseOffset: Long = 0L): String {
+        val sb = StringBuilder(bytes.size * 4)
+        var i = 0
+        while (i < bytes.size) {
+            sb.append(String.format(Locale.ROOT, "%08X  ", baseOffset + i))
+            for (j in 0 until 16) {
+                if (i + j < bytes.size) {
+                    sb.append(String.format(Locale.ROOT, "%02X ", bytes[i + j].toInt() and 0xFF))
+                } else {
+                    sb.append("   ")
+                }
+                if (j == 7) sb.append(' ')
+            }
+            sb.append(" |")
+            for (j in 0 until 16) {
+                if (i + j < bytes.size) {
+                    val b = bytes[i + j].toInt() and 0xFF
+                    sb.append(if (b in 32..126) b.toChar() else '.')
+                }
+            }
+            sb.append("|\n")
+            i += 16
+        }
+        return sb.toString()
+    }
+}

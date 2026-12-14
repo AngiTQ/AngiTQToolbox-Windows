@@ -60,9 +60,6 @@ enum FilterType {
   FILTER_LAST // To detect the maximum filters number.
 };
 
-#ifdef MAX_FILTER_TYPES
-#undef MAX_FILTER_TYPES
-#endif
 static constexpr size_t MAX_FILTER_TYPES=FILTER_LAST;
 
 #endif

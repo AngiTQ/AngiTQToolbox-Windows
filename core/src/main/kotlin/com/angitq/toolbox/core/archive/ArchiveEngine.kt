@@ -5,6 +5,7 @@ import net.lingala.zip4j.exception.ZipException
 import net.lingala.zip4j.model.ZipParameters
 import net.lingala.zip4j.model.enums.AesKeyStrength
 import net.lingala.zip4j.model.enums.CompressionLevel
+import net.lingala.zip4j.model.enums.CompressionMethod
 import net.lingala.zip4j.model.enums.EncryptionMethod
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -32,6 +33,28 @@ data class RenamePlanItem(
  * Combines 7-Zip 26.06 + bit7z 4.1.0 + UnRAR 7.30 beta 2 (via NativeArchiveBridge)
  * with Zip4j 2.12.0 and the full 6-class binary split-archive inspector/corrector/reconstructor.
  */
+
+enum class ZipSplitMode(val label: String, val desc: String) {
+    NUMBERED(".zip.001, .zip.002... (数字分卷)", "7-Zip/bit7z 原生连续分卷，速度极快且兼容 7-Zip/WinRAR"),
+    PKWARE(".z01, .z02 ... .zip (PKWare 传统分卷)", "标准跨盘分卷格式，自动调度 Zip4j 引擎打包")
+}
+
+enum class ZipEnginePreference(val label: String) {
+    NATIVE("bit7z 原生引擎 (多核/高性能)"),
+    ZIP4J("Zip4j 引擎 (标准兼容)")
+}
+
+enum class ZipEncryptionMode(val label: String) {
+    AES_256("AES-256 (高强度推荐)"),
+    ZIP_STANDARD("ZipCrypto (传统兼容)")
+}
+
+enum class SplitSizeUnit(val label: String, val multiplier: Long) {
+    KB("KB", 1024L),
+    MB("MB", 1024L * 1024L),
+    GB("GB", 1024L * 1024L * 1024L)
+}
+
 object ArchiveEngine {
 
     private val INVALID_WIN_CHARS = setOf('<', '>', ':', '"', '/', '\\', '|', '?', '*')
@@ -792,8 +815,20 @@ object ArchiveEngine {
     }
 
     /**
+     * Parses custom split size input (supports decimals like "1.5" + GB, "500" + KB, "100" + MB).
+     * Returns 0 if disabled/invalid, or clamps to minimum 64 KB when positive.
+     */
+    fun parseCustomSplitSizeBytes(sizeText: String, unit: SplitSizeUnit): Long {
+        val v = sizeText.trim().toDoubleOrNull() ?: return 0L
+        if (v <= 0.0) return 0L
+        val raw = (v * unit.multiplier.toDouble()).toLong()
+        return raw.coerceAtLeast(65536L)
+    }
+
+    /**
      * Compresses [sourceFiles] into [destFile] supporting 7z/zip/tar/gz/bz2/xz/wim, password,
-     * compression level (0-9), and split volume size in bytes.
+     * compression level (0-9), solid mode, ZIP engine choice, ZIP encryption mode,
+     * and BOTH numbered (.zip.001) and PKWare (.z01+.zip) split formats with custom sizes.
      */
     fun compressArchive(
         sourceFiles: List<File>,
@@ -804,52 +839,105 @@ object ArchiveEngine {
         solid: Boolean = true,
         volumeSizeBytes: Long = 0L,
         methodAlgo: String = "LZMA2",
+        zipSplitMode: ZipSplitMode = ZipSplitMode.NUMBERED,
+        zipEnginePreference: ZipEnginePreference = ZipEnginePreference.NATIVE,
+        zipEncryptionMode: ZipEncryptionMode = ZipEncryptionMode.AES_256,
         onProgress: ((Float, String) -> Unit)? = null
     ) {
         require(sourceFiles.isNotEmpty()) { "请至少选择一个文件或文件夹" }
         val fmt = format.lowercase(Locale.ROOT).trimStart('.')
         destFile.parentFile?.mkdirs()
 
-        // Pure-JVM Zip4j path for ZIP when native DLL isn't loaded OR when user wants standard PKWare ZIP split (.z01+.zip)
-        if (fmt == "zip" && (!NativeArchiveBridge.isNativeLoaded || volumeSizeBytes >= 65536L)) {
+        val splitEnabled = volumeSizeBytes >= 65536L
+        val useZip4j = fmt == "zip" && (
+            !NativeArchiveBridge.isNativeLoaded ||
+                (splitEnabled && zipSplitMode == ZipSplitMode.PKWARE) ||
+                (!splitEnabled && zipEnginePreference == ZipEnginePreference.ZIP4J)
+            )
+
+        if (useZip4j) {
             val zf = if (password.isNotEmpty()) ZipFile(destFile, password.toCharArray()) else ZipFile(destFile)
             zf.charset = Charsets.UTF_8
             val params = ZipParameters().apply {
-                compressionLevel = when {
-                    level <= 2 -> CompressionLevel.FASTEST
-                    level <= 4 -> CompressionLevel.FAST
-                    level <= 6 -> CompressionLevel.NORMAL
-                    else -> CompressionLevel.MAXIMUM
+                if (level <= 0) {
+                    compressionMethod = CompressionMethod.STORE
+                } else {
+                    compressionMethod = CompressionMethod.DEFLATE
+                    compressionLevel = when {
+                        level <= 2 -> CompressionLevel.FASTEST
+                        level <= 4 -> CompressionLevel.FAST
+                        level <= 6 -> CompressionLevel.NORMAL
+                        else -> CompressionLevel.MAXIMUM
+                    }
                 }
                 if (password.isNotEmpty()) {
                     isEncryptFiles = true
-                    encryptionMethod = EncryptionMethod.AES
-                    aesKeyStrength = AesKeyStrength.KEY_STRENGTH_256
+                    if (zipEncryptionMode == ZipEncryptionMode.ZIP_STANDARD) {
+                        encryptionMethod = EncryptionMethod.ZIP_STANDARD
+                    } else {
+                        encryptionMethod = EncryptionMethod.AES
+                        aesKeyStrength = AesKeyStrength.KEY_STRENGTH_256
+                    }
                 }
             }
 
-            if (volumeSizeBytes >= 65536L) {
-                val filesOnly = mutableListOf<File>()
-                sourceFiles.forEach { f ->
-                    if (f.isFile) filesOnly.add(f) else f.walkTopDown().filter { it.isFile }.forEach { filesOnly.add(it) }
+            if (splitEnabled && zipSplitMode == ZipSplitMode.PKWARE) {
+                onProgress?.invoke(0.15f, "正在使用 Zip4j 创建 PKWare 标准分卷 (.z01 ... .zip)...")
+                if (sourceFiles.size == 1 && sourceFiles[0].isDirectory) {
+                    zf.createSplitZipFileFromFolder(sourceFiles[0], params, true, volumeSizeBytes)
+                } else {
+                    // Stage mixed files/folders cleanly or add files directly
+                    val hasDir = sourceFiles.any { it.isDirectory }
+                    if (!hasDir) {
+                        zf.createSplitZipFile(sourceFiles, params, true, volumeSizeBytes)
+                    } else {
+                        val allFiles = mutableListOf<File>()
+                        sourceFiles.forEach { f ->
+                            if (f.isFile) allFiles.add(f) else f.walkTopDown().filter { it.isFile }.forEach { allFiles.add(it) }
+                        }
+                        require(allFiles.isNotEmpty()) { "所选目录中没有可压缩的文件" }
+                        zf.createSplitZipFile(allFiles, params, true, volumeSizeBytes)
+                    }
                 }
-                onProgress?.invoke(0.15f, "正在创建 PKWare ZIP 分卷...")
-                zf.createSplitZipFile(filesOnly, params, true, volumeSizeBytes)
-                onProgress?.invoke(1f, "ZIP 分卷压缩完成")
-            } else {
-                sourceFiles.forEachIndexed { idx, src ->
-                    onProgress?.invoke(idx.toFloat() / sourceFiles.size, "正在压缩: ${src.name}")
-                    if (src.isDirectory) zf.addFolder(src, params) else zf.addFile(src, params)
-                }
-                onProgress?.invoke(1f, "ZIP 压缩完成")
+                onProgress?.invoke(1f, "PKWare 标准 ZIP 分卷压缩完成")
+                return
             }
+
+            if (splitEnabled && zipSplitMode == ZipSplitMode.NUMBERED) {
+                // Pure-JVM fallback when native DLL isn't loaded (e.g. unit test on Linux): build ZIP then split into .zip.001, .zip.002...
+                val tempZip = File(destFile.parentFile, ".tmp_num_${System.currentTimeMillis()}_${destFile.name}")
+                try {
+                    val tz = if (password.isNotEmpty()) ZipFile(tempZip, password.toCharArray()) else ZipFile(tempZip)
+                    tz.charset = Charsets.UTF_8
+                    sourceFiles.forEachIndexed { idx, src ->
+                        onProgress?.invoke((idx.toFloat() / sourceFiles.size) * 0.7f, "正在打包: ${src.name}")
+                        if (src.isDirectory) tz.addFolder(src, params) else tz.addFile(src, params)
+                    }
+                    onProgress?.invoke(0.75f, "正在切分数字连续分卷 (.zip.001)...")
+                    splitFileIntoNumberedVolumes(tempZip, destFile, volumeSizeBytes)
+                    onProgress?.invoke(1f, "数字分卷 ZIP 压缩完成")
+                } finally {
+                    tempZip.delete()
+                }
+                return
+            }
+
+            sourceFiles.forEachIndexed { idx, src ->
+                onProgress?.invoke(idx.toFloat() / sourceFiles.size, "正在压缩: ${src.name}")
+                if (src.isDirectory) zf.addFolder(src, params) else zf.addFile(src, params)
+            }
+            onProgress?.invoke(1f, "ZIP 压缩完成")
             return
         }
 
         if (!NativeArchiveBridge.isNativeLoaded) {
             throw IllegalStateException("压缩 .$fmt 格式需要原生引擎 unrar-jni.dll（未加载时仅支持 .zip 压缩）")
         }
-
+        val effectiveMethod = when (fmt) {
+            "zip" -> if (level <= 0) "Copy" else "Deflate"
+            "7z" -> if (level <= 0) "Copy" else methodAlgo
+            else -> ""
+        }
         val ok = NativeArchiveBridge.compressNative(
             libPath = NativeArchiveBridge.loadedLibraryPath,
             sourcePaths = sourceFiles.map { it.absolutePath }.toTypedArray(),
@@ -859,11 +947,37 @@ object ArchiveEngine {
             dictSize = 0,
             solid = solid,
             formatName = fmt,
-            volumeSize = volumeSizeBytes,
-            methodAlgo = methodAlgo,
+            volumeSize = if (splitEnabled) volumeSizeBytes else 0L,
+            methodAlgo = effectiveMethod,
             onProgress = onProgress
         )
         if (!ok) throw IllegalStateException("原生压缩引擎执行失败")
+    }
+
+    private fun splitFileIntoNumberedVolumes(source: File, baseDest: File, chunkSize: Long) {
+        val buf = ByteArray(256 * 1024)
+        BufferedInputStream(FileInputStream(source), 256 * 1024).use { ins ->
+            var partIndex = 1
+            var remainingInFile = source.length()
+            while (remainingInFile > 0L) {
+                val partFile = File(baseDest.parentFile, "${baseDest.name}.${String.format(Locale.ROOT, "%03d", partIndex)}")
+                var written = 0L
+                BufferedOutputStream(FileOutputStream(partFile), 256 * 1024).use { out ->
+                    while (written < chunkSize && remainingInFile > 0L) {
+                        val toRead = minOf(buf.size.toLong(), chunkSize - written, remainingInFile).toInt()
+                        val n = ins.read(buf, 0, toRead)
+                        if (n <= 0) {
+                            remainingInFile = 0L
+                            break
+                        }
+                        out.write(buf, 0, n)
+                        written += n
+                        remainingInFile -= n
+                    }
+                }
+                partIndex++
+            }
+        }
     }
 
     /**

@@ -3,12 +3,14 @@ kotlin = "2.4.10"
 compose = "1.13.0"
 coroutines = "1.11.0"
 zip4j = "2.12.0"
+commonsImaging = "1.0.0-alpha6"
 junit = "4.13.2"
 
 [libraries]
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "coroutines" }
 zip4j = { module = "net.lingala.zip4j:zip4j", version.ref = "zip4j" }
+commons-imaging = { module = "org.apache.commons:commons-imaging", version.ref = "commonsImaging" }
 junit = { module = "junit:junit", version.ref = "junit" }
 
 [plugins]
