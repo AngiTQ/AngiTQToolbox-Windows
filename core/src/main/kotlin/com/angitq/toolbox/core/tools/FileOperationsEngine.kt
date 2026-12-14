@@ -18,6 +18,20 @@ enum class ConflictStrategy(val label: String) {
     RENAME("自动重命名")
 }
 
+data class ConflictCheckResult(
+    val conflictNames: List<String>,
+    val totalConflicts: Int,
+    val hasSamePathConflict: Boolean = false
+) {
+    val hasConflicts: Boolean get() = totalConflicts > 0
+}
+
+data class MergeStats(
+    val movedCount: Int,
+    val skippedCount: Int,
+    val renamedCount: Int
+)
+
 sealed class UndoRecord(val label: String) {
     data class Rename(val oldPath: String, val newPath: String) : UndoRecord("重命名: ${File(newPath).name}")
     data class BatchRename(val pairs: List<CompletedRenamePair>) : UndoRecord("批量重命名 (${pairs.size} 项)")
@@ -201,6 +215,201 @@ object FileOperationsEngine {
         }
     }
 
+    /**
+     * Detects name collisions before pasting [sources] into [destDir],
+     * including same-directory copy/cut collisions and folder-to-folder nested collisions.
+     */
+    fun detectPasteConflicts(sources: List<File>, destDir: File): ConflictCheckResult {
+        val names = mutableListOf<String>()
+        var total = 0
+        var hasSamePath = false
+
+        for (src in sources) {
+            if (!src.exists()) continue
+            val target = File(destDir, src.name)
+            if (!target.exists()) continue
+
+            val samePath = runCatching {
+                target.canonicalPath.equals(src.canonicalPath, ignoreCase = true)
+            }.getOrDefault(false)
+
+            if (samePath) {
+                hasSamePath = true
+                total++
+                if (names.size < 20) names.add(if (src.isDirectory) "${src.name}/ (同目录)" else "${src.name} (同目录)")
+            } else if (src.isDirectory && target.isDirectory) {
+                var nestedHits = 0
+                val basePath = src.toPath()
+                val stack = ArrayDeque<File>()
+                stack.add(src)
+                while (stack.isNotEmpty() && nestedHits < 5000) {
+                    val cur = stack.removeFirst()
+                    val children = cur.listFiles() ?: continue
+                    for (c in children) {
+                        val rel = basePath.relativize(c.toPath()).toString().replace('\\', '/')
+                        val dstChild = File(target, rel)
+                        if (c.isDirectory) {
+                            if (dstChild.exists() && dstChild.isDirectory) {
+                                stack.add(c)
+                            } else if (dstChild.exists()) {
+                                nestedHits++
+                                if (names.size < 20) names.add("${src.name}/$rel")
+                            }
+                        } else if (dstChild.exists()) {
+                            nestedHits++
+                            if (names.size < 20) names.add("${src.name}/$rel")
+                        }
+                    }
+                }
+                if (nestedHits > 0) {
+                    total += nestedHits
+                } else {
+                    total++
+                    if (names.size < 20) names.add("${src.name}/")
+                }
+            } else {
+                total++
+                if (names.size < 20) names.add(if (target.isDirectory) "${src.name}/" else src.name)
+            }
+        }
+        return ConflictCheckResult(names, total, hasSamePath)
+    }
+
+    private fun moveSingleFileSafe(src: File, target: File, overwrite: Boolean) {
+        target.parentFile?.let { if (!it.exists()) it.mkdirs() }
+        if (overwrite && target.exists()) {
+            if (target.isDirectory) target.deleteRecursively() else target.delete()
+        }
+        val moved = runCatching {
+            if (overwrite) Files.move(src.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            else Files.move(src.toPath(), target.toPath())
+            true
+        }.getOrDefault(false)
+        if (!moved) {
+            if (src.isDirectory) {
+                src.copyRecursively(target, overwrite = overwrite)
+                src.deleteRecursively()
+            } else {
+                src.copyTo(target, overwrite = overwrite)
+                src.delete()
+            }
+        }
+    }
+
+    /**
+     * Merges a staged extraction directory [stageDir] into [destDir] honoring [strategy]
+     * (RENAME / SKIP / OVERWRITE) atomically on the same filesystem volume.
+     */
+    fun mergeExtractedDirectory(
+        stageDir: File,
+        destDir: File,
+        strategy: ConflictStrategy,
+        onProgress: ((Float, String) -> Unit)? = null
+    ): MergeStats {
+        if (!destDir.exists()) destDir.mkdirs()
+        val basePath = stageDir.toPath()
+        val stagedFiles = mutableListOf<File>()
+        val emptyDirs = mutableListOf<File>()
+
+        val stack = ArrayDeque<File>()
+        stack.add(stageDir)
+        while (stack.isNotEmpty()) {
+            val cur = stack.removeFirst()
+            val children = cur.listFiles()
+            if (children == null || children.isEmpty()) {
+                if (cur != stageDir) emptyDirs.add(cur)
+                continue
+            }
+            for (c in children) {
+                if (c.isDirectory) stack.add(c) else stagedFiles.add(c)
+            }
+        }
+
+        for (ed in emptyDirs) {
+            val rel = basePath.relativize(ed.toPath()).toString()
+            val targetDir = File(destDir, rel)
+            if (!targetDir.exists()) targetDir.mkdirs()
+        }
+
+        var movedCount = 0
+        var skippedCount = 0
+        var renamedCount = 0
+        val total = stagedFiles.size.coerceAtLeast(1)
+
+        stagedFiles.forEachIndexed { idx, sf ->
+            val rel = basePath.relativize(sf.toPath()).toString()
+            onProgress?.invoke(idx.toFloat() / total, "整理文件: ${sf.name}")
+            var destFile = File(destDir, rel)
+            if (destFile.exists()) {
+                when (strategy) {
+                    ConflictStrategy.SKIP -> {
+                        skippedCount++
+                        return@forEachIndexed
+                    }
+                    ConflictStrategy.RENAME -> {
+                        destFile = deduplicateTarget(destFile)
+                        renamedCount++
+                    }
+                    ConflictStrategy.OVERWRITE, ConflictStrategy.ASK -> {
+                        if (destFile.isDirectory) destFile.deleteRecursively() else destFile.delete()
+                    }
+                }
+            }
+            moveSingleFileSafe(sf, destFile, overwrite = (strategy == ConflictStrategy.OVERWRITE || strategy == ConflictStrategy.ASK))
+            movedCount++
+        }
+        onProgress?.invoke(1f, "整理完成")
+        return MergeStats(movedCount, skippedCount, renamedCount)
+    }
+
+    private fun mergeFolderIntoExisting(
+        srcDir: File,
+        destDir: File,
+        isMove: Boolean,
+        strategy: ConflictStrategy
+    ): Pair<Int, Int> {
+        var ok = 0
+        var skip = 0
+        val children = srcDir.listFiles() ?: return 0 to 0
+        for (child in children) {
+            var target = File(destDir, child.name)
+            if (child.isDirectory && target.exists() && target.isDirectory) {
+                val (subOk, subSkip) = mergeFolderIntoExisting(child, target, isMove, strategy)
+                ok += subOk
+                skip += subSkip
+                if (isMove && child.listFiles()?.isEmpty() == true) {
+                    child.delete()
+                }
+                continue
+            }
+            if (target.exists()) {
+                when (strategy) {
+                    ConflictStrategy.SKIP -> {
+                        skip++
+                        continue
+                    }
+                    ConflictStrategy.RENAME -> {
+                        target = deduplicateTarget(target)
+                    }
+                    ConflictStrategy.OVERWRITE, ConflictStrategy.ASK -> {
+                        if (target.isDirectory) target.deleteRecursively() else target.delete()
+                    }
+                }
+            }
+            if (isMove) {
+                moveSingleFileSafe(child, target, overwrite = true)
+            } else {
+                if (child.isDirectory) child.copyRecursively(target, overwrite = true)
+                else child.copyTo(target, overwrite = true)
+            }
+            ok++
+        }
+        if (isMove && srcDir.listFiles()?.isEmpty() == true) {
+            srcDir.delete()
+        }
+        return ok to skip
+    }
+
     fun copyOrMoveItems(
         sources: List<File>,
         destDir: File,
@@ -217,14 +426,28 @@ object FileOperationsEngine {
             onProgress?.invoke(idx.toFloat() / sources.size.coerceAtLeast(1), "${if (isMove) "移动" else "复制"}: ${src.name}")
             if (!src.exists()) return@forEachIndexed
             var target = File(destDir, src.name)
-            if (target.canonicalPath.equals(src.canonicalPath, ignoreCase = true)) {
-                if (isMove) {
-                    skipCount++
-                    return@forEachIndexed
-                } else {
-                    target = deduplicateTarget(target)
+            val isSamePath = runCatching {
+                target.canonicalPath.equals(src.canonicalPath, ignoreCase = true)
+            }.getOrDefault(false)
+
+            if (isSamePath) {
+                when (strategy) {
+                    ConflictStrategy.RENAME -> {
+                        target = deduplicateTarget(target)
+                    }
+                    ConflictStrategy.SKIP, ConflictStrategy.OVERWRITE, ConflictStrategy.ASK -> {
+                        // Never delete a source file onto itself
+                        skipCount++
+                        return@forEachIndexed
+                    }
                 }
             } else if (target.exists()) {
+                if (src.isDirectory && target.isDirectory && strategy != ConflictStrategy.RENAME) {
+                    val (mergedOk, mergedSkip) = mergeFolderIntoExisting(src, target, isMove, strategy)
+                    if (mergedOk > 0) okCount++
+                    if (mergedSkip > 0 && mergedOk == 0) skipCount++
+                    return@forEachIndexed
+                }
                 when (strategy) {
                     ConflictStrategy.SKIP -> {
                         skipCount++

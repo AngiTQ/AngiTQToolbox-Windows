@@ -341,4 +341,81 @@ class CoreEnginesTest {
         assertTrue(progressValues.isNotEmpty())
         assertTrue(progressValues.last() >= 0.99f)
     }
+
+    @Test
+    fun fileOperationsEngine_detectPasteConflicts_sameDirAndCrossDir() {
+        val dirA = tempFolder.newFolder("conflict_a")
+        val dirB = tempFolder.newFolder("conflict_b")
+        val fileA = File(dirA, "doc.txt").apply { writeText("new-content") }
+        val existingB = File(dirB, "doc.txt").apply { writeText("old-content") }
+
+        val sameRes = FileOperationsEngine.detectPasteConflicts(listOf(fileA), dirA)
+        assertTrue(sameRes.hasConflicts)
+        assertTrue(sameRes.hasSamePathConflict)
+        assertEquals(1, sameRes.totalConflicts)
+
+        val (okRename, skipRename) = FileOperationsEngine.copyOrMoveItems(listOf(fileA), dirA, isMove = false, strategy = ConflictStrategy.RENAME)
+        assertEquals(1, okRename)
+        assertEquals(0, skipRename)
+        assertTrue(File(dirA, "doc (1).txt").exists())
+
+        val (okSameSkip, skipSame) = FileOperationsEngine.copyOrMoveItems(listOf(fileA), dirA, isMove = false, strategy = ConflictStrategy.OVERWRITE)
+        assertEquals(0, okSameSkip)
+        assertEquals(1, skipSame)
+        assertTrue(fileA.exists())
+
+        val crossRes = FileOperationsEngine.detectPasteConflicts(listOf(fileA), dirB)
+        assertTrue(crossRes.hasConflicts)
+        assertEquals(1, crossRes.totalConflicts)
+
+        val (okSkip, skipped) = FileOperationsEngine.copyOrMoveItems(listOf(fileA), dirB, isMove = false, strategy = ConflictStrategy.SKIP)
+        assertEquals(0, okSkip)
+        assertEquals(1, skipped)
+        assertEquals("old-content", existingB.readText())
+
+        val (okRenB, _) = FileOperationsEngine.copyOrMoveItems(listOf(fileA), dirB, isMove = false, strategy = ConflictStrategy.RENAME)
+        assertEquals(1, okRenB)
+        assertEquals("new-content", File(dirB, "doc (1).txt").readText())
+        assertEquals("old-content", existingB.readText())
+
+        val (okOver, _) = FileOperationsEngine.copyOrMoveItems(listOf(fileA), dirB, isMove = false, strategy = ConflictStrategy.OVERWRITE)
+        assertEquals(1, okOver)
+        assertEquals("new-content", existingB.readText())
+    }
+
+    @Test
+    fun archiveEngine_extractConflictStrategies_renameSkipOverwrite() {
+        val workDir = tempFolder.newFolder("arc_conflict")
+        val zipFile = File(workDir, "sample.zip")
+        ZipOutputStream(zipFile.outputStream()).use { zos ->
+            zos.putNextEntry(ZipEntry("hello.txt"))
+            zos.write("archive-version".toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("sub/extra.txt"))
+            zos.write("extra-data".toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+        }
+
+        val destDir = tempFolder.newFolder("arc_dest")
+        val existingHello = File(destDir, "hello.txt").apply { writeText("existing-version") }
+
+        val check = ArchiveEngine.detectExtractConflicts(zipFile, destDir)
+        assertTrue(check.hasConflicts)
+        assertEquals(1, check.totalConflicts)
+        assertTrue(check.conflictNames.contains("hello.txt"))
+
+        val skipStats = ArchiveEngine.extractArchiveWithStrategy(zipFile, destDir, conflictStrategy = ConflictStrategy.SKIP)
+        assertEquals(1, skipStats.skippedCount)
+        assertEquals(1, skipStats.movedCount)
+        assertEquals("existing-version", existingHello.readText())
+        assertEquals("extra-data", File(destDir, "sub/extra.txt").readText())
+
+        val renameStats = ArchiveEngine.extractArchiveWithStrategy(zipFile, destDir, conflictStrategy = ConflictStrategy.RENAME)
+        assertEquals(2, renameStats.renamedCount)
+        assertEquals("existing-version", existingHello.readText())
+        assertEquals("archive-version", File(destDir, "hello (1).txt").readText())
+
+        ArchiveEngine.extractArchiveWithStrategy(zipFile, destDir, conflictStrategy = ConflictStrategy.OVERWRITE)
+        assertEquals("archive-version", existingHello.readText())
+    }
 }

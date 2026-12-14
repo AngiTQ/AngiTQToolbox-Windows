@@ -799,28 +799,78 @@ fun LargeFileViewerDialog(
 @Composable
 fun ConflictStrategyDialog(
     conflictCount: Int,
-    isMove: Boolean,
+    operationLabel: String,
+    conflictNames: List<String> = emptyList(),
+    hasSamePathConflict: Boolean = false,
     onDismiss: () -> Unit,
     onSelect: (ConflictStrategy) -> Unit
 ) {
-    BouncyGlassDialog(onDismissRequest = onDismiss, width = 460.dp) {
-        Text("检测到 $conflictCount 个同名文件冲突", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(8.dp))
-        Text("请选择${if (isMove) "移动" else "复制"}遇到同名目标时的处理方式：", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    BouncyGlassDialog(onDismissRequest = onDismiss, width = 500.dp, maxHeight = 620.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(Icons.Default.WarningAmber, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(28.dp))
+            Column(Modifier.weight(1f)) {
+                Text("检测到 $conflictCount 个同名文件冲突", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("目标路径中已存在同名文件，请选择${operationLabel}时的处理方式：", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+
+        if (conflictNames.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    conflictNames.take(5).forEach { name ->
+                        Text(
+                            text = "• $name",
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    if (conflictCount > 5) {
+                        Text(
+                            text = "… 等共 $conflictCount 个同名项目",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        if (hasSamePathConflict) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "提示：检测到源与目标为同一目录同名文件；选择「重命名」将创建编号副本，选择「覆盖」或「跳过」将保留原文件不覆盖以防丢失。",
+                fontSize = 11.sp,
+                color = Color(0xFFD97706)
+            )
+        }
+
         Spacer(Modifier.height(16.dp))
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { onSelect(ConflictStrategy.RENAME) }, modifier = Modifier.fillMaxWidth()) {
-                Text("自动重命名保留两者 (推荐)")
-            }
-            OutlinedButton(onClick = { onSelect(ConflictStrategy.SKIP) }, modifier = Modifier.fillMaxWidth()) {
-                Text("跳过冲突文件")
+                Icon(Icons.Default.DriveFileRenameOutline, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("重命名（自动编号保留两者，推荐）")
             }
             OutlinedButton(
                 onClick = { onSelect(ConflictStrategy.OVERWRITE) },
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
             ) {
-                Text("覆盖已有目标文件")
+                Icon(Icons.Default.FileCopy, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("覆盖（替换目标路径已有文件）")
+            }
+            OutlinedButton(onClick = { onSelect(ConflictStrategy.SKIP) }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.SkipNext, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("跳过（保留已有文件，仅处理不冲突项）")
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -995,7 +1045,7 @@ fun SettingsAboutDialog(
             }
             Column(Modifier.weight(1f)) {
                 Text("AngiTQ工具箱 Windows 桌面版", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("v2.0.2 全功能液态玻璃同步版 · 同步 Android v1.12.4 内核", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("v2.0.3 全功能液态玻璃同步版 · 同步 Android v1.12.4 内核", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, "关闭") }
         }

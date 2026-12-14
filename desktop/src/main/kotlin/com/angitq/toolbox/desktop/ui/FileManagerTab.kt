@@ -49,6 +49,21 @@ enum class FileSortField(val label: String) {
 
 data class FileClipboard(val files: List<File>, val isCut: Boolean)
 
+private data class PendingPasteRequest(
+    val clipboard: FileClipboard,
+    val targetDir: File,
+    val conflicts: ConflictCheckResult
+)
+
+private data class PendingExtractRequest(
+    val archiveFile: File,
+    val destDir: File,
+    val password: String,
+    val codePage: Int,
+    val openDialogOnFailure: Boolean,
+    val conflicts: ConflictCheckResult
+)
+
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun FileManagerTab(
@@ -104,7 +119,8 @@ fun FileManagerTab(
     var showRecentDialog by remember { mutableStateOf(false) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var renameTargetFile by remember { mutableStateOf<File?>(null) }
-    var pendingPasteConflicts by remember { mutableStateOf<Pair<FileClipboard, Int>?>(null) }
+    var pendingPasteConflicts by remember { mutableStateOf<PendingPasteRequest?>(null) }
+    var pendingExtractConflict by remember { mutableStateOf<PendingExtractRequest?>(null) }
     var batchCorrectionPlan by remember { mutableStateOf<List<RenamePlanItem>?>(null) }
 
     fun navigateTo(dir: File, pushHistory: Boolean = true) {
@@ -251,8 +267,7 @@ fun FileManagerTab(
         }
     }
 
-    fun runPaste(cb: FileClipboard, strategy: ConflictStrategy) {
-        val targetDir = currentDir
+    fun runPaste(cb: FileClipboard, targetDir: File, strategy: ConflictStrategy) {
         val opName = if (cb.isCut) "移动" else "复制"
         DesktopTaskManager.launchTask(
             title = "${opName} ${cb.files.size} 个项目",
@@ -273,14 +288,16 @@ fun FileManagerTab(
 
     fun initiatePaste() {
         val cb = clipboard ?: return
-        val conflicts = cb.files.count { src ->
-            val t = File(currentDir, src.name)
-            t.exists() && !t.canonicalPath.equals(src.canonicalPath, ignoreCase = true)
-        }
-        if (conflicts > 0) {
-            pendingPasteConflicts = cb to conflicts
-        } else {
-            runPaste(cb, ConflictStrategy.RENAME)
+        val targetDir = currentDir
+        scope.launch {
+            val check = withContext(Dispatchers.IO) {
+                FileOperationsEngine.detectPasteConflicts(cb.files, targetDir)
+            }
+            if (check.hasConflicts) {
+                pendingPasteConflicts = PendingPasteRequest(cb, targetDir, check)
+            } else {
+                runPaste(cb, targetDir, ConflictStrategy.OVERWRITE)
+            }
         }
     }
 
@@ -303,28 +320,74 @@ fun FileManagerTab(
         }
     }
 
-    fun runQuickExtract(file: File, toSubfolder: Boolean) {
-        val dest = if (toSubfolder) File(file.parentFile ?: currentDir, ArchiveEngine.getBaseCleanName(file))
-        else (file.parentFile ?: currentDir)
-        val pwd = if (AppSettingsStore.isRememberPassword()) AppSettingsStore.getSavedPassword() else ""
+    fun executeExtract(
+        file: File,
+        dest: File,
+        pwd: String,
+        cp: Int,
+        strategy: ConflictStrategy,
+        openDialogOnFailure: Boolean
+    ) {
         DesktopTaskManager.launchTask(
             title = "解压 ${file.name}",
             initialDetail = "输出到 ${dest.name}",
             successTitle = "解压成功",
             errorTitle = "解压失败",
-            successMessage = { "已解压到：${dest.absolutePath}" },
+            successMessage = { stats ->
+                buildString {
+                    append("已解压到：${dest.absolutePath}")
+                    val extras = buildList {
+                        if (stats.renamedCount > 0) add("重命名 ${stats.renamedCount} 项")
+                        if (stats.skippedCount > 0) add("跳过 ${stats.skippedCount} 项")
+                    }
+                    if (extras.isNotEmpty()) append("（${extras.joinToString("，")}）")
+                }
+            },
             successActionLabel = "打开输出目录",
             successAction = { DesktopHelpers.revealInExplorer(dest) },
             onCompleted = { res ->
                 refreshNonce++
-                if (res.isFailure) {
+                if (res.isFailure && openDialogOnFailure) {
                     // Open full extract dialog so user can enter password or choose codepage
                     extractTargetFile = file
                 }
             }
         ) { onProgress ->
-            ArchiveEngine.extractArchive(file, dest, pwd, 0, onProgress)
+            ArchiveEngine.extractArchiveWithStrategy(file, dest, pwd, cp, strategy, onProgress)
         }
+    }
+
+    fun initiateExtract(
+        file: File,
+        dest: File,
+        pwd: String,
+        cp: Int,
+        openDialogOnFailure: Boolean
+    ) {
+        scope.launch {
+            val conflicts = withContext(Dispatchers.IO) {
+                ArchiveEngine.detectExtractConflicts(file, dest, pwd, cp)
+            }
+            if (conflicts.hasConflicts) {
+                pendingExtractConflict = PendingExtractRequest(
+                    archiveFile = file,
+                    destDir = dest,
+                    password = pwd,
+                    codePage = cp,
+                    openDialogOnFailure = openDialogOnFailure,
+                    conflicts = conflicts
+                )
+            } else {
+                executeExtract(file, dest, pwd, cp, ConflictStrategy.OVERWRITE, openDialogOnFailure)
+            }
+        }
+    }
+
+    fun runQuickExtract(file: File, toSubfolder: Boolean) {
+        val dest = if (toSubfolder) File(file.parentFile ?: currentDir, ArchiveEngine.getBaseCleanName(file))
+        else (file.parentFile ?: currentDir)
+        val pwd = if (AppSettingsStore.isRememberPassword()) AppSettingsStore.getSavedPassword() else ""
+        initiateExtract(file, dest, pwd, 0, openDialogOnFailure = true)
     }
 
     fun runBinaryCorrectionScan(targets: List<File>) {
@@ -1005,18 +1068,7 @@ fun FileManagerTab(
             onDismiss = { extractTargetFile = null },
             onExtract = { destDir, pwd, cp ->
                 extractTargetFile = null
-                DesktopTaskManager.launchTask(
-                    title = "解压 ${target.name}",
-                    initialDetail = "输出到 ${destDir.name}",
-                    successTitle = "解压成功",
-                    errorTitle = "解压失败",
-                    successMessage = { "已解压到：${destDir.absolutePath}" },
-                    successActionLabel = "打开输出目录",
-                    successAction = { DesktopHelpers.revealInExplorer(destDir) },
-                    onCompleted = { refreshNonce++ }
-                ) { onProgress ->
-                    ArchiveEngine.extractArchive(target, destDir, pwd, cp, onProgress)
-                }
+                initiateExtract(target, destDir, pwd, cp, openDialogOnFailure = false)
             }
         )
     }
@@ -1103,14 +1155,37 @@ fun FileManagerTab(
         }
     }
 
-    pendingPasteConflicts?.let { (cb, count) ->
+    pendingPasteConflicts?.let { req ->
         ConflictStrategyDialog(
-            conflictCount = count,
-            isMove = cb.isCut,
+            conflictCount = req.conflicts.totalConflicts,
+            operationLabel = if (req.clipboard.isCut) "剪切粘贴" else "复制粘贴",
+            conflictNames = req.conflicts.conflictNames,
+            hasSamePathConflict = req.conflicts.hasSamePathConflict,
             onDismiss = { pendingPasteConflicts = null },
             onSelect = { strat ->
                 pendingPasteConflicts = null
-                runPaste(cb, strat)
+                runPaste(req.clipboard, req.targetDir, strat)
+            }
+        )
+    }
+
+    pendingExtractConflict?.let { req ->
+        ConflictStrategyDialog(
+            conflictCount = req.conflicts.totalConflicts,
+            operationLabel = "解压",
+            conflictNames = req.conflicts.conflictNames,
+            hasSamePathConflict = false,
+            onDismiss = { pendingExtractConflict = null },
+            onSelect = { strat ->
+                pendingExtractConflict = null
+                executeExtract(
+                    file = req.archiveFile,
+                    dest = req.destDir,
+                    pwd = req.password,
+                    cp = req.codePage,
+                    strategy = strat,
+                    openDialogOnFailure = req.openDialogOnFailure
+                )
             }
         )
     }

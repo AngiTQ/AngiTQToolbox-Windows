@@ -39,6 +39,12 @@ private enum class AppSortMode(val label: String) {
     DATE("安装日期")
 }
 
+private data class PendingApkUnpackRequest(
+    val sourceFile: File,
+    val targetDir: File,
+    val conflicts: ConflictCheckResult
+)
+
 @Composable
 fun AppManagerTab(
     incomingApkFile: File?,
@@ -63,6 +69,36 @@ fun AppManagerTab(
     var apkIcon by remember { mutableStateOf<ImageBitmap?>(null) }
     var isAnalyzingApk by remember { mutableStateOf(false) }
     var apkError by remember { mutableStateOf<String?>(null) }
+    var pendingUnpackConflict by remember { mutableStateOf<PendingApkUnpackRequest?>(null) }
+
+    fun executeApkUnpack(sourceFile: File, targetDir: File, strategy: ConflictStrategy) {
+        DesktopTaskManager.launchTask(
+            title = "解包 ${sourceFile.name}",
+            initialDetail = "准备解包安装包...",
+            refreshFilesOnSuccess = true,
+            successTitle = "安装包解包完成",
+            successMessage = { it },
+            successActionLabel = "打开输出目录",
+            successAction = { DesktopHelpers.revealInExplorer(targetDir) }
+        ) { report ->
+            val stats = ArchiveEngine.extractArchiveWithStrategy(
+                archiveFile = sourceFile,
+                destDir = targetDir,
+                conflictStrategy = strategy,
+                onProgress = { p, name ->
+                    report(p.coerceIn(0f, 1f), name.ifBlank { "正在解包..." })
+                }
+            )
+            buildString {
+                append("已解包到：${targetDir.absolutePath}")
+                val extras = buildList {
+                    if (stats.renamedCount > 0) add("重命名 ${stats.renamedCount} 项")
+                    if (stats.skippedCount > 0) add("跳过 ${stats.skippedCount} 项")
+                }
+                if (extras.isNotEmpty()) append("（${extras.joinToString("，")}）")
+            }
+        }
+    }
 
     fun loadWindowsApps(notifyUser: Boolean = false) {
         scope.launch {
@@ -365,23 +401,15 @@ fun AppManagerTab(
                         OutlinedButton(onClick = {
                             val outDir = DesktopHelpers.pickDirectory("选择解包输出目录", res.sourceFile.parentFile) ?: return@OutlinedButton
                             val targetDir = File(outDir, "${res.sourceFile.nameWithoutExtension}_unpacked")
-                            DesktopTaskManager.launchTask(
-                                title = "解包 ${res.sourceFile.name}",
-                                initialDetail = "准备解包安装包...",
-                                refreshFilesOnSuccess = true,
-                                successTitle = "安装包解包完成",
-                                successMessage = { it },
-                                successActionLabel = "打开输出目录",
-                                successAction = { DesktopHelpers.revealInExplorer(targetDir) }
-                            ) { report ->
-                                ArchiveEngine.extractArchive(
-                                    archiveFile = res.sourceFile,
-                                    destDir = targetDir,
-                                    onProgress = { p, name ->
-                                        report(p.coerceIn(0f, 1f), name.ifBlank { "正在解包..." })
-                                    }
-                                )
-                                "已解包到：${targetDir.absolutePath}"
+                            scope.launch {
+                                val conflicts = withContext(Dispatchers.IO) {
+                                    ArchiveEngine.detectExtractConflicts(res.sourceFile, targetDir)
+                                }
+                                if (conflicts.hasConflicts) {
+                                    pendingUnpackConflict = PendingApkUnpackRequest(res.sourceFile, targetDir, conflicts)
+                                } else {
+                                    executeApkUnpack(res.sourceFile, targetDir, ConflictStrategy.OVERWRITE)
+                                }
                             }
                         }) {
                             Icon(Icons.Default.Unarchive, null, modifier = Modifier.size(16.dp))
@@ -540,5 +568,19 @@ fun AppManagerTab(
                 }
             }
         }
+    }
+
+    pendingUnpackConflict?.let { req ->
+        ConflictStrategyDialog(
+            conflictCount = req.conflicts.totalConflicts,
+            operationLabel = "安装包解包",
+            conflictNames = req.conflicts.conflictNames,
+            hasSamePathConflict = false,
+            onDismiss = { pendingUnpackConflict = null },
+            onSelect = { strat ->
+                pendingUnpackConflict = null
+                executeApkUnpack(req.sourceFile, req.targetDir, strat)
+            }
+        )
     }
 }

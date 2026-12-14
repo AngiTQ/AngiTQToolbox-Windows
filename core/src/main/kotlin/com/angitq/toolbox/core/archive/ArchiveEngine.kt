@@ -1,5 +1,9 @@
 package com.angitq.toolbox.core.archive
 
+import com.angitq.toolbox.core.tools.ConflictCheckResult
+import com.angitq.toolbox.core.tools.ConflictStrategy
+import com.angitq.toolbox.core.tools.FileOperationsEngine
+import com.angitq.toolbox.core.tools.MergeStats
 import net.lingala.zip4j.ZipFile
 import net.lingala.zip4j.exception.ZipException
 import net.lingala.zip4j.model.ZipParameters
@@ -583,6 +587,76 @@ object ArchiveEngine {
             }
             cursor += 46L + nameLen + extraLen + commentLen
             count++
+        }
+    }
+
+    /**
+     * Scans [archiveFile] entries against existing files in [destDir] to detect potential overwrite conflicts.
+     */
+    fun detectExtractConflicts(
+        archiveFile: File,
+        destDir: File,
+        password: String = "",
+        codePage: Int = 0
+    ): ConflictCheckResult {
+        if (!destDir.exists()) return ConflictCheckResult(emptyList(), 0)
+        val entries = runCatching { listArchiveEntries(archiveFile, password, codePage) }.getOrNull()
+        if (!entries.isNullOrEmpty()) {
+            val names = mutableListOf<String>()
+            var total = 0
+            val destCanonical = runCatching { destDir.canonicalFile }.getOrDefault(destDir)
+            for (e in entries) {
+                if (e.isDirectory) continue
+                val cleanRel = e.name.replace('\\', '/').trimStart('/')
+                if (cleanRel.isEmpty() || cleanRel.split('/').any { it == ".." }) continue
+                val candidate = File(destCanonical, cleanRel)
+                if (candidate.exists()) {
+                    total++
+                    if (names.size < 20) names.add(cleanRel)
+                }
+            }
+            return ConflictCheckResult(names, total, hasSamePathConflict = false)
+        }
+        val existingChildren = destDir.listFiles()
+        if (destDir.isDirectory && !existingChildren.isNullOrEmpty()) {
+            return ConflictCheckResult(
+                conflictNames = listOf("${destDir.name}/ (目标文件夹已存在且包含 ${existingChildren.size} 项)"),
+                totalConflicts = existingChildren.size,
+                hasSamePathConflict = false
+            )
+        }
+        return ConflictCheckResult(emptyList(), 0)
+    }
+
+    /**
+     * Conflict-aware archive extraction supporting OVERWRITE, SKIP, and RENAME across all archive formats
+     * (ZIP / 7z / RAR / TAR / WIM / GZ / BZ2 / XZ / Split / Polyglot).
+     */
+    fun extractArchiveWithStrategy(
+        archiveFile: File,
+        destDir: File,
+        password: String = "",
+        codePage: Int = 0,
+        conflictStrategy: ConflictStrategy = ConflictStrategy.OVERWRITE,
+        onProgress: ((Float, String) -> Unit)? = null
+    ): MergeStats {
+        if (conflictStrategy == ConflictStrategy.OVERWRITE || conflictStrategy == ConflictStrategy.ASK) {
+            extractArchive(archiveFile, destDir, password, codePage, onProgress)
+            return MergeStats(movedCount = -1, skippedCount = 0, renamedCount = 0)
+        }
+        if (!destDir.exists()) destDir.mkdirs()
+        val stageParent = destDir.parentFile?.takeIf { it.exists() && it.canWrite() } ?: destDir
+        val stageDir = File(stageParent, ".angitq_extract_stage_${System.currentTimeMillis()}_${System.nanoTime() and 0xFFFF}")
+        stageDir.mkdirs()
+        return try {
+            extractArchive(archiveFile, stageDir, password, codePage) { p, msg ->
+                onProgress?.invoke((p * 0.85f).coerceIn(0f, 0.85f), msg)
+            }
+            FileOperationsEngine.mergeExtractedDirectory(stageDir, destDir, conflictStrategy) { p, msg ->
+                onProgress?.invoke((0.85f + p * 0.15f).coerceIn(0.85f, 1f), msg)
+            }
+        } finally {
+            stageDir.deleteRecursively()
         }
     }
 
