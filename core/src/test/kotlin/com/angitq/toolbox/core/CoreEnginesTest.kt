@@ -65,7 +65,7 @@ class CoreEnginesTest {
         // Verify custom decimal split size parser
         assertEquals(1536L * 1024L * 1024L, ArchiveEngine.parseCustomSplitSizeBytes("1.5", SplitSizeUnit.GB))
         assertEquals(65536L, ArchiveEngine.parseCustomSplitSizeBytes("64", SplitSizeUnit.KB))
-        assertEquals(0L, ArchiveEngine.parseCustomSplitSizeBytes("10", SplitSizeUnit.KB)) // Below 64KB minimum
+        assertEquals(65536L, ArchiveEngine.parseCustomSplitSizeBytes("10", SplitSizeUnit.KB)) // Clamped to 64KB minimum
         assertEquals(0L, ArchiveEngine.parseCustomSplitSizeBytes("abc", SplitSizeUnit.MB))
 
         // Verify ZIP NUMBERED (.zip.001 / .zip.002 / .zip.003) creation & extraction

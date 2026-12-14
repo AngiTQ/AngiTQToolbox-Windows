@@ -9,8 +9,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.RotateLeft
-import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -672,10 +670,10 @@ fun ImageViewerDialog(
                         Icon(Icons.Default.ZoomIn, "放大")
                     }
                     IconButton(onClick = { rotation -= 90f }) {
-                        Icon(Icons.AutoMirrored.Filled.RotateLeft, "左旋90°")
+                        Icon(Icons.Default.RotateLeft, "左旋90°")
                     }
                     IconButton(onClick = { rotation += 90f }) {
-                        Icon(Icons.AutoMirrored.Filled.RotateRight, "右旋90°")
+                        Icon(Icons.Default.RotateRight, "右旋90°")
                     }
                     IconButton(onClick = { if (index < images.lastIndex) index++ }, enabled = index < images.lastIndex) {
                         Icon(Icons.AutoMirrored.Filled.ArrowForward, "下一张")
