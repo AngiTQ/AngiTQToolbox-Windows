@@ -41,11 +41,11 @@ data class ConvertOptions(
  */
 object EzConvertEngine {
 
-    private val DURATION_REGEX = Regex("Duration:\s*(\d{2}):(\d{2}):(\d{2})\.(\d+)")
-    private val RES_REGEX = Regex(",\s*(\d{2,5})x(\d{2,5})(?:\s|\[|,)")
-    private val VCODEC_REGEX = Regex("Video:\s*([^,\s(]+)")
-    private val ACODEC_REGEX = Regex("Audio:\s*([^,\s(]+)")
-    private val BITRATE_REGEX = Regex("bitrate:\s*(\d+)\s*kb/s")
+    private val DURATION_REGEX = Regex("""Duration:\s*(\d{2}):(\d{2}):(\d{2})\.(\d+)""")
+    private val RES_REGEX = Regex(""",\s*(\d{2,5})x(\d{2,5})(?:\s|\[|,)""")
+    private val VCODEC_REGEX = Regex("""Video:\s*([^,\s(]+)""")
+    private val ACODEC_REGEX = Regex("""Audio:\s*([^,\s(]+)""")
+    private val BITRATE_REGEX = Regex("""bitrate:\s*(\d+)\s*kb/s""")
 
     fun probeMedia(file: File, customFfmpegPath: String? = null): MediaProbeInfo {
         val ffmpeg = FfmpegLocator.findFfmpeg(customFfmpegPath)
@@ -164,7 +164,7 @@ object EzConvertEngine {
                         cmd.addAll(listOf("-crf", options.crf.toString(), "-preset", "medium", "-pix_fmt", "yuv420p"))
                     }
                     if (options.maxHeight > 0) {
-                        cmd.addAll(listOf("-vf", "scale=-2:min(ih\,${options.maxHeight})"))
+                        cmd.addAll(listOf("-vf", "scale=-2:min(ih\\,${options.maxHeight})"))
                     }
                     val acodec = if (ext == "webm") "libopus" else "aac"
                     cmd.addAll(listOf("-c:a", acodec, "-b:a", options.audioBitrate))
