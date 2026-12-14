@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import com.angitq.toolbox.core.archive.ArchiveEngine
 import com.angitq.toolbox.core.tools.CamouflageProbe
 import com.angitq.toolbox.core.tools.FileCamouflageEngine
+import com.angitq.toolbox.desktop.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -65,8 +66,10 @@ fun CamouflageTab(
         }
     }
 
+    val mainScroll = rememberScrollState()
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
-        modifier = Modifier.fillMaxSize().padding(20.dp).verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxSize().verticalScroll(mainScroll).padding(start = 20.dp, top = 20.dp, bottom = 20.dp, end = 26.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text("文件伪装与加密还原", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -288,5 +291,7 @@ fun CamouflageTab(
                 }
             }
         }
+    }
+        LiquidVerticalScrollbar(mainScroll)
     }
 }

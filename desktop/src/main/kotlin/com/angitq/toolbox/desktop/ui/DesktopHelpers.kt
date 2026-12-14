@@ -2,7 +2,11 @@ package com.angitq.toolbox.desktop.ui
 
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import com.angitq.toolbox.core.tools.AppSettingsStore
 import java.awt.Desktop
+import java.awt.GraphicsEnvironment
 import java.awt.Toolkit
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
@@ -20,6 +24,33 @@ import javax.swing.SwingUtilities
 import javax.swing.filechooser.FileNameExtensionFilter
 
 object DesktopHelpers {
+    /**
+     * Computes an adaptive startup window size that fits the current display's usable bounds
+     * (accounting for Windows taskbar & HiDPI scale) and restores the user's saved window size if valid.
+     */
+    fun computeAdaptiveStartupWindowSize(): DpSize {
+        return runCatching {
+            val ge = GraphicsEnvironment.getLocalGraphicsEnvironment()
+            val maxBounds = ge.maximumWindowBounds
+            // In Java 21 on Windows HiDPI, maximumWindowBounds is already in logical device-independent units (dp-equivalent).
+            val usableW = maxBounds.width.coerceAtLeast(800)
+            val usableH = maxBounds.height.coerceAtLeast(600)
+
+            val saved = AppSettingsStore.getSavedWindowSize()
+            if (saved != null) {
+                val w = saved.first.coerceIn(760, (usableW - 16).coerceAtLeast(760))
+                val h = saved.second.coerceIn(520, (usableH - 16).coerceAtLeast(520))
+                DpSize(w.dp, h.dp)
+            } else {
+                val targetW = (usableW * 0.86f).toInt().coerceIn(820, minOf(1360, usableW - 24).coerceAtLeast(820))
+                val targetH = (usableH * 0.86f).toInt().coerceIn(560, minOf(860, usableH - 24).coerceAtLeast(560))
+                DpSize(targetW.dp, targetH.dp)
+            }
+        }.getOrElse {
+            DpSize(1120.dp, 720.dp)
+        }
+    }
+
 
     val isWindows: Boolean = System.getProperty("os.name", "").lowercase(Locale.ROOT).contains("win")
     private val DATE_FMT = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT)

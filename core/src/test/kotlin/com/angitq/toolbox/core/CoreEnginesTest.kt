@@ -290,4 +290,55 @@ class CoreEnginesTest {
         assertEquals(listOf("arm64-v8a"), res.abis)
         assertEquals(64, res.fileSha256.length)
     }
+
+    @Test
+    fun windowsAppManagerEngine_parsesRegQueryAndListsInstalledAppsOnWindows() {
+        val sample = listOf(
+            "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\DemoApp",
+            "    DisplayName    REG_SZ    AngiTQ Demo Software",
+            "    DisplayVersion    REG_SZ    2.0.1",
+            "    Publisher    REG_SZ    AngiTQ",
+            "    InstallLocation    REG_SZ    C:\\Program Files\\AngiTQ",
+            "    UninstallString    REG_SZ    \"C:\\Program Files\\AngiTQ\\uninstall.exe\"",
+            "    EstimatedSize    REG_DWORD    0x400",
+            "    InstallDate    REG_SZ    20261214",
+            "",
+            "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\HiddenSysComp",
+            "    DisplayName    REG_SZ    Internal System Component",
+            "    SystemComponent    REG_DWORD    0x1",
+            ""
+        )
+        val parsed = WindowsAppManagerEngine.parseRegQueryOutput(sample, "系统 64位")
+        assertEquals(1, parsed.size)
+        assertEquals("AngiTQ Demo Software", parsed[0].displayName)
+        assertEquals("2.0.1", parsed[0].version)
+        assertEquals("AngiTQ", parsed[0].publisher)
+        assertEquals(1024L, parsed[0].estimatedSizeKb)
+        assertEquals("2026-12-14", parsed[0].installDate)
+
+        if (WindowsAppManagerEngine.isWindows) {
+            val installed = WindowsAppManagerEngine.listInstalledApps()
+            assertTrue("Expected WindowsAppManagerEngine.listInstalledApps() to find installed Windows software", installed.isNotEmpty())
+        }
+    }
+
+    @Test
+    fun fileOperationsEngine_deleteItems_reportsProgress() {
+        val root = tempFolder.newFolder("del_progress_test")
+        val sub = File(root, "sub").apply { mkdirs() }
+        File(root, "a.txt").writeText("a")
+        File(sub, "b.txt").writeText("b")
+        File(sub, "c.txt").writeText("c")
+
+        val progressValues = mutableListOf<Float>()
+        val deleted = FileOperationsEngine.deleteItems(
+            files = listOf(root),
+            permanent = true,
+            onProgress = { p, _ -> progressValues.add(p) }
+        )
+        assertEquals(1, deleted)
+        assertTrue(!root.exists())
+        assertTrue(progressValues.isNotEmpty())
+        assertTrue(progressValues.last() >= 0.99f)
+    }
 }

@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.angitq.toolbox.core.archive.ArchiveEngine
 import com.angitq.toolbox.core.tools.*
-import com.angitq.toolbox.desktop.theme.LiquidGlassCard
+import com.angitq.toolbox.desktop.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -82,11 +82,13 @@ fun EzConvertTab(
         }
     }
 
+    val mainScroll = rememberScrollState()
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .verticalScroll(mainScroll)
+            .padding(start = 16.dp, top = 16.dp, bottom = 16.dp, end = 22.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // FFmpeg status card
@@ -387,14 +389,22 @@ fun EzConvertTab(
                                 gifWidth = gifWidth,
                                 losslessTrim = losslessTrim
                             )
-                            scope.launch {
+                            val filesSnapshot = inputFiles.toList()
+                            DesktopTaskManager.launchTask(
+                                title = "音视频转换 (${filesSnapshot.size} 项)",
+                                initialDetail = "准备启动 FFmpeg...",
+                                notifyFileRefreshOnDone = true,
+                                successTitle = "音视频转换完成",
+                                successActionLabel = "打开输出目录",
+                                onSuccessAction = { DesktopHelpers.revealInExplorer(outputDir) }
+                            ) { report ->
                                 val outputs = mutableListOf<File>()
                                 val errors = mutableListOf<String>()
-                                withContext(Dispatchers.IO) {
-                                    inputFiles.forEachIndexed { idx, file ->
+                                try {
+                                    filesSnapshot.forEachIndexed { idx, file ->
                                         if (cancelFlag.get()) return@forEachIndexed
-                                        val baseFrac = idx.toFloat() / inputFiles.size
-                                        val span = 1f / inputFiles.size
+                                        val baseFrac = idx.toFloat() / filesSnapshot.size
+                                        val span = 1f / filesSnapshot.size
                                         runCatching {
                                             val out = EzConvertEngine.convertFile(
                                                 input = file,
@@ -402,8 +412,11 @@ fun EzConvertTab(
                                                 options = opts,
                                                 customFfmpegPath = AppSettingsStore.getCustomFfmpegPath().ifBlank { null },
                                                 onProgress = { p, msg ->
-                                                    progress = (baseFrac + p * span).coerceIn(0f, 1f)
-                                                    statusText = "[${idx + 1}/${inputFiles.size}] $msg"
+                                                    val overall = (baseFrac + p * span).coerceIn(0f, 1f)
+                                                    progress = overall
+                                                    val lineMsg = "[${idx + 1}/${filesSnapshot.size}] $msg"
+                                                    statusText = lineMsg
+                                                    report(overall, lineMsg)
                                                 },
                                                 onLog = { line ->
                                                     logs = (logs + "\n" + line).takeLast(4000)
@@ -415,15 +428,18 @@ fun EzConvertTab(
                                             errors.add("${file.name}: ${err.message}")
                                         }
                                     }
+                                } finally {
+                                    isRunning = false
                                 }
-                                isRunning = false
                                 if (outputs.isNotEmpty()) {
                                     progress = 1f
-                                    statusText = "转换完成：成功 ${outputs.size} 个" + if (errors.isNotEmpty()) "，失败 ${errors.size} 个" else ""
-                                    onShowMessage("音视频转换完成（成功 ${outputs.size} 个），已保存到 ${outputDir.absolutePath}")
+                                    val summary = "转换完成：成功 ${outputs.size} 个" + if (errors.isNotEmpty()) "，失败 ${errors.size} 个" else ""
+                                    statusText = summary
+                                    "$summary，已保存到 ${outputDir.absolutePath}"
                                 } else {
-                                    statusText = "转换失败：${errors.firstOrNull() ?: "任务已取消"}"
-                                    onShowMessage(statusText)
+                                    val failMsg = errors.firstOrNull() ?: "任务已取消"
+                                    statusText = "转换失败：$failMsg"
+                                    throw RuntimeException(failMsg)
                                 }
                             }
                         }
@@ -451,17 +467,23 @@ fun EzConvertTab(
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 120.dp)
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 140.dp)
                     ) {
-                        Text(
-                            logs.trim(),
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
-                            modifier = Modifier.padding(8.dp).verticalScroll(rememberScrollState())
-                        )
+                        val logScroll = rememberScrollState()
+                        Box(Modifier.fillMaxWidth()) {
+                            Text(
+                                logs.trim(),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                modifier = Modifier.fillMaxWidth().verticalScroll(logScroll).padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 16.dp)
+                            )
+                            LiquidVerticalScrollbar(logScroll)
+                        }
                     }
                 }
             }
         }
+    }
+        LiquidVerticalScrollbar(mainScroll)
     }
 }

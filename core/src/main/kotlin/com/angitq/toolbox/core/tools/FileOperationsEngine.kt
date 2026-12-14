@@ -155,6 +155,29 @@ object AppSettingsStore {
     }
 
     fun getCustomFfmpegPath(): String = loadProps().getProperty("custom_ffmpeg", "")
+    fun getSavedWindowSize(): Pair<Int, Int>? {
+        val p = loadProps()
+        val w = p.getProperty("win_w", "").toIntOrNull() ?: return null
+        val h = p.getProperty("win_h", "").toIntOrNull() ?: return null
+        return if (w >= 640 && h >= 480) w to h else null
+    }
+
+    fun setSavedWindowSize(width: Int, height: Int) {
+        if (width < 640 || height < 480) return
+        val p = loadProps()
+        p.setProperty("win_w", width.toString())
+        p.setProperty("win_h", height.toString())
+        saveProps(p)
+    }
+
+    fun isWindowMaximized(): Boolean = loadProps().getProperty("win_max", "false").toBoolean()
+
+    fun setWindowMaximized(maximized: Boolean) {
+        val p = loadProps()
+        p.setProperty("win_max", maximized.toString())
+        saveProps(p)
+    }
+
     fun setCustomFfmpegPath(path: String) {
         val p = loadProps()
         p.setProperty("custom_ffmpeg", path.trim())
@@ -244,16 +267,75 @@ object FileOperationsEngine {
         return okCount to skipCount
     }
 
-    fun deleteItems(files: List<File>, permanent: Boolean): Int {
+    private fun countFilesRecursively(file: File, limit: Int = 50_000): Int {
+        if (!file.exists()) return 0
+        if (!file.isDirectory) return 1
+        var total = 1
+        val stack = ArrayDeque<File>()
+        stack.add(file)
+        while (stack.isNotEmpty() && total < limit) {
+            val cur = stack.removeFirst()
+            val children = cur.listFiles() ?: continue
+            for (c in children) {
+                total++
+                if (c.isDirectory) stack.add(c)
+                if (total >= limit) break
+            }
+        }
+        return total
+    }
+
+    private fun deleteRecursivelyWithProgress(
+        root: File,
+        onUnitDone: (String) -> Unit
+    ): Boolean {
+        if (!root.exists()) return true
+        if (!root.isDirectory) {
+            val ok = root.delete()
+            onUnitDone(root.name)
+            return ok
+        }
+        var allOk = true
+        val children = root.listFiles()
+        if (children != null) {
+            for (c in children) {
+                if (!deleteRecursivelyWithProgress(c, onUnitDone)) {
+                    allOk = false
+                }
+            }
+        }
+        val ok = root.delete()
+        onUnitDone(root.name)
+        return allOk && ok
+    }
+
+    fun deleteItems(
+        files: List<File>,
+        permanent: Boolean,
+        onProgress: ((Float, String) -> Unit)? = null
+    ): Int {
         var count = 0
         val softTrashed = mutableListOf<Pair<String, String>>()
         val canNativeTrash = !permanent && Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.MOVE_TO_TRASH)
+        val totalUnits = if (permanent) {
+            files.sumOf { countFilesRecursively(it) }.coerceAtLeast(1)
+        } else {
+            files.size.coerceAtLeast(1)
+        }
+        var doneUnits = 0
         for (f in files) {
-            if (!f.exists()) continue
+            if (!f.exists()) {
+                doneUnits++
+                continue
+            }
             if (permanent) {
-                val ok = if (f.isDirectory) f.deleteRecursively() else f.delete()
+                val ok = deleteRecursivelyWithProgress(f) { name ->
+                    doneUnits++
+                    onProgress?.invoke((doneUnits.toFloat() / totalUnits).coerceIn(0f, 0.99f), "正在彻底删除：$name")
+                }
                 if (ok) count++
             } else {
+                onProgress?.invoke((doneUnits.toFloat() / totalUnits).coerceIn(0f, 0.99f), "正在移至回收站：${f.name}")
                 val trashedNative = if (canNativeTrash) runCatching { Desktop.getDesktop().moveToTrash(f) }.getOrDefault(false) else false
                 if (trashedNative) {
                     count++
@@ -274,11 +356,14 @@ object FileOperationsEngine {
                         count++
                     }
                 }
+                doneUnits++
+                onProgress?.invoke((doneUnits.toFloat() / totalUnits).coerceIn(0f, 0.99f), "已处理：${f.name}")
             }
         }
         if (softTrashed.isNotEmpty()) {
             DesktopUndoManager.push(UndoRecord.SoftTrash(softTrashed))
         }
+        onProgress?.invoke(1f, "删除完成")
         return count
     }
 

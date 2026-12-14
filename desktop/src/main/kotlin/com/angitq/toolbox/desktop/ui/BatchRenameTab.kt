@@ -3,6 +3,8 @@ package com.angitq.toolbox.desktop.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -16,7 +18,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.angitq.toolbox.core.tools.*
-import com.angitq.toolbox.desktop.theme.LiquidGlassCard
+import com.angitq.toolbox.desktop.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -237,7 +239,18 @@ fun BatchRenameTab(
                         Text("拖入文件或点击上方“添加文件”开始批量重命名", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 } else {
-                    LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val listState = rememberLazyListState()
+                    val listFocus = remember { FocusRequester() }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .keyboardListScroll(listState, scope, previews.size, listFocus)
+                    ) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize().padding(end = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         items(previews, key = { it.source.absolutePath }) { p ->
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
@@ -274,6 +287,8 @@ fun BatchRenameTab(
                                 }
                             }
                         }
+                    }
+                        LiquidVerticalScrollbar(listState)
                     }
                 }
             }

@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -17,7 +19,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.angitq.toolbox.desktop.theme.LiquidGlassCard
+import com.angitq.toolbox.desktop.theme.*
 import java.io.File
 
 private data class ToolCardSpec(
@@ -111,11 +113,22 @@ fun AdvancedToolsTab(
                 }
             }
 
+            val gridState = rememberLazyGridState()
+            val gridScope = rememberCoroutineScope()
+            val gridFocus = remember { FocusRequester() }
+            LaunchedEffect(Unit) { runCatching { gridFocus.requestFocus() } }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .keyboardGridScroll(gridState, gridScope, tools.size, gridFocus)
+            ) {
             LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Adaptive(minSize = 300.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize().padding(end = 14.dp)
             ) {
                 items(tools, key = { it.id }) { spec ->
                     LiquidGlassCard(
@@ -166,6 +179,8 @@ fun AdvancedToolsTab(
                         }
                     }
                 }
+            }
+                LiquidVerticalScrollbar(gridState)
             }
         }
     } else {

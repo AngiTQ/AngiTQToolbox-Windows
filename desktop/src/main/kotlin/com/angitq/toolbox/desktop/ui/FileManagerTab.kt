@@ -4,8 +4,10 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -83,9 +85,14 @@ fun FileManagerTab(
     var lastClickedIndex by remember { mutableStateOf(-1) }
     var clipboard by remember { mutableStateOf<FileClipboard?>(null) }
 
-    // Busy task banner
-    var busyMessage by remember { mutableStateOf<String?>(null) }
-    var busyProgress by remember { mutableStateOf<Float?>(null) }
+    val globalRefreshNonce by DesktopTaskManager.fileRefreshNonce.collectAsState()
+    val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
+    val sidebarScroll = rememberScrollState()
+
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
 
     // Dialog states
     var showCompressDialog by remember { mutableStateOf(false) }
@@ -126,7 +133,7 @@ fun FileManagerTab(
     }
 
     // Load directory listing
-    LaunchedEffect(currentDir, refreshNonce, showHidden, sortField, sortAsc, searchQuery) {
+    LaunchedEffect(currentDir, refreshNonce, globalRefreshNonce, showHidden, sortField, sortAsc, searchQuery) {
         files = withContext(Dispatchers.IO) {
             val raw = currentDir.listFiles()?.toList().orEmpty()
             val filtered = raw.filter { f ->
@@ -207,27 +214,59 @@ fun FileManagerTab(
         }
     }
 
-    fun runPaste(cb: FileClipboard, strategy: ConflictStrategy) {
+    fun moveSelectionBy(delta: Int, extendShift: Boolean) {
+        if (files.isEmpty()) return
+        val currentIdx = when {
+            lastClickedIndex in files.indices -> lastClickedIndex
+            selectedPaths.isNotEmpty() -> files.indexOfFirst { it.absolutePath in selectedPaths }.coerceAtLeast(0)
+            else -> if (delta > 0) -1 else files.size
+        }
+        val nextIdx = (currentIdx + delta).coerceIn(0, files.lastIndex)
+        if (extendShift && currentIdx in files.indices) {
+            val lo = minOf(currentIdx, nextIdx)
+            val hi = maxOf(currentIdx, nextIdx)
+            selectedPaths = selectedPaths + files.subList(lo, hi + 1).map { it.absolutePath }
+        } else {
+            selectedPaths = setOf(files[nextIdx].absolutePath)
+        }
+        lastClickedIndex = nextIdx
         scope.launch {
-            busyMessage = if (cb.isCut) "正在移动 ${cb.files.size} 项..." else "正在复制 ${cb.files.size} 项..."
-            busyProgress = 0.05f
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    FileOperationsEngine.copyOrMoveItems(cb.files, currentDir, cb.isCut, strategy) { p, msg ->
-                        busyProgress = p
-                        busyMessage = msg
-                    }
-                }
+            if (isGridView) {
+                gridState.animateScrollToItem(nextIdx)
+            } else {
+                listState.animateScrollToItem(nextIdx)
             }
-            busyMessage = null
-            busyProgress = null
-            result.onSuccess { (ok, skip) ->
-                if (cb.isCut) clipboard = null
+        }
+    }
+
+    fun jumpSelectionTo(targetIdx: Int) {
+        if (files.isEmpty()) return
+        val safe = targetIdx.coerceIn(0, files.lastIndex)
+        selectedPaths = setOf(files[safe].absolutePath)
+        lastClickedIndex = safe
+        scope.launch {
+            if (isGridView) gridState.animateScrollToItem(safe)
+            else listState.animateScrollToItem(safe)
+        }
+    }
+
+    fun runPaste(cb: FileClipboard, strategy: ConflictStrategy) {
+        val targetDir = currentDir
+        val opName = if (cb.isCut) "移动" else "复制"
+        DesktopTaskManager.launchTask(
+            title = "${opName} ${cb.files.size} 个项目",
+            initialDetail = "目标目录：${targetDir.name}",
+            successTitle = "${opName}完成",
+            errorTitle = "${opName}失败",
+            successMessage = { (ok, skip) ->
+                "成功${opName} $ok 项${if (skip > 0) "，跳过 $skip 项" else ""}"
+            },
+            onCompleted = { res ->
+                if (res.isSuccess && cb.isCut) clipboard = null
                 refreshNonce++
-                onShowMessage("${if (cb.isCut) "移动" else "复制"}完成：成功 $ok 项${if (skip > 0) "，跳过 $skip 项" else ""}")
-            }.onFailure {
-                onShowMessage("粘贴失败: ${it.message}")
             }
+        ) { onProgress ->
+            FileOperationsEngine.copyOrMoveItems(cb.files, targetDir, cb.isCut, strategy, onProgress)
         }
     }
 
@@ -247,11 +286,19 @@ fun FileManagerTab(
     fun deleteSelected(permanent: Boolean) {
         val targets = selectedFiles
         if (targets.isEmpty()) return
-        scope.launch {
-            val n = withContext(Dispatchers.IO) { FileOperationsEngine.deleteItems(targets, permanent) }
-            selectedPaths = emptySet()
-            refreshNonce++
-            onShowMessage(if (permanent) "已永久删除 $n 项" else "已移入回收站 $n 项")
+        selectedPaths = emptySet()
+        val label = if (permanent) "永久删除" else "移入回收站"
+        DesktopTaskManager.launchTask(
+            title = "$label ${targets.size} 个项目",
+            initialDetail = targets.first().name,
+            successTitle = if (permanent) "删除成功" else "已移至回收站",
+            errorTitle = "删除失败",
+            successMessage = { n ->
+                if (permanent) "已永久删除 $n 个项目" else "已将 $n 个项目移至回收站（Ctrl+Z 可撤销）"
+            },
+            onCompleted = { refreshNonce++ }
+        ) { onProgress ->
+            FileOperationsEngine.deleteItems(targets, permanent, onProgress)
         }
     }
 
@@ -259,41 +306,46 @@ fun FileManagerTab(
         val dest = if (toSubfolder) File(file.parentFile ?: currentDir, ArchiveEngine.getBaseCleanName(file))
         else (file.parentFile ?: currentDir)
         val pwd = if (AppSettingsStore.isRememberPassword()) AppSettingsStore.getSavedPassword() else ""
-        scope.launch {
-            busyMessage = "正在解压 ${file.name}..."
-            busyProgress = 0.05f
-            val res = withContext(Dispatchers.IO) {
-                runCatching {
-                    ArchiveEngine.extractArchive(file, dest, pwd, 0) { p, msg ->
-                        busyProgress = p
-                        busyMessage = msg
-                    }
+        DesktopTaskManager.launchTask(
+            title = "解压 ${file.name}",
+            initialDetail = "输出到 ${dest.name}",
+            successTitle = "解压成功",
+            errorTitle = "解压失败",
+            successMessage = { "已解压到：${dest.absolutePath}" },
+            successActionLabel = "打开输出目录",
+            successAction = { DesktopHelpers.revealInExplorer(dest) },
+            onCompleted = { res ->
+                refreshNonce++
+                if (res.isFailure) {
+                    // Open full extract dialog so user can enter password or choose codepage
+                    extractTargetFile = file
                 }
             }
-            busyMessage = null
-            busyProgress = null
-            res.onSuccess {
-                refreshNonce++
-                onShowMessage("解压完成 -> ${dest.name}")
-            }.onFailure { err ->
-                // If password required or failure, open full Extract dialog
-                extractTargetFile = file
-                onShowMessage("解压需要进一步确认: ${err.message}")
-            }
+        ) { onProgress ->
+            ArchiveEngine.extractArchive(file, dest, pwd, 0, onProgress)
         }
     }
 
     fun runBinaryCorrectionScan(targets: List<File>) {
-        scope.launch {
-            busyMessage = "正在进行二进制真伪分卷与文件头魔数分析..."
-            busyProgress = null
-            val plan = withContext(Dispatchers.IO) { ArchiveEngine.planBatchCorrection(targets) }
-            busyMessage = null
-            if (plan.isEmpty()) {
-                onShowMessage("所选文件格式后缀均准确，无需纠错")
-            } else {
-                batchCorrectionPlan = plan
+        DesktopTaskManager.launchTask(
+            title = "二进制真伪分卷与魔数诊断",
+            initialDetail = "扫描 ${targets.size} 个文件...",
+            refreshFilesOnSuccess = false,
+            successTitle = "魔数扫描完成",
+            errorTitle = "扫描失败",
+            successMessage = { plan ->
+                if (plan.isEmpty()) "所选文件格式后缀均准确，无需纠错"
+                else "发现 ${plan.size} 个可纠错文件，请在预览窗口确认"
+            },
+            onCompleted = { res ->
+                val plan = res.getOrNull().orEmpty()
+                if (plan.isNotEmpty()) batchCorrectionPlan = plan
             }
+        ) { onProgress ->
+            onProgress(0.25f, "正在读取文件二进制头部与分卷链...")
+            val plan = ArchiveEngine.planBatchCorrection(targets)
+            onProgress(1f, "诊断完成")
+            plan
         }
     }
 
@@ -349,6 +401,42 @@ fun FileManagerTab(
                         navigateBack()
                         true
                     }
+                    ev.key == Key.DirectionDown -> {
+                        moveSelectionBy(if (isGridView) 4 else 1, extendShift = shift)
+                        true
+                    }
+                    ev.key == Key.DirectionUp -> {
+                        moveSelectionBy(if (isGridView) -4 else -1, extendShift = shift)
+                        true
+                    }
+                    ev.key == Key.DirectionRight && isGridView -> {
+                        moveSelectionBy(1, extendShift = shift)
+                        true
+                    }
+                    ev.key == Key.DirectionLeft && isGridView -> {
+                        moveSelectionBy(-1, extendShift = shift)
+                        true
+                    }
+                    ev.key == Key.PageDown -> {
+                        moveSelectionBy(10, extendShift = shift)
+                        true
+                    }
+                    ev.key == Key.PageUp -> {
+                        moveSelectionBy(-10, extendShift = shift)
+                        true
+                    }
+                    ev.key == Key.MoveHome -> {
+                        jumpSelectionTo(0)
+                        true
+                    }
+                    ev.key == Key.MoveEnd -> {
+                        jumpSelectionTo(files.lastIndex)
+                        true
+                    }
+                    (ev.key == Key.Enter || ev.key == Key.NumPadEnter) && selectedFiles.size == 1 -> {
+                        openFileItem(selectedFiles.first())
+                        true
+                    }
                     ev.key == Key.Escape -> {
                         selectedPaths = emptySet()
                         true
@@ -363,7 +451,8 @@ fun FileManagerTab(
             modifier = Modifier.width(210.dp).fillMaxHeight(),
             cornerRadius = 20.dp
         ) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxSize().verticalScroll(sidebarScroll).padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("快速访问", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                 quickDirs.forEach { (label, dir) ->
                     val active = currentDir.absolutePath.equals(dir.absolutePath, ignoreCase = true)
@@ -423,6 +512,8 @@ fun FileManagerTab(
                         )
                     }
                 }
+                }
+                LiquidVerticalScrollbar(sidebarScroll)
             }
         }
 
@@ -609,23 +700,6 @@ fun FileManagerTab(
                         }
                     }
 
-                    // Active Progress Banner
-                    if (busyMessage != null) {
-                        Spacer(Modifier.height(8.dp))
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(busyMessage!!, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                val prog = busyProgress
-                                if (prog != null) LinearProgressIndicator(progress = { prog.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
-                                else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            }
-                        }
-                    }
-
                     Spacer(Modifier.height(8.dp))
 
                     // File list or grid
@@ -637,9 +711,11 @@ fun FileManagerTab(
                             }
                         }
                     } else if (isGridView) {
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
                         LazyVerticalGrid(
+                            state = gridState,
                             columns = GridCells.Adaptive(minSize = 148.dp),
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            modifier = Modifier.fillMaxSize().padding(end = 12.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             contentPadding = PaddingValues(bottom = if (selectedFiles.isNotEmpty()) 72.dp else 8.dp)
@@ -686,9 +762,13 @@ fun FileManagerTab(
                                 )
                             }
                         }
+                        LiquidVerticalScrollbar(gridState)
+                        }
                     } else {
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
                         LazyColumn(
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            state = listState,
+                            modifier = Modifier.fillMaxSize().padding(end = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                             contentPadding = PaddingValues(bottom = if (selectedFiles.isNotEmpty()) 72.dp else 8.dp)
                         ) {
@@ -734,6 +814,8 @@ fun FileManagerTab(
                                 )
                             }
                         }
+                        LiquidVerticalScrollbar(listState)
+                        }
                     }
 
                     // Status Footer
@@ -748,7 +830,7 @@ fun FileManagerTab(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            "右键打开菜单 · 双击预览/播放 · 支持 Ctrl/Shift 多选与全局拖拽",
+                            "↑/↓ 键盘滑动浏览 · Enter 打开 · 右键菜单 · Ctrl/Shift 多选 · 支持拖拽",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
                         )
@@ -802,38 +884,32 @@ fun FileManagerTab(
             defaultDir = currentDir,
             onDismiss = { showCompressDialog = false },
             onConfirm = { req ->
+                val sources = selectedFiles.toList()
                 showCompressDialog = false
-                scope.launch {
-                    busyMessage = "正在压缩打包 ${req.destFile.name}..."
-                    busyProgress = 0.05f
-                    val res = withContext(Dispatchers.IO) {
-                        runCatching {
-                            ArchiveEngine.compressArchive(
-                                sourceFiles = selectedFiles,
-                                destFile = req.destFile,
-                                format = req.format,
-                                password = req.password,
-                                level = req.level,
-                                solid = req.solid,
-                                volumeSizeBytes = req.volumeSizeBytes,
-                                zipSplitMode = req.zipSplitMode,
-                                zipEnginePreference = req.zipEnginePreference,
-                                zipEncryptionMode = req.zipEncryptionMode
-                            ) { p, msg ->
-                                busyProgress = p
-                                busyMessage = msg
-                            }
-                        }
-                    }
-                    busyMessage = null
-                    busyProgress = null
-                    res.onSuccess {
-                        selectedPaths = emptySet()
-                        refreshNonce++
-                        onShowMessage("压缩完成: ${req.destFile.name}")
-                    }.onFailure {
-                        onShowMessage("压缩失败: ${it.message}")
-                    }
+                selectedPaths = emptySet()
+                DesktopTaskManager.launchTask(
+                    title = "压缩打包 ${req.destFile.name}",
+                    initialDetail = "共 ${sources.size} 项 · 格式 ${req.format.uppercase()}",
+                    successTitle = "压缩成功",
+                    errorTitle = "压缩失败",
+                    successMessage = { "已生成压缩包：${req.destFile.name}" },
+                    successActionLabel = "打开所在目录",
+                    successAction = { DesktopHelpers.revealInExplorer(req.destFile.parentFile ?: currentDir) },
+                    onCompleted = { refreshNonce++ }
+                ) { onProgress ->
+                    ArchiveEngine.compressArchive(
+                        sourceFiles = sources,
+                        destFile = req.destFile,
+                        format = req.format,
+                        password = req.password,
+                        level = req.level,
+                        solid = req.solid,
+                        volumeSizeBytes = req.volumeSizeBytes,
+                        zipSplitMode = req.zipSplitMode,
+                        zipEnginePreference = req.zipEnginePreference,
+                        zipEncryptionMode = req.zipEncryptionMode,
+                        onProgress = onProgress
+                    )
                 }
             }
         )
@@ -845,25 +921,17 @@ fun FileManagerTab(
             onDismiss = { extractTargetFile = null },
             onExtract = { destDir, pwd, cp ->
                 extractTargetFile = null
-                scope.launch {
-                    busyMessage = "正在解压 ${target.name}..."
-                    busyProgress = 0.05f
-                    val res = withContext(Dispatchers.IO) {
-                        runCatching {
-                            ArchiveEngine.extractArchive(target, destDir, pwd, cp) { p, msg ->
-                                busyProgress = p
-                                busyMessage = msg
-                            }
-                        }
-                    }
-                    busyMessage = null
-                    busyProgress = null
-                    res.onSuccess {
-                        refreshNonce++
-                        onShowMessage("解压完成 -> ${destDir.absolutePath}")
-                    }.onFailure {
-                        onShowMessage("解压失败: ${it.message}")
-                    }
+                DesktopTaskManager.launchTask(
+                    title = "解压 ${target.name}",
+                    initialDetail = "输出到 ${destDir.name}",
+                    successTitle = "解压成功",
+                    errorTitle = "解压失败",
+                    successMessage = { "已解压到：${destDir.absolutePath}" },
+                    successActionLabel = "打开输出目录",
+                    successAction = { DesktopHelpers.revealInExplorer(destDir) },
+                    onCompleted = { refreshNonce++ }
+                ) { onProgress ->
+                    ArchiveEngine.extractArchive(target, destDir, pwd, cp, onProgress)
                 }
             }
         )
@@ -967,15 +1035,19 @@ fun FileManagerTab(
         BouncyGlassDialog(onDismissRequest = { batchCorrectionPlan = null }, width = 640.dp, maxHeight = 680.dp) {
             Text("二进制真伪分卷与后缀纠错预览 (${plan.size} 项)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(10.dp))
-            LazyColumn(Modifier.weight(1f, fill = false).heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                itemsIndexed(plan) { _, item ->
-                    Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(10.dp)) {
-                            Text("${item.sourceFile.name}  →  ${item.targetName}", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
-                            Text("诊断原因：${item.reason}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val planListState = rememberLazyListState()
+            Box(Modifier.weight(1f, fill = false).heightIn(max = 380.dp).fillMaxWidth()) {
+                LazyColumn(state = planListState, modifier = Modifier.fillMaxWidth().padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    itemsIndexed(plan) { _, item ->
+                        Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(10.dp)) {
+                                Text("${item.sourceFile.name}  →  ${item.targetName}", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
+                                Text("诊断原因：${item.reason}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
                 }
+                LiquidVerticalScrollbar(planListState)
             }
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {

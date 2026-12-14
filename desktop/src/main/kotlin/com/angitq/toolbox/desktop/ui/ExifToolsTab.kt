@@ -23,7 +23,7 @@ import androidx.compose.ui.unit.sp
 import com.angitq.toolbox.core.archive.ArchiveEngine
 import com.angitq.toolbox.core.tools.ExifSummary
 import com.angitq.toolbox.core.tools.ExifToolEngine
-import com.angitq.toolbox.desktop.theme.LiquidGlassCard
+import com.angitq.toolbox.desktop.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -79,11 +79,13 @@ fun ExifToolsTab(
         }
     }
 
+    val mainScroll = rememberScrollState()
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .verticalScroll(mainScroll)
+            .padding(start = 16.dp, top = 16.dp, bottom = 16.dp, end = 22.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Header selection card
@@ -346,5 +348,7 @@ fun ExifToolsTab(
                 }
             }
         }
+    }
+        LiquidVerticalScrollbar(mainScroll)
     }
 }

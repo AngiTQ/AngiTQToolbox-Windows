@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.angitq.toolbox.desktop.theme.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -66,7 +68,12 @@ fun ImageConfusionTab(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    val mainScroll = rememberScrollState()
+    Box(modifier = Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(mainScroll).padding(start = 20.dp, top = 20.dp, bottom = 20.dp, end = 26.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
         Text("图片像素混淆与还原（6 种算法）", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Text(
             "与 Android 端 AngiTQ工具箱 完全同源，像素级无损互通（输出为无损 PNG 格式以确保完美还原）。",
@@ -249,7 +256,7 @@ fun ImageConfusionTab(
         }
 
         // Side-by-side preview
-        Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(modifier = Modifier.fillMaxWidth().height(380.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             PreviewPane(
                 title = "原图预览${selectedFiles.firstOrNull()?.let { " · ${it.name}" } ?: ""}",
                 bitmap = originalPreview,
@@ -263,6 +270,8 @@ fun ImageConfusionTab(
                 modifier = Modifier.weight(1f).fillMaxHeight()
             )
         }
+    }
+        LiquidVerticalScrollbar(mainScroll)
     }
 }
 

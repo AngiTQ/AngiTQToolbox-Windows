@@ -4,6 +4,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.focus.FocusRequester
+import com.angitq.toolbox.desktop.theme.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -201,32 +204,56 @@ fun BiliMergeTab(
                         onShowMessage("请先安装或指定 ffmpeg.exe 路径")
                         return@Button
                     }
-                    scope.launch {
-                        isMerging = true
-                        mergeProgress = 0f
+                    isMerging = true
+                    mergeProgress = 0f
+                    DesktopTaskManager.launchTask(
+                        title = "合并 B 站缓存 (${chosen.size} 项)",
+                        initialDetail = "准备合并音视频轨道...",
+                        notifyFileRefreshOnDone = true,
+                        successTitle = "B 站缓存合并完成",
+                        successActionLabel = "打开输出目录",
+                        onSuccessAction = { DesktopHelpers.revealInExplorer(outputDir) }
+                    ) { report ->
                         var okCount = 0
                         val errors = mutableListOf<String>()
-                        chosen.forEachIndexed { idx, task ->
-                            statusText = "正在合并 (${idx + 1}/${chosen.size}): ${task.title}"
-                            mergeProgress = idx.toFloat() / chosen.size
-                            val err = withContext(Dispatchers.IO) {
-                                runCatching {
+                        try {
+                            chosen.forEachIndexed { idx, task ->
+                                val msg = "正在合并 (${idx + 1}/${chosen.size}): ${task.title}"
+                                val frac = idx.toFloat() / chosen.size
+                                statusText = msg
+                                mergeProgress = frac
+                                report(frac, msg)
+                                val err = runCatching {
                                     BiliMergeEngine.mergeTask(
                                         task = task,
                                         outputDir = outputDir,
                                         ffmpegPath = ff,
                                         deleteSourceAfterSuccess = deleteSourceAfterMerge
-                                    ) { s -> statusText = "(${idx + 1}/${chosen.size}) $s" }
+                                    ) { s ->
+                                        val stepMsg = "(${idx + 1}/${chosen.size}) $s"
+                                        statusText = stepMsg
+                                        report(frac, stepMsg)
+                                    }
                                 }.exceptionOrNull()
+                                if (err == null) okCount++ else errors.add("${task.title}: ${err.message}")
                             }
-                            if (err == null) okCount++ else errors.add("${task.title}: ${err.message}")
+                        } finally {
+                            isMerging = false
                         }
                         mergeProgress = 1f
-                        isMerging = false
-                        statusText = if (errors.isEmpty()) "全部合并完成！成功 $okCount 个视频"
-                        else "完成 $okCount/${chosen.size}，失败 ${errors.size} 个（${errors.first()}）"
-                        onShowMessage(statusText)
-                        if (deleteSourceAfterMerge && okCount > 0) triggerScan(scanDir)
+                        if (deleteSourceAfterMerge && okCount > 0) {
+                            scope.launch { triggerScan(scanDir) }
+                        }
+                        if (okCount > 0) {
+                            val summary = if (errors.isEmpty()) "全部合并完成！成功 $okCount 个视频"
+                            else "完成 $okCount/${chosen.size}，失败 ${errors.size} 个（${errors.first()}）"
+                            statusText = summary
+                            summary
+                        } else {
+                            val failMsg = errors.firstOrNull() ?: "合并失败"
+                            statusText = "合并失败：$failMsg"
+                            throw RuntimeException(failMsg)
+                        }
                     }
                 },
                 enabled = selectedIds.isNotEmpty() && !isMerging && !isScanning
@@ -250,7 +277,17 @@ fun BiliMergeTab(
                     Text("暂无缓存任务（支持直接把 B 站缓存文件夹拖进窗口）", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else {
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                val listState = rememberLazyListState()
+                val listFocus = remember { FocusRequester() }
+                LaunchedEffect(tasks.size) {
+                    if (tasks.isNotEmpty()) runCatching { listFocus.requestFocus() }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .keyboardListScroll(listState, scope, tasks.size, listFocus)
+                ) {
+                LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(end = 14.dp)) {
                     items(tasks, key = { it.id }) { task ->
                         val checked = task.id in selectedIds
                         Row(
@@ -282,6 +319,8 @@ fun BiliMergeTab(
                         }
                         HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
                     }
+                }
+                    LiquidVerticalScrollbar(listState)
                 }
             }
         }

@@ -3,10 +3,24 @@ package com.angitq.toolbox.desktop.theme
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.ScrollbarStyle
+import androidx.compose.foundation.VerticalScrollbar
+import androidx.compose.foundation.defaultScrollbarStyle
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -217,18 +231,24 @@ fun BouncyGlassDialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        LiquidGlassCard(
-            modifier = Modifier
-                .scale(scale)
-                .widthIn(min = 360.dp, max = width)
-                .heightIn(max = maxHeight)
-                .padding(16.dp),
-            cornerRadius = 24.dp
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize().padding(16.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Column(
-                modifier = Modifier.padding(22.dp),
-                content = content
-            )
+            val adaptiveMaxW = minOf(width, (this.maxWidth * 0.96f).coerceAtLeast(320.dp))
+            val adaptiveMaxH = minOf(maxHeight, (this.maxHeight * 0.94f).coerceAtLeast(300.dp))
+            LiquidGlassCard(
+                modifier = Modifier
+                    .scale(scale)
+                    .widthIn(min = minOf(360.dp, adaptiveMaxW), max = adaptiveMaxW)
+                    .heightIn(max = adaptiveMaxH),
+                cornerRadius = 24.dp
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    content = content
+                )
+            }
         }
     }
 }
@@ -283,4 +303,140 @@ fun ModernFolderIcon(
             strokeWidth = (h * 0.035f).coerceAtLeast(1f)
         )
     }
+}
+
+
+@Composable
+fun liquidScrollbarStyle(): ScrollbarStyle {
+    val isDark = LocalDarkTheme.current
+    return defaultScrollbarStyle().copy(
+        minimalHeight = 32.dp,
+        thickness = 9.dp,
+        shape = RoundedCornerShape(6.dp),
+        hoverDurationMillis = 250,
+        unhoverColor = if (isDark) Color(0x55A5B4FC) else Color(0x444F46E5),
+        hoverColor = if (isDark) Color(0xB8818CF8) else Color(0xAA4F46E5)
+    )
+}
+
+@Composable
+fun BoxScope.LiquidVerticalScrollbar(
+    scrollState: ScrollState,
+    modifier: Modifier = Modifier
+) {
+    VerticalScrollbar(
+        adapter = rememberScrollbarAdapter(scrollState),
+        style = liquidScrollbarStyle(),
+        modifier = modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 4.dp, horizontal = 2.dp)
+    )
+}
+
+@Composable
+fun BoxScope.LiquidVerticalScrollbar(
+    listState: LazyListState,
+    modifier: Modifier = Modifier
+) {
+    VerticalScrollbar(
+        adapter = rememberScrollbarAdapter(listState),
+        style = liquidScrollbarStyle(),
+        modifier = modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 4.dp, horizontal = 2.dp)
+    )
+}
+
+@Composable
+fun BoxScope.LiquidVerticalScrollbar(
+    gridState: LazyGridState,
+    modifier: Modifier = Modifier
+) {
+    VerticalScrollbar(
+        adapter = rememberScrollbarAdapter(gridState),
+        style = liquidScrollbarStyle(),
+        modifier = modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 4.dp, horizontal = 2.dp)
+    )
+}
+
+/**
+ * Enables keyboard Up / Down / PageUp / PageDown / Home / End smooth scrolling for LazyColumn lists.
+ */
+fun Modifier.keyboardListScroll(
+    state: LazyListState,
+    scope: CoroutineScope,
+    totalItems: Int,
+    focusRequester: FocusRequester? = null,
+    stepPx: Float = 96f,
+    pagePx: Float = 420f
+): Modifier {
+    var mod = this
+    if (focusRequester != null) mod = mod.focusRequester(focusRequester)
+    return mod
+        .focusable()
+        .onPreviewKeyEvent { ev ->
+            if (ev.type != KeyEventType.KeyDown || totalItems <= 0) return@onPreviewKeyEvent false
+            when (ev.key) {
+                Key.DirectionDown -> { scope.launch { state.animateScrollBy(stepPx) }; true }
+                Key.DirectionUp -> { scope.launch { state.animateScrollBy(-stepPx) }; true }
+                Key.PageDown -> { scope.launch { state.animateScrollBy(pagePx) }; true }
+                Key.PageUp -> { scope.launch { state.animateScrollBy(-pagePx) }; true }
+                Key.MoveHome -> { scope.launch { state.animateScrollToItem(0) }; true }
+                Key.MoveEnd -> { scope.launch { state.animateScrollToItem((totalItems - 1).coerceAtLeast(0)) }; true }
+                else -> false
+            }
+        }
+}
+
+/**
+ * Enables keyboard Up / Down / PageUp / PageDown / Home / End smooth scrolling for LazyVerticalGrid.
+ */
+fun Modifier.keyboardGridScroll(
+    state: LazyGridState,
+    scope: CoroutineScope,
+    totalItems: Int,
+    focusRequester: FocusRequester? = null,
+    stepPx: Float = 120f,
+    pagePx: Float = 440f
+): Modifier {
+    var mod = this
+    if (focusRequester != null) mod = mod.focusRequester(focusRequester)
+    return mod
+        .focusable()
+        .onPreviewKeyEvent { ev ->
+            if (ev.type != KeyEventType.KeyDown || totalItems <= 0) return@onPreviewKeyEvent false
+            when (ev.key) {
+                Key.DirectionDown -> { scope.launch { state.animateScrollBy(stepPx) }; true }
+                Key.DirectionUp -> { scope.launch { state.animateScrollBy(-stepPx) }; true }
+                Key.PageDown -> { scope.launch { state.animateScrollBy(pagePx) }; true }
+                Key.PageUp -> { scope.launch { state.animateScrollBy(-pagePx) }; true }
+                Key.MoveHome -> { scope.launch { state.animateScrollToItem(0) }; true }
+                Key.MoveEnd -> { scope.launch { state.animateScrollToItem((totalItems - 1).coerceAtLeast(0)) }; true }
+                else -> false
+            }
+        }
+}
+
+/**
+ * Enables keyboard Up / Down / PageUp / PageDown / Home / End smooth scrolling for verticalScroll Columns.
+ */
+fun Modifier.keyboardColumnScroll(
+    state: ScrollState,
+    scope: CoroutineScope,
+    focusRequester: FocusRequester? = null,
+    stepPx: Int = 96,
+    pagePx: Int = 420
+): Modifier {
+    var mod = this
+    if (focusRequester != null) mod = mod.focusRequester(focusRequester)
+    return mod
+        .focusable()
+        .onPreviewKeyEvent { ev ->
+            if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            when (ev.key) {
+                Key.DirectionDown -> { scope.launch { state.animateScrollTo((state.value + stepPx).coerceAtMost(state.maxValue)) }; true }
+                Key.DirectionUp -> { scope.launch { state.animateScrollTo((state.value - stepPx).coerceAtLeast(0)) }; true }
+                Key.PageDown -> { scope.launch { state.animateScrollTo((state.value + pagePx).coerceAtMost(state.maxValue)) }; true }
+                Key.PageUp -> { scope.launch { state.animateScrollTo((state.value - pagePx).coerceAtLeast(0)) }; true }
+                Key.MoveHome -> { scope.launch { state.animateScrollTo(0) }; true }
+                Key.MoveEnd -> { scope.launch { state.animateScrollTo(state.maxValue) }; true }
+                else -> false
+            }
+        }
 }

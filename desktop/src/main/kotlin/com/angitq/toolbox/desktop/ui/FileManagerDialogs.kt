@@ -4,6 +4,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -113,8 +114,10 @@ fun CompressArchiveDialog(
         }
         Spacer(Modifier.height(12.dp))
 
+        val compressScroll = rememberScrollState()
+        Box(modifier = Modifier.weight(1f, fill = false).fillMaxWidth()) {
         Column(
-            modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+            modifier = Modifier.fillMaxWidth().verticalScroll(compressScroll).padding(end = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Archive filename
@@ -318,6 +321,8 @@ fun CompressArchiveDialog(
                 Text(validationError!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
         }
+            LiquidVerticalScrollbar(compressScroll)
+        }
 
         Spacer(Modifier.height(14.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -425,6 +430,9 @@ fun ExtractArchiveDialog(
         }
         Spacer(Modifier.height(10.dp))
 
+        val extractOuterScroll = rememberScrollState()
+        Box(modifier = Modifier.weight(1f, fill = false).fillMaxWidth()) {
+        Column(modifier = Modifier.fillMaxWidth().verticalScroll(extractOuterScroll).padding(end = 14.dp)) {
         // Binary Split Diagnosis Banner
         if (splitParts.size > 1 || diagnosis != null) {
             Surface(
@@ -520,10 +528,12 @@ fun ExtractArchiveDialog(
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp)
+                modifier = Modifier.fillMaxWidth().heightIn(max = 190.dp)
             ) {
-                LazyColumn(Modifier.padding(8.dp)) {
-                    items(entries.take(300)) { e ->
+                val entriesListState = rememberLazyListState()
+                Box(Modifier.fillMaxWidth()) {
+                LazyColumn(state = entriesListState, modifier = Modifier.fillMaxWidth().padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 16.dp)) {
+                    items(entries.take(500)) { e ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 if (e.isDirectory) Icons.Default.Folder else Icons.Default.InsertDriveFile,
@@ -539,7 +549,12 @@ fun ExtractArchiveDialog(
                         }
                     }
                 }
+                    LiquidVerticalScrollbar(entriesListState)
+                }
             }
+        }
+        }
+            LiquidVerticalScrollbar(extractOuterScroll)
         }
 
         Spacer(Modifier.height(14.dp))
@@ -741,13 +756,24 @@ fun LargeFileViewerDialog(
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
             modifier = Modifier.fillMaxWidth().weight(1f)
         ) {
-            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()).padding(12.dp)) {
-                Text(
-                    text = content,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp
-                )
+            val viewerVScroll = rememberScrollState()
+            val viewerHScroll = rememberScrollState()
+            Box(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(viewerVScroll)
+                        .horizontalScroll(viewerHScroll)
+                        .padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 18.dp)
+                ) {
+                    Text(
+                        text = content,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp
+                    )
+                }
+                LiquidVerticalScrollbar(viewerVScroll)
             }
         }
 
@@ -833,7 +859,9 @@ fun RecentFilesDialog(
         } else if (recent.isEmpty()) {
             Text("未扫描到最近文件", color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
-            LazyColumn(Modifier.weight(1f)) {
+            val recentListState = rememberLazyListState()
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(state = recentListState, modifier = Modifier.fillMaxSize().padding(end = 14.dp)) {
                 items(recent) { f ->
                     Row(
                         modifier = Modifier
@@ -856,6 +884,8 @@ fun RecentFilesDialog(
                         }
                     }
                 }
+            }
+                LiquidVerticalScrollbar(recentListState)
             }
         }
     }
@@ -894,7 +924,9 @@ fun FilePropertiesDialog(
             "修改时间" to DesktopHelpers.formatDateTime(file.lastModified()),
             "真实文件头魔数" to detectedMagic
         )
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val propScroll = rememberScrollState()
+        Box(Modifier.weight(1f, fill = false).fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().verticalScroll(propScroll).padding(end = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             rows.forEach { (k, v) ->
                 Row(Modifier.fillMaxWidth()) {
                     Text("$k：", fontWeight = FontWeight.SemiBold, modifier = Modifier.width(120.dp), fontSize = 13.sp)
@@ -934,6 +966,8 @@ fun FilePropertiesDialog(
                 }
             }
         }
+            LiquidVerticalScrollbar(propScroll)
+        }
     }
 }
 
@@ -961,13 +995,15 @@ fun SettingsAboutDialog(
             }
             Column(Modifier.weight(1f)) {
                 Text("AngiTQ工具箱 Windows 桌面版", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("v2.0.0 全功能液态玻璃同步版 · 同步 Android v1.12.4 内核", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("v2.0.1 全功能液态玻璃同步版 · 同步 Android v1.12.4 内核", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, "关闭") }
         }
         Spacer(Modifier.height(14.dp))
 
-        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        val settingsScroll = rememberScrollState()
+        Box(Modifier.weight(1f, fill = false).fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().verticalScroll(settingsScroll).padding(end = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             // Theme Mode
             Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1024,9 +1060,12 @@ fun SettingsAboutDialog(
                     Text("• 右键条目：打开桌面完整上下文菜单（解压/分卷/纠错/伪装/定位）", fontSize = 12.sp)
                     Text("• Ctrl+C / Ctrl+X / Ctrl+V / Ctrl+Z：复制 / 剪切 / 粘贴 / 撤销", fontSize = 12.sp)
                     Text("• F2 重命名 · F5 刷新 · Delete 回收站 · Shift+Delete 永久删除 · Backspace 返回上级", fontSize = 12.sp)
+                    Text("• ↑ / ↓ / PageUp / PageDown / Home / End：键盘上下浏览列表并自动跟随滚动，Enter 打开选中项", fontSize = 12.sp)
                     Text("• 全局拖拽：直接从 Windows 资源管理器拖入文件/文件夹即可操作", fontSize = 12.sp)
                 }
             }
+        }
+            LiquidVerticalScrollbar(settingsScroll)
         }
     }
 }

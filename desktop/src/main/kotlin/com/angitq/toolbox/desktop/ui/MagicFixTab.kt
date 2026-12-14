@@ -3,6 +3,8 @@ package com.angitq.toolbox.desktop.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -17,7 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.angitq.toolbox.core.archive.ArchiveEngine
 import com.angitq.toolbox.core.archive.FileDetector
-import com.angitq.toolbox.desktop.theme.LiquidGlassCard
+import com.angitq.toolbox.desktop.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -157,8 +159,19 @@ fun MagicFixTab(
                     }
                 }
             } else {
+                val listState = rememberLazyListState()
+                val listFocus = remember { FocusRequester() }
+                LaunchedEffect(items.size) {
+                    if (items.isNotEmpty()) runCatching { listFocus.requestFocus() }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .keyboardListScroll(listState, scope, items.size, listFocus)
+                ) {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize().padding(12.dp),
+                    state = listState,
+                    modifier = Modifier.fillMaxSize().padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     items(items, key = { it.file.absolutePath }) { item ->
@@ -205,6 +218,8 @@ fun MagicFixTab(
                             }
                         }
                     }
+                }
+                    LiquidVerticalScrollbar(listState)
                 }
             }
         }

@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -25,7 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.angitq.toolbox.core.archive.ArchiveEngine
 import com.angitq.toolbox.core.tools.*
-import com.angitq.toolbox.desktop.theme.LiquidGlassCard
+import com.angitq.toolbox.desktop.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -62,14 +64,31 @@ fun AppManagerTab(
     var isAnalyzingApk by remember { mutableStateOf(false) }
     var apkError by remember { mutableStateOf<String?>(null) }
 
-    fun loadWindowsApps() {
+    fun loadWindowsApps(notifyUser: Boolean = false) {
         scope.launch {
             isLoadingApps = true
-            val list = withContext(Dispatchers.IO) {
-                runCatching { WindowsAppManagerEngine.listInstalledApps() }.getOrDefault(emptyList())
+            val result = withContext(Dispatchers.IO) {
+                runCatching { WindowsAppManagerEngine.listInstalledApps() }
             }
-            installedApps = list
-            appsLoaded = true
+            result.onSuccess { list ->
+                installedApps = list
+                appsLoaded = true
+                if (notifyUser) {
+                    DesktopToastManager.show(
+                        kind = if (list.isNotEmpty()) ToastKind.SUCCESS else ToastKind.WARNING,
+                        title = "软件列表已刷新",
+                        message = if (list.isNotEmpty()) "已读取 ${list.size} 个已安装的 Windows 软件"
+                        else "未扫描到已安装软件，请检查系统注册表访问权限"
+                    )
+                }
+            }.onFailure { err ->
+                appsLoaded = true
+                DesktopToastManager.show(
+                    kind = ToastKind.ERROR,
+                    title = "读取 Windows 软件失败",
+                    message = err.message ?: "无法读取系统卸载注册表"
+                )
+            }
             isLoadingApps = false
         }
     }
@@ -208,7 +227,7 @@ fun AppManagerTab(
                             }
                         )
                     }
-                    IconButton(onClick = { loadWindowsApps() }, enabled = !isLoadingApps) {
+                    IconButton(onClick = { loadWindowsApps(notifyUser = true) }, enabled = !isLoadingApps) {
                         Icon(Icons.Default.Refresh, "重新扫描注册表")
                     }
                 }
@@ -231,8 +250,21 @@ fun AppManagerTab(
                         )
                     }
                 } else {
+                    val appsListState = rememberLazyListState()
+                    val appsListFocus = remember { FocusRequester() }
+                    LaunchedEffect(appsLoaded) {
+                        if (appsLoaded && filteredApps.isNotEmpty()) {
+                            runCatching { appsListFocus.requestFocus() }
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .keyboardListScroll(appsListState, scope, filteredApps.size, appsListFocus)
+                    ) {
                     LazyColumn(
-                        modifier = Modifier.fillMaxSize().padding(10.dp),
+                        state = appsListState,
+                        modifier = Modifier.fillMaxSize().padding(start = 10.dp, top = 10.dp, bottom = 10.dp, end = 18.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         items(filteredApps, key = { "${it.scope}|${it.displayName}|${it.version}" }) { app ->
@@ -297,6 +329,8 @@ fun AppManagerTab(
                             }
                         }
                     }
+                        LiquidVerticalScrollbar(appsListState)
+                    }
                 }
             }
         } else {
@@ -330,20 +364,23 @@ fun AppManagerTab(
                     apkResult?.let { res ->
                         OutlinedButton(onClick = {
                             val outDir = DesktopHelpers.pickDirectory("选择解包输出目录", res.sourceFile.parentFile) ?: return@OutlinedButton
-                            scope.launch {
-                                val targetDir = File(outDir, "${res.sourceFile.nameWithoutExtension}_unpacked")
-                                val ok = withContext(Dispatchers.IO) {
-                                    runCatching {
-                                        ArchiveEngine.extractArchive(res.sourceFile, targetDir)
-                                        true
-                                    }.getOrDefault(false)
-                                }
-                                if (ok) {
-                                    onShowMessage("已解包到：${targetDir.absolutePath}")
-                                    DesktopHelpers.revealInExplorer(targetDir)
-                                } else {
-                                    onShowMessage("解包失败")
-                                }
+                            val targetDir = File(outDir, "${res.sourceFile.nameWithoutExtension}_unpacked")
+                            DesktopTaskManager.launchTask(
+                                title = "解包 ${res.sourceFile.name}",
+                                initialDetail = "准备解包安装包...",
+                                notifyFileRefreshOnDone = true,
+                                successTitle = "安装包解包完成",
+                                successActionLabel = "打开输出目录",
+                                onSuccessAction = { DesktopHelpers.revealInExplorer(targetDir) }
+                            ) { report ->
+                                ArchiveEngine.extractArchive(
+                                    archiveFile = res.sourceFile,
+                                    destDir = targetDir,
+                                    onProgress = { p, name ->
+                                        report(p.coerceIn(0f, 1f), name.ifBlank { "正在解包..." })
+                                    }
+                                )
+                                "已解包到：${targetDir.absolutePath}"
                             }
                         }) {
                             Icon(Icons.Default.Unarchive, null, modifier = Modifier.size(16.dp))
@@ -376,8 +413,18 @@ fun AppManagerTab(
                     }
                 } else {
                     val res = apkResult!!
+                    val apkScrollState = rememberScrollState()
+                    val apkFocus = remember { FocusRequester() }
+                    LaunchedEffect(res.sourceFile.absolutePath) {
+                        runCatching { apkFocus.requestFocus() }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .keyboardColumnScroll(apkScrollState, scope, apkFocus)
+                    ) {
                     Column(
-                        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                        modifier = Modifier.fillMaxSize().verticalScroll(apkScrollState).padding(start = 16.dp, top = 16.dp, bottom = 16.dp, end = 22.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         // Top App Overview
@@ -486,6 +533,8 @@ fun AppManagerTab(
                                 }
                             }
                         }
+                    }
+                        LiquidVerticalScrollbar(apkScrollState)
                     }
                 }
             }
