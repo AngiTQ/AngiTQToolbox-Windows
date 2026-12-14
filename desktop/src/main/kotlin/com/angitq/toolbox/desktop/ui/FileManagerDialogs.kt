@@ -430,6 +430,13 @@ fun ExtractArchiveDialog(
         }
         Spacer(Modifier.height(10.dp))
 
+        val resolvedDest = remember(destMode, customDir, archiveFile) {
+            when (destMode) {
+                0 -> archiveFile.parentFile ?: customDir
+                1 -> File(archiveFile.parentFile ?: customDir, ArchiveEngine.getBaseCleanName(archiveFile))
+                else -> customDir
+            }
+        }
         val extractOuterScroll = rememberScrollState()
         Box(modifier = Modifier.weight(1f, fill = false).fillMaxWidth()) {
         Column(modifier = Modifier.fillMaxWidth().verticalScroll(extractOuterScroll).padding(end = 14.dp)) {
@@ -507,13 +514,6 @@ fun ExtractArchiveDialog(
                     destMode = 2
                 }
             }, label = { Text("指定目录...") })
-        }
-        val resolvedDest = remember(destMode, customDir, archiveFile) {
-            when (destMode) {
-                0 -> archiveFile.parentFile ?: customDir
-                1 -> File(archiveFile.parentFile ?: customDir, ArchiveEngine.getBaseCleanName(archiveFile))
-                else -> customDir
-            }
         }
         Text("将解压至：${resolvedDest.absolutePath}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
 

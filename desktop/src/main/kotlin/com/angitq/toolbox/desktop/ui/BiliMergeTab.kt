@@ -209,10 +209,11 @@ fun BiliMergeTab(
                     DesktopTaskManager.launchTask(
                         title = "合并 B 站缓存 (${chosen.size} 项)",
                         initialDetail = "准备合并音视频轨道...",
-                        notifyFileRefreshOnDone = true,
+                        refreshFilesOnSuccess = true,
                         successTitle = "B 站缓存合并完成",
+                        successMessage = { it },
                         successActionLabel = "打开输出目录",
-                        onSuccessAction = { DesktopHelpers.revealInExplorer(outputDir) }
+                        successAction = { DesktopHelpers.revealInExplorer(outputDir) }
                     ) { report ->
                         var okCount = 0
                         val errors = mutableListOf<String>()

@@ -393,10 +393,11 @@ fun EzConvertTab(
                             DesktopTaskManager.launchTask(
                                 title = "音视频转换 (${filesSnapshot.size} 项)",
                                 initialDetail = "准备启动 FFmpeg...",
-                                notifyFileRefreshOnDone = true,
+                                refreshFilesOnSuccess = true,
                                 successTitle = "音视频转换完成",
+                                successMessage = { it },
                                 successActionLabel = "打开输出目录",
-                                onSuccessAction = { DesktopHelpers.revealInExplorer(outputDir) }
+                                successAction = { DesktopHelpers.revealInExplorer(outputDir) }
                             ) { report ->
                                 val outputs = mutableListOf<File>()
                                 val errors = mutableListOf<String>()

@@ -368,10 +368,11 @@ fun AppManagerTab(
                             DesktopTaskManager.launchTask(
                                 title = "解包 ${res.sourceFile.name}",
                                 initialDetail = "准备解包安装包...",
-                                notifyFileRefreshOnDone = true,
+                                refreshFilesOnSuccess = true,
                                 successTitle = "安装包解包完成",
+                                successMessage = { it },
                                 successActionLabel = "打开输出目录",
-                                onSuccessAction = { DesktopHelpers.revealInExplorer(targetDir) }
+                                successAction = { DesktopHelpers.revealInExplorer(targetDir) }
                             ) { report ->
                                 ArchiveEngine.extractArchive(
                                     archiveFile = res.sourceFile,
