@@ -42,14 +42,14 @@ jobs:
           $tmpZip = Join-Path $env:RUNNER_TEMP "ffmpeg-win64.zip"
           $tmpExtract = Join-Path $env:RUNNER_TEMP "ffmpeg-win64"
           $urls = @(
-            "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
-            "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"
+            "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
+            "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
           )
           $downloaded = $false
           foreach ($u in $urls) {
             try {
               Write-Host "Downloading FFmpeg from $u ..."
-              curl.exe -L --retry 3 --retry-delay 3 --fail -o $tmpZip $u
+              curl.exe -sSL --connect-timeout 20 --max-time 120 --retry 2 --retry-delay 3 --fail -o $tmpZip $u
               if ((Test-Path $tmpZip) -and ((Get-Item $tmpZip).Length -gt 10MB)) {
                 $downloaded = $true
                 break
@@ -62,7 +62,8 @@ jobs:
             throw "Failed to download static Windows FFmpeg from all mirrors"
           }
           if (Test-Path $tmpExtract) { Remove-Item -Recurse -Force $tmpExtract }
-          Expand-Archive -Path $tmpZip -DestinationPath $tmpExtract -Force
+          New-Item -ItemType Directory -Force -Path $tmpExtract | Out-Null
+          tar.exe -xf $tmpZip -C $tmpExtract
           $ffmpegExe = Get-ChildItem -Path $tmpExtract -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
           $ffprobeExe = Get-ChildItem -Path $tmpExtract -Recurse -Filter "ffprobe.exe" | Select-Object -First 1
           if (-not $ffmpegExe -or -not $ffprobeExe) {
