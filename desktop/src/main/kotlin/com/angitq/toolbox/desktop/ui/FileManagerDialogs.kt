@@ -384,7 +384,8 @@ fun ExtractArchiveDialog(
     var destMode by remember { mutableStateOf(1) } // 0 = current dir, 1 = subfolder, 2 = custom
     var customDir by remember { mutableStateOf(archiveFile.parentFile ?: File(System.getProperty("user.home", "."))) }
 
-    var diagnosis by remember { mutableStateOf<BinarySplitCorrectionResult?>(null) }
+    var diagnosis by remember { mutableStateOf<SplitArchiveBinaryInspector.BinarySplitInspection?>(null) }
+    var suggestedFixName by remember { mutableStateOf<String?>(null) }
     var splitParts by remember { mutableStateOf<List<File>>(emptyList()) }
     var entries by remember { mutableStateOf<List<ArchivePreviewEntry>>(emptyList()) }
     var loadingEntries by remember { mutableStateOf(false) }
@@ -395,7 +396,8 @@ fun ExtractArchiveDialog(
     LaunchedEffect(archiveFile) {
         withContext(Dispatchers.IO) {
             splitParts = ArchiveEngine.findSplitParts(archiveFile)
-            diagnosis = runCatching { SplitArchiveBinaryCorrector.inspectFile(archiveFile) }.getOrNull()
+            diagnosis = runCatching { SplitArchiveBinaryInspector.inspectSingleFile(archiveFile) }.getOrNull()
+            suggestedFixName = runCatching { FileDetector.resolveCorrectedFileName(archiveFile) }.getOrNull()
         }
     }
 
@@ -432,14 +434,14 @@ fun ExtractArchiveDialog(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val fmtLabel = diagnosis?.detectedFormat?.name ?: "自动识别"
+                    val fmtLabel = diagnosis?.format?.displayLabel() ?: "自动识别"
                     Text(
                         "二进制真伪分卷探测：$fmtLabel · 关联分卷 ${splitParts.size} 个",
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSecondaryContainer
                     )
-                    diagnosis?.suggestedFileName?.takeIf { it != archiveFile.name }?.let { sug ->
+                    suggestedFixName?.takeIf { it != archiveFile.name }?.let { sug ->
                         Text("建议纠错文件名：$sug（直接解压也将自动二进制合并/纠错，无需手动改名）", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
                     }
                     if (splitParts.size > 1) {
