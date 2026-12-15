@@ -294,25 +294,31 @@ jobs:
             Assert-Arm64Pe $found.FullName
           }
 
-          # Verify Skiko Windows ARM64 native DLL is bundled (either in skiko-awt-runtime-windows-arm64 or skiko-awt-runtime-all)
-          Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $skikoJars = Get-ChildItem -Path "$appDir/app" -Filter "*skiko*runtime*.jar" -Recurse
-          $foundSkikoArm64Dll = $false
-          foreach ($jar in $skikoJars) {
-            $zip = [System.IO.Compression.ZipFile]::OpenRead($jar.FullName)
-            try {
-              $entry = $zip.Entries | Where-Object { $_.FullName -like "*skiko-windows-arm64.dll" } | Select-Object -First 1
-              if ($entry) {
-                Write-Host "Verified bundled native Skiko ARM64 DLL: $($entry.FullName) ($($entry.Length) bytes) inside $($jar.Name)"
-                $foundSkikoArm64Dll = $true
-                break
+          # Verify Skiko Windows ARM64 native DLL is bundled (Compose 1.13+ unpacks skiko-windows-arm64.dll directly into app dir)
+          $skikoDiskDll = Get-ChildItem -Path $appDir -Recurse -Filter "skiko-windows-arm64.dll" | Select-Object -First 1
+          if ($skikoDiskDll) {
+            Assert-Arm64Pe $skikoDiskDll.FullName
+          } else {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $skikoJars = Get-ChildItem -Path "$appDir/app" -Filter "*skiko*runtime*.jar" -Recurse
+            $foundSkikoArm64Dll = $false
+            foreach ($jar in $skikoJars) {
+              $zip = [System.IO.Compression.ZipFile]::OpenRead($jar.FullName)
+              try {
+                $entry = $zip.Entries | Where-Object { $_.FullName -like "*skiko-windows-arm64.dll" } | Select-Object -First 1
+                if ($entry) {
+                  Write-Host "Verified bundled native Skiko ARM64 DLL: $($entry.FullName) ($($entry.Length) bytes) inside $($jar.Name)"
+                  $foundSkikoArm64Dll = $true
+                  break
+                }
+              } finally {
+                $zip.Dispose()
               }
-            } finally {
-              $zip.Dispose()
             }
-          }
-          if (-not $foundSkikoArm64Dll) {
-            throw "Missing skiko-windows-arm64.dll inside bundled Skiko runtime JARs: $($skikoJars.Name -join ', ')"
+            if (-not $foundSkikoArm64Dll) {
+              $allSkiko = Get-ChildItem -Path $appDir -Recurse -Filter "*skiko*" | Select-Object -ExpandProperty FullName
+              throw "Missing skiko-windows-arm64.dll in $appDir. Found skiko files: $($allSkiko -join '; ')"
+            }
           }
 
           # Package Portable ARM64 ZIP
