@@ -19,6 +19,10 @@ data class ArchivePreviewEntry(
  */
 object NativeArchiveBridge {
     private val isWindows: Boolean = System.getProperty("os.name", "").lowercase().contains("win")
+    private val isArm64: Boolean = System.getProperty("os.arch", "").lowercase().let {
+        it.contains("aarch64") || it.contains("arm64")
+    }
+    private val windowsArchFolder: String = if (isArm64) "windows-arm64" else "windows-x64"
     private val nativeLibFileName: String = if (isWindows) "unrar-jni.dll" else "libunrar-jni.so"
 
     @Volatile
@@ -49,8 +53,9 @@ object NativeArchiveBridge {
             // 2. Application working directory & local native/resources folders
             val userDir = File(System.getProperty("user.dir", "."))
             add(File(userDir, nativeLibFileName))
-            add(File(userDir, "resources/windows-x64/$nativeLibFileName"))
-            add(File(userDir, "desktop/resources/windows-x64/$nativeLibFileName"))
+            add(File(userDir, "resources/$windowsArchFolder/$nativeLibFileName"))
+            add(File(userDir, "desktop/resources/$windowsArchFolder/$nativeLibFileName"))
+            add(File(userDir, "../desktop/resources/$windowsArchFolder/$nativeLibFileName"))
             add(File(userDir, "native/build/Release/$nativeLibFileName"))
             add(File(userDir, "native/build/$nativeLibFileName"))
             // 3. Adjacent to JAR / executable location

@@ -5,18 +5,34 @@ on:
     branches: [ main ]
     tags: [ 'v*' ]
   workflow_dispatch:
+    inputs:
+      arch:
+        description: 'Target Windows architecture (all, arm64, x64)'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - arm64
+          - x64
+      release_tag:
+        description: 'Optional existing tag (e.g. v2.0.5) to attach release assets to'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
 
 jobs:
   build-windows:
+    if: github.event_name != 'workflow_dispatch' || inputs.arch == 'all' || inputs.arch == 'x64'
     runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup JDK 21
+      - name: Setup JDK 21 (x64)
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -25,7 +41,7 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build native unrar-jni.dll (7-Zip 26.06 + bit7z 4.1.0 + UnRAR 7.30 Final)
+      - name: Build native unrar-jni.dll x64 (7-Zip 26.06 + bit7z 4.1.0 + UnRAR 7.30 Final)
         shell: pwsh
         run: |
           cmake -S native -B native/build -A x64
@@ -34,7 +50,7 @@ jobs:
           Copy-Item -Force native/build/Release/unrar-jni.dll desktop/resources/windows-x64/unrar-jni.dll
           Get-Item desktop/resources/windows-x64/unrar-jni.dll | Format-List Name, Length
 
-      - name: Download & Bundle Static Windows FFmpeg (ffmpeg.exe + ffprobe.exe)
+      - name: Download & Bundle Static Windows x64 FFmpeg (ffmpeg.exe + ffprobe.exe)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -59,7 +75,7 @@ jobs:
             }
           }
           if (-not $downloaded) {
-            throw "Failed to download static Windows FFmpeg from all mirrors"
+            throw "Failed to download static Windows x64 FFmpeg from all mirrors"
           }
           if (Test-Path $tmpExtract) { Remove-Item -Recurse -Force $tmpExtract }
           New-Item -ItemType Directory -Force -Path $tmpExtract | Out-Null
@@ -74,78 +90,31 @@ jobs:
           Get-Item desktop/resources/windows-x64/ffmpeg.exe, desktop/resources/windows-x64/ffprobe.exe | Format-Table Name, Length
           & desktop/resources/windows-x64/ffmpeg.exe -version | Select-Object -First 2
 
-      - name: Run Core Unit Tests (with Native DLL & Bundled FFmpeg)
+      - name: Run Core Unit Tests (x64 with Native DLL & Bundled FFmpeg)
         run: ./gradlew.bat :core:test --info
 
-      - name: Build Windows Portable App & EXE Installer (${{ github.ref_name }})
+      - name: Build Windows x64 Portable App & EXE Installer
         run: ./gradlew.bat :desktop:createDistributable :desktop:packageExe
 
-      - name: Package Portable ZIP
+      - name: Package Portable ZIP (x64)
         shell: pwsh
         run: |
           $appDir = "desktop/build/compose/binaries/main/app/AngiTQToolbox"
           Compress-Archive -Path "$appDir\*" -DestinationPath "AngiTQToolbox-Windows-x64-Portable.zip" -Force
           Get-Item AngiTQToolbox-Windows-x64-Portable.zip, desktop/build/compose/binaries/main/exe/*.exe | Format-Table Name, Length
 
-      - name: Publish GitHub Release on Tag
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish x64 Assets to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
         uses: softprops/action-gh-release@v2
         with:
-          name: "AngiTQ工具箱 Windows 桌面版 ${{ github.ref_name }}"
-          body: |
-            ## AngiTQ工具箱 Windows 桌面版 ${{ github.ref_name }} — 交互体验全面修复与升级
-
-            ### 本次更新重点 (v2.0.5)
-            - **图片像素混淆 & 还原 100% 复刻 Android 端原版布局、按钮与交互逻辑**：
-              - 彻底移除多余按钮、额外切换栏与不统一的滚动布局，完全同步 Android 端单卡全屏工作台设计：顶部标题与「控制轨: N张」徽章、中上部「6 种模式下拉选择 + 数学密钥输入」、中央大图预览区（支持鼠标左右拖拽/键盘方向键切换、左下角实时显示文件名与混淆状态、右键或长按弹出「工作流图片操作选项」与「图片物理属性详情」）、底部横向实时缩略图控制轨（带绿色已处理圆点与末尾 `+` 追图按钮）、以及底部严格一致的双行操作按钮（第一行：`当前混淆 / 当前解密 / 批量混淆 / 批量解密`；第二行：`存本图 / 批量保存 / 还原原图 / 批量还原 / 移除本图 / 批量移除`），完整支持多图控制轨实时预览与单张图片独立保存。
-            - **全面修复应用管理中部分 Windows 软件不显示图标的问题**：
-              - 底层 Win32 原生图标提取器（`win_icon_jni.cpp`）新增后台线程 COM 自动初始化（`CoInitializeEx`），修复 `SHGetFileInfoW` 在后台线程静默失效的问题；并扩展支持 `LoadImageW`（现代 PNG 压缩 `.ico` 与无后缀 MSI 图标）、`PrivateExtractIconsW`、`ExtractIconExW` 以及 `SHGetImageList(SHIL_EXTRALARGE)` 高清 48px 外壳与 `.lnk` 快捷方式图标提取。
-              - `WindowsAppManagerEngine` 升级为 **7 层级联图标探测引擎**：依次解析注册表 `DisplayIcon`（含相对路径、空格路径、环境变量与 `Program Files` 跨架构匹配）→ MSI 安装器 `ProductIcon` 注册表与 `%WINDIR%\Installer\{GUID}` 缓存图标 → 开始菜单与桌面 `.lnk` 快捷方式图标（覆盖微信/QQ/Chrome/Edge/Electron/Steam/WPS 等）→ 安装目录深度 2 层子目录（如 `app-*` / `bin` / 版本号目录）扫描 → `App Paths` 注册表 → 卸载程序图标，并对所有候选源自动顺延尝试直至成功提取。
-
-            ### v2.0.4 更新回顾
-            - **高速原生 7-Zip 优先引擎（Zip4j 降级为备用兼容引擎）**：
-              - 全面重构压缩与解压调度链路：ZIP 解压、预览列表与默认压缩均优先调用高速多线程原生 **7-Zip 26.06 / bit7z 4.1.0** 内核（并在 Windows 上启用大页内存与跨任务复用的 `Bit7zLibrary` 实例），大幅提升 Windows 大体积与海量小文件压缩/解压速率；仅在特殊 PKWare 分卷或兼容场景下自动回退至 **Zip4j 2.12.0** 备用引擎。
-            - **彻底优化解压/压缩进度条流畅度与准确性**：
-              - 修复解压包含大量小文件或固实压缩包时进度条长时间停留在 `0%` 随后突然跳变到 `68%` 的问题；在底层 C++ 原生桥接（`bit7z-jni.cpp` 与 `unrar-jni.cpp`）中新增高速包头预扫描（统计总文件数与解压后真实总字节数），并按 `80ms` 节流平滑输出「字节进度 + 文件数进度」加权单调递增进度与更精准的预计剩余时间 (ETA)。
-            - **移除内置回收站，完全接入 Windows 系统回收站**：
-              - 删除冗余的内置 `.angitq/RecycleBin` 软回收站目录与侧边栏入口，删除文件直接移入 **Windows 系统回收站**（或使用 `Shift+Delete` 永久删除）。
-            - **应用管理新增 Windows 软件真实图标显示**：
-              - 新增 Win32 原生图标提取桥接（`PrivateExtractIconsW` / `SHGetFileInfoW` + 32 位透明通道重建与 JDK 高清兜底），自动解析注册表 `DisplayIcon` / 安装目录可执行文件，在应用管理列表中清晰展示每个 Windows 软件对应的真实高清图标。
-            - **100% 同步 Android 文件夹分类配色、压缩包专属色标与「查看后退出高亮定位」**：
-              - 同步 Android 端 17 类智能文件夹 3D 渐变配色与图标徽章（下载、图片、视频、音乐、文档、代码、压缩包、微信/QQ、B站、网盘、浏览器、AngiTQ 等），同步 ZIP（琥珀橙）/ RAR（紫）/ 7Z（翡翠绿）/ TAR·GZ（红）/ ISO（天蓝）及分卷专属色标。
-              - 进入子文件夹返回上级，或查看图片/文本/压缩包退出后，自动滚动定位并高亮标记刚刚查看或退出的文件/文件夹（带主色边框与「刚查看」标记），体验与 Android 端一致。
-            - **修复程序内部侧边栏图标与设置页图标模糊问题**：
-              - 采用多级双三次高质量降采样生成多分辨率 Mipmap（16~256px）并配合 `FilterQuality.High` 渲染，使窗口标题栏、左侧导航栏与设置弹窗中的图标均与外部 EXE 图标同样清晰锐利。
-            - **升级「图片像素混淆 & 还原」与 Android 端完全一致并支持多图同时预览与单张保存**：
-              - 完整复刻 Android 端多图队列控制轨、6 种算法智能密钥切换、双行操作按钮（`当前混淆 / 当前解密 / 批量混淆 / 批量解密` 与 `存本图 / 批量保存 / 还原原图 / 批量还原 / 移除本图 / 批量移除`）、右键选项与图片物理详情。
-              - 新增 **「多图网格同时预览」** 模式：批量混淆/解密后可同屏预览全部图片的处理效果，且每张图片卡片均可一键独立 **「存本图」**。
-
-            ### v2.0.3 更新回顾
-            - **文件复制 / 剪切粘贴与解压缩全场景冲突处理弹窗（重命名 / 覆盖 / 跳过）**：
-              - **复制 / 剪切粘贴冲突检测**：全面覆盖同目录粘贴（如原地复制）、跨目录同名文件冲突以及文件夹嵌套同名文件冲突；粘贴前自动检测冲突文件并弹出液态玻璃风格处理选项弹窗，展示冲突文件列表预览与同路径防误删安全提示，由用户明确选择 **重命名（自动保留副本 `名称 (1).扩展名`）**、**覆盖（替换目标同名文件 / 合并文件夹）** 或 **跳过（保留原文件）**。
-              - **全格式解压缩与 APK 一键解包冲突检测**：覆盖右键快捷解压（「解压到当前文件夹」「解压到独立同名文件夹」）、高级解压预览弹窗以及应用管理「APK / APKS / XAPK 一键解包」全部入口，支持 ZIP / 7z / RAR / TAR / WIM / GZ / BZ2 / XZ 及分卷压缩包；解压前预检目标路径同名文件，支持用户选择 **重命名**、**覆盖** 或 **跳过**，并在完成提示中显示重命名/跳过统计。
-
-            ### v2.0.2 更新回顾
-            - **全列表多文件勾选操作（单个 / 多个 / 全部 / 反选）**：
-              - 文件管理器（列表视图与网格视图）新增每行/每张卡片独立复选框，并在列表顶部新增「全选 / 取消全选 / 反选 / 清空选择」多选工具栏与实时勾选计数；无需按住 `Ctrl` 即可轻松勾选单个、多个或全部文件进行批量压缩/分卷、复制、剪切、重命名与删除。
-              - 批量重命名、二进制魔数修复、B 站缓存合并等工具页面同步完善单选、多选、全选与反选操作。
-            - **精简文件伪装页面**：移除「文件伪装 / 图种加密」中的 `加密伪装 PNG (_ANGITQ_MENC_)` 制作按钮，保留简洁清晰的「图种 / 视频种制作」与「智能探测与还原」双模式。
-
-            ### v2.0.1 核心改进回顾
-            - **全界面补齐右侧垂直滚动条与键盘上下浏览**：为文件管理（侧边栏 / 列表 / 网格）、压缩/解压/属性/大文件查看/最近文件/设置弹窗、应用管理、高级工具箱、音视频转换、EXIF 编辑、批量重命名、魔数修复、文件伪装、图片混淆、B 站缓存合并等所有可滚动视图统一加入液态玻璃风格右侧垂直滚动条，并支持键盘 `↑ / ↓ / ← / → / PageUp / PageDown / Home / End / Enter` 平滑翻页浏览与自动跟随滚动。
-            - **彻底修复应用管理无法读取 Windows 已安装软件**：重构 `WindowsAppManagerEngine`，改用 UTF-16LE Base64 `-EncodedCommand` 执行 PowerShell 注册表扫描，并增加原生 `reg.exe query` 自动降级方案，稳定读取 64 位、32 位（WOW6432Node）与当前用户全部已安装软件。
-            - **启动窗口自适应屏幕分辨率与缩放**：根据当前显示器可用工作区（自动扣除 Windows 任务栏并适配 HiDPI 缩放）计算合理启动尺寸，并自动记忆用户调整后的窗口宽高与最大化状态。
-            - **全局持久后台任务进度浮窗（含百分比与预计剩余时间）**：压缩、解压、复制/移动、删除、音视频转换、B 站合并、APK 解包等耗时操作迁移至应用级 `DesktopTaskManager`，窗口缩放、切换页签或切到后台再返回时进度永不丢失，实时显示 **精确百分比 (`%`)、已用时间与预计剩余时间 (ETA)**。
-            - **明确的操作成功/失败悬浮提示**：新增右上角液态玻璃结果通知堆栈（区分成功 / 失败 / 警告 / 信息配色与图标），并在压缩、解压、转换等操作完成后提供「打开输出目录」快捷按钮。
-
-            ### 核心特性回顾
-            - 同步 Android 端图标与 LiquidGlass 视觉体系；内置 **UnRAR 7.30 正式版 + 7-Zip 26.06 + bit7z 4.1.0 + Zip4j 2.12.0 + 静态 FFmpeg**，开箱即用。
-            - 支持 7z / ZIP（数字分卷 `.zip.001` & 传统 PKWare 分卷 `.z01/.zip`）/ TAR / WIM / GZ / BZ2 / XZ 及小数自定义分卷大小。
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          name: "AngiTQ工具箱 Windows 桌面版 ${{ inputs.release_tag || github.ref_name }}"
           files: |
             AngiTQToolbox-Windows-x64-Portable.zip
             desktop/build/compose/binaries/main/exe/*.exe
-          generate_release_notes: true
-      - name: Upload Build Artifacts (Best Effort)
+          generate_release_notes: false
+
+      - name: Upload x64 Build Artifacts (Best Effort)
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
@@ -154,3 +123,235 @@ jobs:
           path: |
             AngiTQToolbox-Windows-x64-Portable.zip
             desktop/build/compose/binaries/main/exe/*.exe
+
+  build-windows-arm64:
+    if: github.event_name != 'workflow_dispatch' || inputs.arch == 'all' || inputs.arch == 'arm64'
+    runs-on: windows-11-arm
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Native Windows ARM64 JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: microsoft
+          java-version: '21'
+
+      - name: Verify ARM64 Runner & JDK Architecture
+        shell: pwsh
+        run: |
+          Write-Host "PROCESSOR_ARCHITECTURE = $env:PROCESSOR_ARCHITECTURE"
+          java -XshowSettings:properties -version 2>&1 | Select-String "os\.arch|os\.name|java\.version|java\.vendor"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build native ARM64 unrar-jni.dll (7-Zip 26.06 + bit7z 4.1.0 + UnRAR 7.30 Final + NEON)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cmake -S native -B native/build -A ARM64
+          cmake --build native/build --config Release --parallel
+          New-Item -ItemType Directory -Force -Path desktop/resources/windows-arm64 | Out-Null
+          Copy-Item -Force native/build/Release/unrar-jni.dll desktop/resources/windows-arm64/unrar-jni.dll
+          Get-Item desktop/resources/windows-arm64/unrar-jni.dll | Format-List Name, Length
+
+          function Assert-Arm64Pe([string]$Path) {
+            $bytes = [System.IO.File]::ReadAllBytes($Path)
+            $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+            $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)
+            $hex = "0x{0:X4}" -f $machine
+            Write-Host "PE Machine for $Path = $hex"
+            if ($machine -ne 0xAA64) {
+              throw "Expected ARM64 PE (0xAA64) for $Path, got $hex"
+            }
+          }
+          Assert-Arm64Pe "desktop/resources/windows-arm64/unrar-jni.dll"
+
+      - name: Download & Bundle Native Static Windows ARM64 FFmpeg (ffmpeg.exe + ffprobe.exe)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path desktop/resources/windows-arm64 | Out-Null
+          $tmpExtract = Join-Path $env:RUNNER_TEMP "ffmpeg-winarm64"
+          $mirrors = @(
+            @{ Url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-winarm64-gpl.zip"; Ext = "zip" },
+            @{ Url = "https://github.com/tordona/ffmpeg-win-arm64/releases/latest/download/ffmpeg-master-latest-essentials-static-win-arm64.7z"; Ext = "7z" }
+          )
+          $downloaded = $false
+          $archivePath = ""
+          $archiveExt = ""
+          foreach ($m in $mirrors) {
+            try {
+              $dest = Join-Path $env:RUNNER_TEMP ("ffmpeg-winarm64." + $m.Ext)
+              Write-Host "Downloading ARM64 FFmpeg from $($m.Url) ..."
+              curl.exe -sSL --connect-timeout 25 --max-time 180 --retry 2 --retry-delay 3 --fail -o $dest $m.Url
+              if ((Test-Path $dest) -and ((Get-Item $dest).Length -gt 10MB)) {
+                $archivePath = $dest
+                $archiveExt = $m.Ext
+                $downloaded = $true
+                break
+              }
+            } catch {
+              Write-Warning "Failed to download from $($m.Url) : $_"
+            }
+          }
+          if (-not $downloaded) {
+            throw "Failed to download static Windows ARM64 FFmpeg from all mirrors"
+          }
+          if (Test-Path $tmpExtract) { Remove-Item -Recurse -Force $tmpExtract }
+          New-Item -ItemType Directory -Force -Path $tmpExtract | Out-Null
+          if ($archiveExt -eq "7z" -and (Get-Command 7z.exe -ErrorAction SilentlyContinue)) {
+            7z.exe x $archivePath "-o$tmpExtract" -y | Out-Null
+          } else {
+            tar.exe -xf $archivePath -C $tmpExtract
+          }
+          $ffmpegExe = Get-ChildItem -Path $tmpExtract -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+          $ffprobeExe = Get-ChildItem -Path $tmpExtract -Recurse -Filter "ffprobe.exe" | Select-Object -First 1
+          if (-not $ffmpegExe -or -not $ffprobeExe) {
+            throw "Could not locate ffmpeg.exe / ffprobe.exe inside downloaded ARM64 archive"
+          }
+          Copy-Item -Force $ffmpegExe.FullName desktop/resources/windows-arm64/ffmpeg.exe
+          Copy-Item -Force $ffprobeExe.FullName desktop/resources/windows-arm64/ffprobe.exe
+          Get-Item desktop/resources/windows-arm64/ffmpeg.exe, desktop/resources/windows-arm64/ffprobe.exe | Format-Table Name, Length
+
+          function Assert-Arm64Pe([string]$Path) {
+            $bytes = [System.IO.File]::ReadAllBytes($Path)
+            $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+            $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)
+            $hex = "0x{0:X4}" -f $machine
+            Write-Host "PE Machine for $Path = $hex"
+            if ($machine -ne 0xAA64) {
+              throw "Expected ARM64 PE (0xAA64) for $Path, got $hex"
+            }
+          }
+          Assert-Arm64Pe "desktop/resources/windows-arm64/ffmpeg.exe"
+          Assert-Arm64Pe "desktop/resources/windows-arm64/ffprobe.exe"
+          & desktop/resources/windows-arm64/ffmpeg.exe -version | Select-Object -First 2
+
+      - name: Run Core Unit Tests (Native ARM64 DLL & Bundled ARM64 FFmpeg)
+        run: ./gradlew.bat :core:test --info
+
+      - name: Ensure WiX 3.14 Toolset on PATH (for jpackage --type exe)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (Get-Command candle.exe -ErrorAction SilentlyContinue) {
+            Write-Host "WiX already on PATH: $((Get-Command candle.exe).Source)"
+            exit 0
+          }
+          $knownDirs = @(
+            "$env:WIX\bin",
+            "C:\Program Files (x86)\WiX Toolset v3.14\bin",
+            "C:\Program Files (x86)\WiX Toolset v3.11\bin",
+            "C:\Program Files\WiX Toolset v3.14\bin"
+          ) | Where-Object { $_ -and (Test-Path (Join-Path $_ "candle.exe")) }
+          if ($knownDirs.Count -gt 0) {
+            Write-Host "Found WiX at $($knownDirs[0])"
+            $knownDirs[0] | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            exit 0
+          }
+          Write-Host "Downloading official WiX 3.14.1 binaries..."
+          $wixZip = Join-Path $env:RUNNER_TEMP "wix314-binaries.zip"
+          $wixDir = Join-Path $env:RUNNER_TEMP "wix314"
+          curl.exe -sSL --connect-timeout 25 --max-time 120 --retry 2 --fail -o $wixZip "https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip"
+          New-Item -ItemType Directory -Force -Path $wixDir | Out-Null
+          tar.exe -xf $wixZip -C $wixDir
+          if (-not (Test-Path (Join-Path $wixDir "candle.exe"))) {
+            throw "Failed to extract candle.exe from wix314-binaries.zip"
+          }
+          $wixDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          Write-Host "Added $wixDir to GITHUB_PATH"
+
+      - name: Build Native Windows ARM64 Portable App & EXE Installer
+        run: ./gradlew.bat :desktop:createDistributable :desktop:packageExe --stacktrace
+
+      - name: Verify ARM64 Binaries & Package Distinct ARM64 Artifacts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $appDir = "desktop/build/compose/binaries/main/app/AngiTQToolbox"
+
+          function Assert-Arm64Pe([string]$Path) {
+            if (-not (Test-Path $Path)) { throw "Missing expected binary: $Path" }
+            $bytes = [System.IO.File]::ReadAllBytes($Path)
+            $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+            $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)
+            $hex = "0x{0:X4}" -f $machine
+            Write-Host "PE Machine for $Path = $hex"
+            if ($machine -ne 0xAA64) {
+              throw "Expected ARM64 PE (0xAA64) for $Path, got $hex"
+            }
+          }
+
+          Assert-Arm64Pe "$appDir/AngiTQToolbox.exe"
+          Assert-Arm64Pe "$appDir/runtime/bin/java.exe"
+          Assert-Arm64Pe "$appDir/app/resources/unrar-jni.dll"
+          Assert-Arm64Pe "$appDir/app/resources/ffmpeg.exe"
+          Assert-Arm64Pe "$appDir/app/resources/ffprobe.exe"
+
+          # Verify Skiko Windows ARM64 runtime JAR is bundled
+          $skikoArm64 = Get-ChildItem -Path "$appDir/app" -Filter "*skiko*windows-arm64*.jar" -Recurse
+          if (-not $skikoArm64) {
+            throw "Missing skiko windows-arm64 runtime JAR in bundled app!"
+          }
+          Write-Host "Verified bundled Skiko ARM64 runtime: $($skikoArm64.Name)"
+
+          # Package Portable ARM64 ZIP
+          Compress-Archive -Path "$appDir\*" -DestinationPath "AngiTQToolbox-Windows-arm64-Portable.zip" -Force
+
+          # Copy/rename EXE installer with explicit -arm64 suffix so it never collides with x64
+          New-Item -ItemType Directory -Force -Path "release-arm64" | Out-Null
+          $exeFiles = Get-ChildItem -Path "desktop/build/compose/binaries/main/exe" -Filter "*.exe"
+          if (-not $exeFiles) {
+            throw "No EXE installer generated in desktop/build/compose/binaries/main/exe"
+          }
+          foreach ($exe in $exeFiles) {
+            $targetName = if ($exe.BaseName -match "arm64") { $exe.Name } else { "$($exe.BaseName)-arm64.exe" }
+            Copy-Item -Force $exe.FullName (Join-Path "release-arm64" $targetName)
+          }
+          Get-Item AngiTQToolbox-Windows-arm64-Portable.zip, release-arm64/*.exe | Format-Table Name, Length
+
+      - name: Publish ARM64 Assets to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          name: "AngiTQ工具箱 Windows 桌面版 ${{ inputs.release_tag || github.ref_name }}"
+          body: |
+            ## AngiTQ工具箱 Windows 桌面版 ${{ inputs.release_tag || github.ref_name }} — 交互体验全面修复与升级（原生支持 Windows x64 与 Windows ARM64）
+
+            ### 下载版本说明
+            - **Windows ARM64 原生版（骁龙 Snapdragon X / Surface Pro X / Windows 11 ARM64）**：
+              - 安装版：`AngiTQToolbox-2.0.5-arm64.exe`
+              - 绿色便携版：`AngiTQToolbox-Windows-arm64-Portable.zip`
+              - 全链路原生 ARM64 编译：**ARM64 JDK 21 运行时 + Compose Skiko Windows ARM64 原生渲染 + ARM64/NEON 硬件加速 `unrar-jni.dll`（7-Zip 26.06 / bit7z 4.1.0 / UnRAR 7.30 Final / Win32 图标提取）+ 原生静态 ARM64 FFmpeg (`ffmpeg.exe` / `ffprobe.exe`)**，零转译原生全速运行。
+            - **Windows x64 原生版（传统 Intel / AMD 64 位电脑）**：
+              - 安装版：`AngiTQToolbox-2.0.5.exe`
+              - 绿色便携版：`AngiTQToolbox-Windows-x64-Portable.zip`
+
+            ### v2.0.5 更新重点
+            - **新增原生 Windows ARM64 (`windows-arm64`) 架构完整支持**：全链路原生 ARM64 运行时、NEON/AES/CRC32 硬件加速压缩解压内核、静态 ARM64 FFmpeg、`Program Files (Arm)` 应用图标扫描兼容与「关于」页架构识别显示。
+            - **图片像素混淆 & 还原 100% 复刻 Android 端原版布局、按钮与交互逻辑**：
+              - 彻底移除多余按钮、额外切换栏与不统一的滚动布局，完全同步 Android 端单卡全屏工作台设计：顶部标题与「控制轨: N张」徽章、中上部「6 种模式下拉选择 + 数学密钥输入」、中央大图预览区（支持鼠标左右拖拽/键盘方向键切换、左下角实时显示文件名与混淆状态、右键或长按弹出「工作流图片操作选项」与「图片物理属性详情」）、底部横向实时缩略图控制轨（带绿色已处理圆点与末尾 `+` 追图按钮）、以及底部严格一致的双行操作按钮（第一行：`当前混淆 / 当前解密 / 批量混淆 / 批量解密`；第二行：`存本图 / 批量保存 / 还原原图 / 批量还原 / 移除本图 / 批量移除`），完整支持多图控制轨实时预览与单张图片独立保存。
+            - **全面修复应用管理中部分 Windows 软件不显示图标的问题**：
+              - 底层 Win32 原生图标提取器（`win_icon_jni.cpp`）新增后台线程 COM 自动初始化（`CoInitializeEx`），修复 `SHGetFileInfoW` 在后台线程静默失效的问题；并扩展支持 `LoadImageW`（现代 PNG 压缩 `.ico` 与无后缀 MSI 图标）、`PrivateExtractIconsW`、`ExtractIconExW` 以及 `SHGetImageList(SHIL_EXTRALARGE)` 高清 48px 外壳与 `.lnk` 快捷方式图标提取。
+              - `WindowsAppManagerEngine` 升级为 **7 层级联图标探测引擎**：依次解析注册表 `DisplayIcon`（含相对路径、空格路径、环境变量与 `Program Files` / `Program Files (Arm)` 跨架构匹配）→ MSI 安装器 `ProductIcon` 注册表与 `%WINDIR%\Installer\{GUID}` 缓存图标 → 开始菜单与桌面 `.lnk` 快捷方式图标（覆盖微信/QQ/Chrome/Edge/Electron/Steam/WPS 等）→ 安装目录深度 2 层子目录扫描 → `App Paths` 注册表 → 卸载程序图标，并对所有候选源自动顺延尝试直至成功提取。
+
+            ### 核心特性回顾
+            - 同步 Android 端图标与 LiquidGlass 视觉体系；内置 **UnRAR 7.30 正式版 + 7-Zip 26.06 + bit7z 4.1.0 + Zip4j 2.12.0 + 静态 FFmpeg**，开箱即用。
+            - 高速原生 7-Zip 优先引擎、平滑准确进度条与 ETA、系统回收站集成、多文件勾选、复制/解压冲突处理弹窗（重命名/覆盖/跳过）、7z / ZIP（数字分卷 `.zip.001` & 传统 PKWare 分卷 `.z01/.zip`）/ TAR / WIM / GZ / BZ2 / XZ 及小数自定义分卷大小。
+          files: |
+            AngiTQToolbox-Windows-arm64-Portable.zip
+            release-arm64/*.exe
+          generate_release_notes: false
+
+      - name: Upload ARM64 Build Artifacts (Best Effort)
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: AngiTQToolbox-Windows-arm64
+          retention-days: 3
+          path: |
+            AngiTQToolbox-Windows-arm64-Portable.zip
+            release-arm64/*.exe

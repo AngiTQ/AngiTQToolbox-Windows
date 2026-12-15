@@ -466,14 +466,23 @@ object WindowsAppManagerEngine {
             val rel = File(installDir, pathStr)
             if (rel.exists() && rel.isFile) return rel to idx
         }
-        // Program Files <-> Program Files (x86) cross-check
+        // Program Files <-> Program Files (x86) <-> Program Files (Arm) cross-check
         val lower = pathStr.lowercase(Locale.ROOT)
         if (lower.contains("\\program files (x86)\\")) {
-            val alt = File(pathStr.replace("Program Files (x86)", "Program Files", ignoreCase = true))
-            if (alt.exists() && alt.isFile) return alt to idx
+            for (replacement in listOf("Program Files", "Program Files (Arm)")) {
+                val alt = File(pathStr.replace("Program Files (x86)", replacement, ignoreCase = true))
+                if (alt.exists() && alt.isFile) return alt to idx
+            }
+        } else if (lower.contains("\\program files (arm)\\")) {
+            for (replacement in listOf("Program Files", "Program Files (x86)")) {
+                val alt = File(pathStr.replace("Program Files (Arm)", replacement, ignoreCase = true))
+                if (alt.exists() && alt.isFile) return alt to idx
+            }
         } else if (lower.contains("\\program files\\")) {
-            val alt = File(pathStr.replace("Program Files", "Program Files (x86)", ignoreCase = true))
-            if (alt.exists() && alt.isFile) return alt to idx
+            for (replacement in listOf("Program Files (Arm)", "Program Files (x86)")) {
+                val alt = File(pathStr.replace("Program Files", replacement, ignoreCase = true))
+                if (alt.exists() && alt.isFile) return alt to idx
+            }
         }
         return null
     }

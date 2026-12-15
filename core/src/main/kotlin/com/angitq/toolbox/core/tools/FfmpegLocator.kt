@@ -17,6 +17,10 @@ data class FfmpegStatus(
  */
 object FfmpegLocator {
     private val isWindows: Boolean = System.getProperty("os.name", "").lowercase().contains("win")
+    private val isArm64: Boolean = System.getProperty("os.arch", "").lowercase().let {
+        it.contains("aarch64") || it.contains("arm64")
+    }
+    private val windowsArchFolder: String = if (isArm64) "windows-arm64" else "windows-x64"
     private val ffmpegExe: String = if (isWindows) "ffmpeg.exe" else "ffmpeg"
     private val ffprobeExe: String = if (isWindows) "ffprobe.exe" else "ffprobe"
 
@@ -37,8 +41,9 @@ object FfmpegLocator {
             val userDir = File(System.getProperty("user.dir", "."))
             add(File(userDir, exeName))
             add(File(userDir, "bin/$exeName"))
-            add(File(userDir, "resources/windows-x64/$exeName"))
-            add(File(userDir, "desktop/resources/windows-x64/$exeName"))
+            add(File(userDir, "resources/$windowsArchFolder/$exeName"))
+            add(File(userDir, "desktop/resources/$windowsArchFolder/$exeName"))
+            add(File(userDir, "../desktop/resources/$windowsArchFolder/$exeName"))
             try {
                 val loc = FfmpegLocator::class.java.protectionDomain?.codeSource?.location?.toURI()?.let { File(it) }
                 val baseDir = if (loc?.isFile == true) loc.parentFile else loc
