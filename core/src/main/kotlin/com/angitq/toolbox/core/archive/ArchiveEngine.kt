@@ -18,6 +18,8 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.nio.charset.Charset
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
 import java.util.Locale
 
 data class ZipDiskInfo(
@@ -73,6 +75,84 @@ object ArchiveEngine {
         "xz", "txz", "zst", "tzst", "wim", "cab", "iso", "img", "arj", "lzh", "lha",
         "cpio", "rpm", "deb", "chm", "nsis", "xar", "dmg", "udf", "msi", "jar", "apk", "cbz", "cbr"
     )
+
+    /**
+     * 100% synced with Android FileManagerArchiveDialogs.kt (10 supported compression formats).
+     */
+    val SUPPORTED_COMPRESS_FORMATS = listOf(
+        "zip", "7z", "tar", "tar.gz", "tar.bz2", "tar.xz", "gz", "bz2", "xz", "wim"
+    )
+
+    val STREAM_ONLY_FORMATS = setOf("gz", "bz2", "xz")
+    val COMPOUND_TAR_FORMATS = setOf("tar.gz", "tar.bz2", "tar.xz")
+
+    /**
+     * Returns true when compressing [sourceFiles] into [format] requires a two-stage TAR + stream pipeline.
+     * Matches Android ArchiveTaskManager / FileUtils behavior.
+     */
+    fun isCompoundTarNeeded(format: String, sourceFiles: List<File>): Boolean {
+        val fmt = format.lowercase(Locale.ROOT).trimStart('.')
+        if (fmt in COMPOUND_TAR_FORMATS) return true
+        if (fmt in STREAM_ONLY_FORMATS) {
+            return sourceFiles.size != 1 || sourceFiles.firstOrNull()?.isDirectory == true
+        }
+        return false
+    }
+
+    /**
+     * Resolves the final archive output file name matching Android ArchiveTaskManager rules:
+     * - Single regular file with gz/bz2/xz keeps original extension (e.g. "report.txt" -> "report.txt.gz").
+     * - Multiple files or directory with gz/bz2/xz automatically upgrades to ".tar.gz" / ".tar.bz2" / ".tar.xz".
+     * - All other formats append ".$format" without duplicating an already-present extension.
+     */
+    fun resolveCompressOutputFile(
+        targetDir: File,
+        baseName: String,
+        format: String,
+        sourceFiles: List<File>
+    ): File {
+        val fmt = format.lowercase(Locale.ROOT).trimStart('.')
+        var clean = baseName.trim()
+        val lower = clean.lowercase(Locale.ROOT)
+        if (lower.endsWith(".$fmt")) {
+            clean = clean.substring(0, clean.length - fmt.length - 1)
+        }
+        val finalName = when {
+            fmt in STREAM_ONLY_FORMATS && sourceFiles.size == 1 && sourceFiles[0].isFile -> {
+                val origExt = sourceFiles[0].extension
+                if (origExt.isNotEmpty() && !clean.lowercase(Locale.ROOT).endsWith(".${origExt.lowercase(Locale.ROOT)}")) {
+                    "$clean.$origExt.$fmt"
+                } else {
+                    "$clean.$fmt"
+                }
+            }
+            fmt in STREAM_ONLY_FORMATS -> {
+                if (clean.lowercase(Locale.ROOT).endsWith(".tar")) "$clean.$fmt" else "$clean.tar.$fmt"
+            }
+            fmt in COMPOUND_TAR_FORMATS -> {
+                val stem = if (clean.lowercase(Locale.ROOT).endsWith(".tar")) {
+                    clean.substring(0, clean.length - 4)
+                } else clean
+                "$stem.$fmt"
+            }
+            else -> "$clean.$fmt"
+        }
+        return File(targetDir, finalName)
+    }
+
+    /**
+     * If [fileName] represents a compound TAR archive (.tar.gz/.tgz/.tar.bz2/.tbz/.tbz2/.tar.xz/.txz),
+     * returns the outer stream format ("gz", "bz2", or "xz"); otherwise null.
+     */
+    fun detectCompoundTarOuterFormat(fileName: String): String? {
+        val lower = SplitArchiveNameUtils.normalizeArchiveFileName(fileName).lowercase(Locale.ROOT)
+        return when {
+            lower.endsWith(".tar.gz") || lower.endsWith(".tgz") -> "gz"
+            lower.endsWith(".tar.bz2") || lower.endsWith(".tbz2") || lower.endsWith(".tbz") -> "bz2"
+            lower.endsWith(".tar.xz") || lower.endsWith(".txz") -> "xz"
+            else -> null
+        }
+    }
 
     fun validateFileName(name: String): String? {
         val trimmed = name.trim()
@@ -826,6 +906,51 @@ object ArchiveEngine {
             extractZipWithFallback(file, destDir, password, codePage, onProgress)
             return
         }
+        // Handle compound TAR archives (.tar.gz / .tgz / .tar.bz2 / .tbz2 / .tar.xz / .txz) in 2 stages like Android
+        val compoundOuter = detectCompoundTarOuterFormat(file.name)
+        if (compoundOuter != null && (format == compoundOuter || format.startsWith("tar."))) {
+            val stageDir = File(destDir, ".angitq_tar_stage_${System.nanoTime()}").apply { mkdirs() }
+            try {
+                onProgress?.invoke(0.02f, "阶段 1/2：正在解压外层 ${compoundOuter.uppercase()} 数据流...")
+                extractSingleStreamFile(
+                    file = file,
+                    streamFormat = compoundOuter,
+                    destDir = stageDir,
+                    password = password,
+                    codePage = codePage,
+                    onProgress = { p, msg -> onProgress?.invoke((p * 0.45f).coerceIn(0.01f, 0.45f), msg) }
+                )
+                val innerTar = stageDir.walkTopDown().firstOrNull { it.isFile && it.length() > 0L }
+                    ?: throw IllegalStateException("外层 ${compoundOuter.uppercase()} 解压后未找到内部 TAR 归档")
+                val innerMagic = FileDetector.detectExtension(innerTar)
+                val looksLikeTar = innerMagic == "tar" || innerTar.name.lowercase(Locale.ROOT).endsWith(".tar")
+                if (looksLikeTar && NativeArchiveBridge.isNativeLoaded) {
+                    onProgress?.invoke(0.46f, "阶段 2/2：正在解包内部 TAR 归档...")
+                    val ok = NativeArchiveBridge.decompressNativeWithCodePage(
+                        libPath = NativeArchiveBridge.loadedLibraryPath,
+                        archivePath = innerTar.absolutePath,
+                        destDir = destDir.absolutePath,
+                        password = password,
+                        formatName = "tar",
+                        codePage = codePage,
+                        onProgress = { p, msg -> onProgress?.invoke((0.46f + p * 0.54f).coerceIn(0.46f, 0.99f), msg) }
+                    )
+                    if (!ok) throw IllegalStateException("内部 TAR 归档解包失败")
+                } else {
+                    // Fallback: outer stream held a regular file rather than a TAR
+                    val outName = innerTar.name.ifBlank { file.nameWithoutExtension }
+                    innerTar.copyTo(File(destDir, outName), overwrite = true)
+                }
+                onProgress?.invoke(1f, "解压完成")
+            } finally {
+                stageDir.deleteRecursively()
+            }
+            return
+        }
+        if (format in STREAM_ONLY_FORMATS) {
+            extractSingleStreamFile(file, format, destDir, password, codePage, onProgress)
+            return
+        }
         if (NativeArchiveBridge.isNativeLoaded) {
             val ok = NativeArchiveBridge.decompressNativeWithCodePage(
                 libPath = NativeArchiveBridge.loadedLibraryPath,
@@ -838,8 +963,98 @@ object ArchiveEngine {
             )
             if (!ok) throw IllegalStateException("原生 7-Zip 引擎解压失败")
         } else {
-            throw IllegalStateException("格式 .$format 需要原生引擎 unrar-jni.dll（当前仅纯 JVM ZIP 引擎可用）")
+            throw IllegalStateException("格式 .$format 需要原生引擎 unrar-jni.dll（当前仅纯 JVM ZIP/GZ 引擎可用）")
         }
+    }
+
+    private fun extractSingleStreamFile(
+        file: File,
+        streamFormat: String,
+        destDir: File,
+        password: String,
+        codePage: Int,
+        onProgress: ((Float, String) -> Unit)?
+    ) {
+        if (NativeArchiveBridge.isNativeLoaded) {
+            val nativeOk = runCatching {
+                NativeArchiveBridge.decompressNativeWithCodePage(
+                    libPath = NativeArchiveBridge.loadedLibraryPath,
+                    archivePath = file.absolutePath,
+                    destDir = destDir.absolutePath,
+                    password = password,
+                    formatName = streamFormat,
+                    codePage = codePage,
+                    onProgress = onProgress
+                )
+            }.getOrElse { err ->
+                if (streamFormat != "gz") throw err
+                false
+            }
+            if (nativeOk) {
+                onProgress?.invoke(1f, "${streamFormat.uppercase()} 解压完成")
+                return
+            }
+        }
+        if (streamFormat == "gz") {
+            val rawName = file.name
+            val outName = when {
+                rawName.lowercase(Locale.ROOT).endsWith(".tgz") -> rawName.dropLast(4) + ".tar"
+                rawName.lowercase(Locale.ROOT).endsWith(".gz") -> rawName.dropLast(3).ifBlank { "extracted" }
+                else -> "${rawName}.out"
+            }
+            val outFile = File(destDir, outName)
+            decompressGzipJvm(file, outFile, onProgress)
+            return
+        }
+        throw IllegalStateException("格式 .$streamFormat 需要原生引擎 unrar-jni.dll")
+    }
+
+    private fun compressGzipJvm(
+        sourceFile: File,
+        destFile: File,
+        onProgress: ((Float, String) -> Unit)?
+    ) {
+        val totalBytes = sourceFile.length().coerceAtLeast(1L)
+        val buf = ByteArray(256 * 1024)
+        var processed = 0L
+        var lastEmit = 0L
+        onProgress?.invoke(0.02f, "正在使用 GZIP 压缩: ${sourceFile.name}")
+        BufferedInputStream(FileInputStream(sourceFile), 256 * 1024).use { ins ->
+            GZIPOutputStream(BufferedOutputStream(FileOutputStream(destFile), 256 * 1024), 65536).use { gzos ->
+                while (true) {
+                    val n = ins.read(buf)
+                    if (n <= 0) break
+                    gzos.write(buf, 0, n)
+                    processed += n
+                    val now = System.currentTimeMillis()
+                    if (now - lastEmit >= 80L) {
+                        lastEmit = now
+                        val ratio = (processed.toDouble() / totalBytes.toDouble()).toFloat().coerceIn(0.02f, 0.98f)
+                        onProgress?.invoke(ratio, "正在 GZIP 压缩: ${sourceFile.name}")
+                    }
+                }
+            }
+        }
+        onProgress?.invoke(1f, "GZIP 压缩完成")
+    }
+
+    private fun decompressGzipJvm(
+        sourceFile: File,
+        destFile: File,
+        onProgress: ((Float, String) -> Unit)?
+    ) {
+        val buf = ByteArray(256 * 1024)
+        onProgress?.invoke(0.05f, "正在使用 GZIP 解压: ${sourceFile.name}")
+        GZIPInputStream(BufferedInputStream(FileInputStream(sourceFile), 256 * 1024), 65536).use { gzis ->
+            BufferedOutputStream(FileOutputStream(destFile), 256 * 1024).use { out ->
+                while (true) {
+                    val n = gzis.read(buf)
+                    if (n <= 0) break
+                    out.write(buf, 0, n)
+                }
+            }
+        }
+        onProgress?.invoke(1f, "GZIP 解压完成")
     }
 
     private fun extractZipWithFallback(
@@ -939,6 +1154,7 @@ object ArchiveEngine {
         solid: Boolean = true,
         volumeSizeBytes: Long = 0L,
         methodAlgo: String = "LZMA2",
+        dictSize: Int = 0,
         zipSplitMode: ZipSplitMode = ZipSplitMode.NUMBERED,
         zipEnginePreference: ZipEnginePreference = ZipEnginePreference.NATIVE,
         zipEncryptionMode: ZipEncryptionMode = ZipEncryptionMode.AES_256,
@@ -1030,22 +1246,156 @@ object ArchiveEngine {
             return
         }
 
+        // Handle compound TAR formats (tar.gz / tar.bz2 / tar.xz) and single-file stream formats (gz / bz2 / xz)
+        // 100% aligned with Android FileUtils.kt two-stage TAR + stream architecture.
+        if (fmt in COMPOUND_TAR_FORMATS || fmt in STREAM_ONLY_FORMATS) {
+            val baseStreamFmt = when (fmt) {
+                "gz", "tar.gz" -> "gz"
+                "bz2", "tar.bz2" -> "bz2"
+                else -> "xz"
+            }
+            val needTarStage = isCompoundTarNeeded(fmt, sourceFiles)
+            val streamLevel = level.coerceIn(1, 9)
+            val parentDir = destFile.parentFile ?: File(".")
+            val tempTar = if (needTarStage) File(parentDir, ".angitq_tmp_${System.nanoTime()}.tar") else null
+            val tempSplitRaw = if (splitEnabled) File(parentDir, ".angitq_split_${System.nanoTime()}.${baseStreamFmt}") else null
+            val streamOutFile = tempSplitRaw ?: destFile
+            try {
+                val fileToCompress: File = if (needTarStage) {
+                    if (!NativeArchiveBridge.isNativeLoaded) {
+                        throw IllegalStateException("打包 .$fmt 需要原生 7-Zip 引擎 unrar-jni.dll 以先创建 TAR 归档")
+                    }
+                    onProgress?.invoke(0.02f, "阶段 1/2：正在打包 TAR 归档（共 ${sourceFiles.size} 项）...")
+                    val tarOk = NativeArchiveBridge.compressNative(
+                        libPath = NativeArchiveBridge.loadedLibraryPath,
+                        sourcePaths = sourceFiles.map { it.absolutePath }.toTypedArray(),
+                        destPath = tempTar!!.absolutePath,
+                        password = "",
+                        level = 0,
+                        dictSize = 0,
+                        solid = false,
+                        formatName = "tar",
+                        volumeSize = 0L,
+                        methodAlgo = "",
+                        onProgress = { p, msg -> onProgress?.invoke((p * 0.40f).coerceIn(0.01f, 0.40f), msg) }
+                    )
+                    if (!tarOk || !tempTar.exists()) {
+                        throw IllegalStateException("原生 TAR 归档阶段失败")
+                    }
+                    tempTar
+                } else {
+                    sourceFiles[0]
+                }
+
+                val stageStart = if (needTarStage) 0.40f else 0.0f
+                val stageSpan = if (splitEnabled) (0.85f - stageStart) else (1.0f - stageStart)
+                val mapProgress: (Float, String) -> Unit = { p, msg ->
+                    val mapped = (stageStart + p.coerceIn(0f, 1f) * stageSpan).coerceIn(0.01f, if (splitEnabled) 0.85f else 0.99f)
+                    onProgress?.invoke(mapped, msg)
+                }
+
+                when (baseStreamFmt) {
+                    "gz" -> {
+                        val nativeDone = if (NativeArchiveBridge.isNativeLoaded) {
+                            runCatching {
+                                NativeArchiveBridge.compressNative(
+                                    libPath = NativeArchiveBridge.loadedLibraryPath,
+                                    sourcePaths = arrayOf(fileToCompress.absolutePath),
+                                    destPath = streamOutFile.absolutePath,
+                                    password = "",
+                                    level = streamLevel,
+                                    dictSize = 0,
+                                    solid = false,
+                                    formatName = "gz",
+                                    volumeSize = 0L,
+                                    methodAlgo = "",
+                                    onProgress = mapProgress
+                                )
+                            }.getOrDefault(false)
+                        } else false
+                        if (!nativeDone || !streamOutFile.exists() || streamOutFile.length() == 0L) {
+                            compressGzipJvm(fileToCompress, streamOutFile, mapProgress)
+                        }
+                    }
+                    "bz2", "xz" -> {
+                        if (!NativeArchiveBridge.isNativeLoaded) {
+                            throw IllegalStateException("压缩 .$fmt 格式需要原生引擎 unrar-jni.dll")
+                        }
+                        val ok = NativeArchiveBridge.compressNative(
+                            libPath = NativeArchiveBridge.loadedLibraryPath,
+                            sourcePaths = arrayOf(fileToCompress.absolutePath),
+                            destPath = streamOutFile.absolutePath,
+                            password = "",
+                            level = streamLevel,
+                            dictSize = 0,
+                            solid = false,
+                            formatName = baseStreamFmt,
+                            volumeSize = 0L,
+                            methodAlgo = if (baseStreamFmt == "xz") "LZMA2" else "",
+                            onProgress = mapProgress
+                        )
+                        if (!ok) throw IllegalStateException("原生 ${baseStreamFmt.uppercase()} 压缩失败")
+                    }
+                }
+
+                if (splitEnabled && tempSplitRaw != null) {
+                    onProgress?.invoke(0.88f, "正在切分连续数字分卷 (.001)...")
+                    splitFileIntoNumberedVolumes(tempSplitRaw, destFile, volumeSizeBytes)
+                }
+                onProgress?.invoke(1f, "${fmt.uppercase()} 压缩完成")
+            } finally {
+                if (tempTar != null && tempTar.exists()) tempTar.delete()
+                if (tempSplitRaw != null && tempSplitRaw.exists()) tempSplitRaw.delete()
+            }
+            return
+        }
+
         if (!NativeArchiveBridge.isNativeLoaded) {
-            throw IllegalStateException("压缩 .$fmt 格式需要原生引擎 unrar-jni.dll（未加载时仅支持 .zip 压缩）")
+            throw IllegalStateException("压缩 .$fmt 格式需要原生引擎 unrar-jni.dll（未加载时仅支持 .zip / 单文件 .gz 压缩）")
+        }
+        val effectiveLevel = when (fmt) {
+            "tar" -> 0
+            else -> level
         }
         val effectiveMethod = when (fmt) {
             "zip" -> if (level <= 0) "Copy" else "Deflate"
             "7z" -> if (level <= 0) "Copy" else methodAlgo
             else -> ""
         }
+        val effectivePassword = if (fmt == "zip" || fmt == "7z") password else ""
+        if (fmt == "wim" && splitEnabled) {
+            val tempWim = File(destFile.parentFile ?: File("."), ".angitq_wim_${System.nanoTime()}.wim")
+            try {
+                val ok = NativeArchiveBridge.compressNative(
+                    libPath = NativeArchiveBridge.loadedLibraryPath,
+                    sourcePaths = sourceFiles.map { it.absolutePath }.toTypedArray(),
+                    destPath = tempWim.absolutePath,
+                    password = "",
+                    level = 0,
+                    dictSize = 0,
+                    solid = false,
+                    formatName = "wim",
+                    volumeSize = 0L,
+                    methodAlgo = "",
+                    onProgress = { p, msg -> onProgress?.invoke((p * 0.85f).coerceIn(0.01f, 0.85f), msg) }
+                )
+                if (!ok || !tempWim.exists()) throw IllegalStateException("原生 WIM 打包失败")
+                onProgress?.invoke(0.88f, "正在切分 WIM 数字分卷 (.wim.001)...")
+                splitFileIntoNumberedVolumes(tempWim, destFile, volumeSizeBytes)
+                onProgress?.invoke(1f, "WIM 分卷打包完成")
+            } finally {
+                if (tempWim.exists()) tempWim.delete()
+            }
+            return
+        }
         val ok = NativeArchiveBridge.compressNative(
             libPath = NativeArchiveBridge.loadedLibraryPath,
             sourcePaths = sourceFiles.map { it.absolutePath }.toTypedArray(),
             destPath = destFile.absolutePath,
-            password = password,
-            level = level,
-            dictSize = 0,
-            solid = solid,
+            password = effectivePassword,
+            level = effectiveLevel,
+            dictSize = if (fmt == "7z") dictSize else 0,
+            solid = if (fmt == "7z") solid else false,
             formatName = fmt,
             volumeSize = if (splitEnabled) volumeSizeBytes else 0L,
             methodAlgo = effectiveMethod,

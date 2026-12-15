@@ -1,4 +1,10 @@
 #include <jni.h>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 #include <string>
 #include <vector>
 #include <memory>
@@ -168,11 +174,49 @@ static jstring safeStringToJstring(JNIEnv *env, const std::string &str) {
     return env->NewStringUTF("");
 }
 
+static std::string normalizeNativeErrorToUtf8(const char* message) {
+    if (!message || !*message) return "Native archive error";
+    std::string raw(message);
+#ifdef _WIN32
+    // Check whether raw is already valid UTF-8; if not, convert from Windows active code page (e.g. GBK/CP936) to UTF-8.
+    int utf8Check = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, raw.c_str(), -1, nullptr, 0);
+    if (utf8Check <= 0) {
+        int wideLen = MultiByteToWideChar(CP_ACP, 0, raw.c_str(), -1, nullptr, 0);
+        if (wideLen > 0) {
+            std::wstring wide(static_cast<size_t>(wideLen), L'\0');
+            if (MultiByteToWideChar(CP_ACP, 0, raw.c_str(), -1, &wide[0], wideLen) > 0) {
+                int outLen = WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), -1, nullptr, 0, nullptr, nullptr);
+                if (outLen > 0) {
+                    std::string utf8(static_cast<size_t>(outLen - 1), '\0');
+                    WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), -1, &utf8[0], outLen, nullptr, nullptr);
+                    return utf8;
+                }
+            }
+        }
+    }
+#endif
+    return raw;
+}
+
 static void throwJavaException(JNIEnv* env, const char* message) {
     jclass exClass = env->FindClass("java/lang/Exception");
-    if (exClass) {
-        env->ThrowNew(exClass, message);
+    if (!exClass) return;
+    std::string utf8Msg = normalizeNativeErrorToUtf8(message);
+    jstring jMsg = safeStringToJstring(env, utf8Msg);
+    jmethodID ctor = env->GetMethodID(exClass, "<init>", "(Ljava/lang/String;)V");
+    if (ctor && jMsg) {
+        jthrowable exObj = static_cast<jthrowable>(env->NewObject(exClass, ctor, jMsg));
+        env->DeleteLocalRef(jMsg);
+        if (exObj) {
+            env->Throw(exObj);
+            env->DeleteLocalRef(exObj);
+            env->DeleteLocalRef(exClass);
+            return;
+        }
     }
+    if (jMsg) env->DeleteLocalRef(jMsg);
+    env->ThrowNew(exClass, utf8Msg.c_str());
+    env->DeleteLocalRef(exClass);
 }
 
 static std::mutex g_libCacheMutex;
@@ -621,8 +665,14 @@ Java_com_angitq_toolbox_core_archive_NativeArchiveBridge_compressNative(
         }
 
         if (format->hasFeature(bit7z::FormatFeatures::CompressionLevel)) {
+            int effectiveLevel = level;
+            const bool isStreamFormat =
+                (format == &bit7z::BitFormat::GZip || format == &bit7z::BitFormat::BZip2 || format == &bit7z::BitFormat::Xz);
+            if (isStreamFormat && effectiveLevel <= 0) {
+                effectiveLevel = 1;
+            }
             bit7z::BitCompressionLevel compLevel = bit7z::BitCompressionLevel::Normal;
-            switch (level) {
+            switch (effectiveLevel) {
                 case 0: compLevel = bit7z::BitCompressionLevel::None; break;
                 case 1: case 2: compLevel = bit7z::BitCompressionLevel::Fastest; break;
                 case 3: case 4: compLevel = bit7z::BitCompressionLevel::Fast; break;

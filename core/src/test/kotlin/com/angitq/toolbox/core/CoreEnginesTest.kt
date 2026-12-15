@@ -508,4 +508,108 @@ class CoreEnginesTest {
         assertTrue(cands2.any { it.first.absolutePath == mainExe.absolutePath })
         assertEquals("samplenote", WindowsAppManagerEngine.normalizeAppName("SampleNote 2.4.1 (64-bit)"))
     }
+
+    @Test
+    fun archiveEngine_alignsAll10AndroidFormatsAndOutputNaming() {
+        assertEquals(
+            listOf("zip", "7z", "tar", "tar.gz", "tar.bz2", "tar.xz", "gz", "bz2", "xz", "wim"),
+            ArchiveEngine.SUPPORTED_COMPRESS_FORMATS
+        )
+        val outDir = tempFolder.newFolder("naming_out")
+        val singleTxt = File(outDir, "report.txt").apply { writeText("hello") }
+        val secondTxt = File(outDir, "extra.txt").apply { writeText("world") }
+        val folder = File(outDir, "sub").apply { mkdirs() }
+
+        // Single regular file keeps original extension for stream formats
+        assertEquals("report.txt.gz", ArchiveEngine.resolveCompressOutputFile(outDir, "report", "gz", listOf(singleTxt)).name)
+        assertEquals("report.txt.bz2", ArchiveEngine.resolveCompressOutputFile(outDir, "report", "bz2", listOf(singleTxt)).name)
+        assertEquals("report.txt.xz", ArchiveEngine.resolveCompressOutputFile(outDir, "report", "xz", listOf(singleTxt)).name)
+
+        // Multiple files or directory auto-upgrades gz/bz2/xz to .tar.gz / .tar.bz2 / .tar.xz
+        assertEquals("bundle.tar.gz", ArchiveEngine.resolveCompressOutputFile(outDir, "bundle", "gz", listOf(singleTxt, secondTxt)).name)
+        assertEquals("sub.tar.bz2", ArchiveEngine.resolveCompressOutputFile(outDir, "sub", "bz2", listOf(folder)).name)
+        assertEquals("sub.tar.xz", ArchiveEngine.resolveCompressOutputFile(outDir, "sub", "xz", listOf(folder)).name)
+
+        // Compound TAR formats never duplicate .tar
+        assertEquals("pkg.tar.gz", ArchiveEngine.resolveCompressOutputFile(outDir, "pkg", "tar.gz", listOf(singleTxt)).name)
+        assertEquals("pkg.tar.gz", ArchiveEngine.resolveCompressOutputFile(outDir, "pkg.tar", "tar.gz", listOf(singleTxt)).name)
+        assertEquals("pkg.tar.bz2", ArchiveEngine.resolveCompressOutputFile(outDir, "pkg", "tar.bz2", listOf(singleTxt)).name)
+        assertEquals("pkg.tar.xz", ArchiveEngine.resolveCompressOutputFile(outDir, "pkg", "tar.xz", listOf(singleTxt)).name)
+        assertEquals("pkg.wim", ArchiveEngine.resolveCompressOutputFile(outDir, "pkg", "wim", listOf(singleTxt)).name)
+    }
+
+    @Test
+    fun archiveEngine_compressAndExtractAll10AndroidFormatsEndToEnd() {
+        val srcRoot = tempFolder.newFolder("all10_src")
+        val singleFile = File(srcRoot, "hello.txt").apply {
+            writeText("AngiTQ Toolbox v2.0.5 native 10-format alignment test content! ".repeat(200))
+        }
+        val nestedDir = File(srcRoot, "docs").apply { mkdirs() }
+        File(nestedDir, "readme.md").apply {
+            writeText("# AngiTQ Windows Desktop\nMulti-file archive verification.\n".repeat(80))
+        }
+        val outDir = tempFolder.newFolder("all10_out")
+
+        // Always test pure-JVM / native-capable single-file gz & zip regardless of host OS
+        val singleGz = ArchiveEngine.resolveCompressOutputFile(outDir, "hello", "gz", listOf(singleFile))
+        ArchiveEngine.compressArchive(listOf(singleFile), singleGz, format = "gz", level = 5)
+        assertTrue("Single-file GZ should exist and be non-empty", singleGz.exists() && singleGz.length() > 20L)
+        val singleGzOut = tempFolder.newFolder("extract_single_gz")
+        ArchiveEngine.extractArchive(singleGz, singleGzOut)
+        val restoredGz = singleGzOut.walkTopDown().firstOrNull { it.isFile }
+        assertNotNull("Extracted single GZ file should exist", restoredGz)
+        assertEquals(singleFile.readText(), restoredGz!!.readText())
+
+        // On Windows CI (both x64 and ARM64), native unrar-jni.dll MUST be loaded and pass ALL 10 formats!
+        if (!NativeArchiveBridge.isNativeLoaded) {
+            return
+        }
+
+        // 1. Direct native GzHandler check (proves GzHandler.cpp is linked and no ClassFactory error occurs!)
+        val directGz = File(outDir, "direct_native.txt.gz")
+        val gzNativeOk = NativeArchiveBridge.compressNative(
+            libPath = NativeArchiveBridge.loadedLibraryPath,
+            sourcePaths = arrayOf(singleFile.absolutePath),
+            destPath = directGz.absolutePath,
+            password = "",
+            level = 5,
+            dictSize = 0,
+            solid = false,
+            formatName = "gz",
+            volumeSize = 0L,
+            methodAlgo = "",
+            onProgress = null
+        )
+        assertTrue("Native GzHandler compressNative must succeed without ClassFactory error", gzNativeOk)
+        assertTrue("Native GZ archive must be non-empty", directGz.exists() && directGz.length() > 20L)
+
+        // 2. Single-file stream formats: gz, bz2, xz
+        for (fmt in listOf("gz", "bz2", "xz")) {
+            val dest = ArchiveEngine.resolveCompressOutputFile(outDir, "single_$fmt", fmt, listOf(singleFile))
+            ArchiveEngine.compressArchive(listOf(singleFile), dest, format = fmt, level = 5)
+            assertTrue("Single-file $fmt should exist", dest.exists() && dest.length() > 20L)
+            val extDir = tempFolder.newFolder("ext_single_$fmt")
+            ArchiveEngine.extractArchive(dest, extDir)
+            val extracted = extDir.walkTopDown().firstOrNull { it.isFile }
+            assertNotNull("Extracted file for single $fmt should exist", extracted)
+            assertEquals("Content mismatch for single $fmt", singleFile.readText(), extracted!!.readText())
+        }
+
+        // 3. Multi-file + directory formats: zip, 7z, tar, tar.gz, tar.bz2, tar.xz, gz (auto tar.gz), bz2 (auto tar.bz2), xz (auto tar.xz), wim
+        val multiSources = listOf(singleFile, nestedDir)
+        for (fmt in ArchiveEngine.SUPPORTED_COMPRESS_FORMATS) {
+            val safeTag = fmt.replace(".", "_")
+            val dest = ArchiveEngine.resolveCompressOutputFile(outDir, "multi_$safeTag", fmt, multiSources)
+            ArchiveEngine.compressArchive(multiSources, dest, format = fmt, level = 5)
+            assertTrue("Multi-file $fmt archive (${dest.name}) should exist", dest.exists() && dest.length() > 20L)
+            val extDir = tempFolder.newFolder("ext_multi_$safeTag")
+            ArchiveEngine.extractArchive(dest, extDir)
+            val restoredHello = extDir.walkTopDown().firstOrNull { it.isFile && it.name == "hello.txt" }
+            val restoredReadme = extDir.walkTopDown().firstOrNull { it.isFile && it.name == "readme.md" }
+            assertNotNull("hello.txt missing after extracting $fmt (${dest.name})", restoredHello)
+            assertNotNull("readme.md missing after extracting $fmt (${dest.name})", restoredReadme)
+            assertEquals("hello.txt mismatch for $fmt", singleFile.readText(), restoredHello!!.readText())
+            assertEquals("readme.md mismatch for $fmt", File(nestedDir, "readme.md").readText(), restoredReadme!!.readText())
+        }
+    }
 }

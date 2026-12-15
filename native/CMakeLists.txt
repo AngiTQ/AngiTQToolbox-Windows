@@ -164,6 +164,7 @@ set(Z7_SOURCES
     ${Z7_SRC_DIR}/7zip/Archive/Common/DummyOutStream.cpp
     ${Z7_SRC_DIR}/7zip/Archive/Common/FindSignature.cpp
     ${Z7_SRC_DIR}/7zip/Archive/LzmaHandler.cpp
+    ${Z7_SRC_DIR}/7zip/Archive/GzHandler.cpp
     ${Z7_SRC_DIR}/7zip/Archive/XzHandler.cpp
     ${Z7_SRC_DIR}/7zip/Archive/Bz2Handler.cpp
     ${Z7_SRC_DIR}/7zip/Archive/SplitHandler.cpp

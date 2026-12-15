@@ -45,6 +45,8 @@ data class CompressRequest(
     val password: String,
     val level: Int,
     val solid: Boolean,
+    val methodAlgo: String = "LZMA2",
+    val dictSize: Int = 0,
     val volumeSizeBytes: Long,
     val zipSplitMode: ZipSplitMode,
     val zipEnginePreference: ZipEnginePreference,
@@ -71,6 +73,8 @@ fun CompressArchiveDialog(
     var format by remember { mutableStateOf("zip") }
     var level by remember { mutableStateOf(5) }
     var solid by remember { mutableStateOf(true) }
+    var sevenZMethod by remember { mutableStateOf("LZMA2") }
+    var sevenZDictSizeMb by remember { mutableStateOf(16) } // 16 MB default like Android
     var zipEngine by remember { mutableStateOf(ZipEnginePreference.NATIVE) }
     var zipEncMode by remember { mutableStateOf(ZipEncryptionMode.AES_256) }
 
@@ -85,8 +89,41 @@ fun CompressArchiveDialog(
     var zipSplitMode by remember { mutableStateOf(ZipSplitMode.NUMBERED) }
     var validationError by remember { mutableStateOf<String?>(null) }
 
-    val formats = listOf("zip", "7z", "tar", "wim", "gz", "bz2", "xz")
+    // 100% aligned with Android FileManagerArchiveDialogs (all 10 formats)
+    val formats = ArchiveEngine.SUPPORTED_COMPRESS_FORMATS
+    val sevenZMethods = listOf("LZMA2", "LZMA", "PPMd", "Copy")
+    val sevenZDictOptions = listOf(
+        0 to "自动",
+        1 to "1 MB",
+        4 to "4 MB",
+        8 to "8 MB",
+        16 to "16 MB",
+        32 to "32 MB",
+        64 to "64 MB",
+        128 to "128 MB"
+    )
     val levels = listOf(0 to "存储", 1 to "极速", 3 to "快速", 5 to "标准", 7 to "最大", 9 to "极限")
+    val streamLevels = listOf(1 to "极速", 3 to "快速", 5 to "标准", 7 to "最大", 9 to "极限")
+    val resolvedPreviewFile = remember(archiveName, format, sourceFiles, defaultDir) {
+        ArchiveEngine.resolveCompressOutputFile(
+            targetDir = defaultDir,
+            baseName = archiveName.trim().ifBlank { defaultBase },
+            format = format,
+            sourceFiles = sourceFiles
+        )
+    }
+    val previewSuffix = remember(resolvedPreviewFile, archiveName, defaultBase) {
+        val base = archiveName.trim().ifBlank { defaultBase }
+        val fullName = resolvedPreviewFile.name
+        if (fullName.startsWith(base, ignoreCase = true) && fullName.length > base.length) {
+            fullName.substring(base.length)
+        } else {
+            ".$format"
+        }
+    }
+    val supportsEncryption = format == "zip" || format == "7z"
+    val supportsLevel = format != "tar" && format != "wim"
+    val autoUpgradesToTar = format in ArchiveEngine.STREAM_ONLY_FORMATS && ArchiveEngine.isCompoundTarNeeded(format, sourceFiles)
     val presets = listOf(
         "10MB" to ("10" to SplitSizeUnit.MB),
         "50MB" to ("50" to SplitSizeUnit.MB),
@@ -126,22 +163,49 @@ fun CompressArchiveDialog(
                 value = archiveName,
                 onValueChange = { archiveName = it; validationError = null },
                 label = { Text("压缩包文件名 (不含扩展名)") },
-                suffix = { Text(".$format", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary) },
+                suffix = { Text(previewSuffix, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary) },
+                supportingText = {
+                    Text(
+                        "输出文件名：${resolvedPreviewFile.name}",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
 
-            // Format selection
+            // Format selection (all 10 Android-aligned formats in 2 clean rows)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("压缩格式", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                    formats.forEach { f ->
-                        FilterChip(
-                            selected = format == f,
-                            onClick = { format = f },
-                            label = { Text(f.uppercase(), fontWeight = if (format == f) FontWeight.Bold else FontWeight.Normal) }
-                        )
+                Text("压缩格式（与 Android 端 10 种格式完全对齐）", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                formats.chunked(5).forEach { rowFormats ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        rowFormats.forEach { f ->
+                            FilterChip(
+                                selected = format == f,
+                                onClick = {
+                                    format = f
+                                    if (f in ArchiveEngine.STREAM_ONLY_FORMATS || f in ArchiveEngine.COMPOUND_TAR_FORMATS) {
+                                        if (level <= 0) level = 5
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        f.uppercase(),
+                                        fontSize = 12.sp,
+                                        fontWeight = if (format == f) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                }
+                            )
+                        }
                     }
+                }
+                if (autoUpgradesToTar) {
+                    Text(
+                        "提示：${format.uppercase()} 为单文件流格式，当前选择了多个文件或文件夹，将自动按 Android 端逻辑打包为 .tar.$format。",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
 
@@ -177,46 +241,92 @@ fun CompressArchiveDialog(
                 }
             }
 
-            // Compression level
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("压缩等级", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                    levels.forEach { (lv, lbl) ->
-                        FilterChip(
-                            selected = level == lv,
-                            onClick = { level = lv },
-                            label = { Text("$lv · $lbl", fontSize = 12.sp) }
-                        )
+            // Compression level (hidden for pure container formats tar / wim)
+            if (supportsLevel) {
+                val activeLevels = if (format in ArchiveEngine.STREAM_ONLY_FORMATS || format in ArchiveEngine.COMPOUND_TAR_FORMATS) {
+                    streamLevels
+                } else levels
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("压缩等级", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        activeLevels.forEach { (lv, lbl) ->
+                            FilterChip(
+                                selected = level == lv,
+                                onClick = { level = lv },
+                                label = { Text("$lv · $lbl", fontSize = 12.sp) }
+                            )
+                        }
                     }
                 }
             }
 
             if (format == "7z") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = solid, onCheckedChange = { solid = it })
-                    Text("启用 7z 固实压缩 (Solid，提高压缩率)", style = MaterialTheme.typography.bodyMedium)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("7Z 高级压缩参数（同步 Android 端）", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("算法：", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            sevenZMethods.forEach { m ->
+                                FilterChip(
+                                    selected = sevenZMethod == m,
+                                    onClick = { sevenZMethod = m },
+                                    label = { Text(m, fontSize = 12.sp) }
+                                )
+                            }
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.horizontalScroll(rememberScrollState())
+                        ) {
+                            Text("字典：", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            sevenZDictOptions.forEach { (mb, lbl) ->
+                                FilterChip(
+                                    selected = sevenZDictSizeMb == mb,
+                                    onClick = { sevenZDictSizeMb = mb },
+                                    label = { Text(lbl, fontSize = 12.sp) }
+                                )
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = solid, onCheckedChange = { solid = it })
+                            Text("启用 7z 固实压缩 (Solid，提高压缩率)", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
                 }
             }
 
-            // Password + Remember toggle
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = { Text("压缩密码 (留空则不加密)") },
-                    singleLine = true,
-                    visualTransformation = if (showPwd) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { showPwd = !showPwd }) {
-                            Icon(if (showPwd) Icons.Default.VisibilityOff else Icons.Default.Visibility, "显隐密码")
-                        }
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { rememberPwd = !rememberPwd }) {
-                    Checkbox(checked = rememberPwd, onCheckedChange = { rememberPwd = it })
-                    Text("记住密码", fontSize = 12.sp)
+            // Password + Remember toggle (ZIP & 7Z only)
+            if (supportsEncryption) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text("压缩密码 (留空则不加密)") },
+                        singleLine = true,
+                        visualTransformation = if (showPwd) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showPwd = !showPwd }) {
+                                Icon(if (showPwd) Icons.Default.VisibilityOff else Icons.Default.Visibility, "显隐密码")
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { rememberPwd = !rememberPwd }) {
+                        Checkbox(checked = rememberPwd, onCheckedChange = { rememberPwd = it })
+                        Text("记住密码", fontSize = 12.sp)
+                    }
                 }
+            } else {
+                Text(
+                    "说明：${format.uppercase()} 格式标准不支持密码加密；如需加密打包请选择 ZIP 或 7Z。",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             // Split Archive Section (100% synced with Android FileManagerArchiveDialogs)
@@ -351,14 +461,16 @@ fun CompressArchiveDialog(
                 } else 0L
 
                 AppSettingsStore.setPasswordMemory(rememberPwd, password)
-                val dest = File(defaultDir, "$clean.$format")
+                val dest = ArchiveEngine.resolveCompressOutputFile(defaultDir, clean, format, sourceFiles)
                 onConfirm(
                     CompressRequest(
                         destFile = dest,
                         format = format,
-                        password = password,
+                        password = if (supportsEncryption) password else "",
                         level = level,
                         solid = solid,
+                        methodAlgo = sevenZMethod,
+                        dictSize = if (format == "7z" && sevenZDictSizeMb > 0) sevenZDictSizeMb * 1024 * 1024 else 0,
                         volumeSizeBytes = volBytes,
                         zipSplitMode = zipSplitMode,
                         zipEnginePreference = zipEngine,
@@ -1090,6 +1202,7 @@ fun SettingsAboutDialog(
                     Text("• 7-Zip / LZMA SDK：${NativeArchiveBridge.get7zVersion()}  |  bit7z：${NativeArchiveBridge.getBit7zVersion()}（高速原生首选引擎）", fontSize = 12.sp)
                     Text("• UnRAR 原生引擎：${NativeArchiveBridge.getUnrarVersion()} (正式版，支持 64位伪装偏移 & 128MB 扫描)", fontSize = 12.sp)
                     Text("• Zip4j 引擎：2.12.0（备用兼容引擎 · PKWare .z01/.zip 分卷 & AES 回退）", fontSize = 12.sp)
+                    Text("• 支持压缩格式（对齐 Android 端）：ZIP、7Z、TAR、TAR.GZ、TAR.BZ2、TAR.XZ、GZ、BZ2、XZ、WIM", fontSize = 12.sp)
                     Text(
                         "• FFmpeg 媒体引擎：${if (ffmpegStatus.isAvailable) (if (ffmpegStatus.isBundled) "已内置开箱即用" else "外部可用") else "未检测到"} (${ffmpegStatus.versionLine.take(60)})",
                         fontSize = 12.sp,

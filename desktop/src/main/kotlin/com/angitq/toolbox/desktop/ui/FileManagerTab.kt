@@ -1139,6 +1139,8 @@ fun FileManagerTab(
                         password = req.password,
                         level = req.level,
                         solid = req.solid,
+                        methodAlgo = req.methodAlgo,
+                        dictSize = req.dictSize,
                         volumeSizeBytes = req.volumeSizeBytes,
                         zipSplitMode = req.zipSplitMode,
                         zipEnginePreference = req.zipEnginePreference,
