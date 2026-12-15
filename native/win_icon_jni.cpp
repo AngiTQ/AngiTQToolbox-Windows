@@ -14,6 +14,7 @@
 #include <shellapi.h>
 #include <commctrl.h>
 #include <commoncontrols.h>
+#include <shobjidl.h>
 
 // Explicit IID_IImageList GUID to avoid any SDK lib linkage mismatches across MSVC versions
 static const GUID kIID_IImageList = {
@@ -249,6 +250,118 @@ Java_com_angitq_toolbox_core_archive_NativeArchiveBridge_extractWindowsIconArgbN
     (void)file_path;
     (void)icon_index;
     (void)size;
+    return nullptr;
+#endif
+}
+
+#ifdef _WIN32
+static bool extractHBitmapToPackedArgb(HBITMAP hBitmap, std::vector<jint>& outPacked) {
+    if (!hBitmap) return false;
+    BITMAP bmp{};
+    if (GetObjectW(hBitmap, sizeof(bmp), &bmp) == 0) return false;
+    int w = bmp.bmWidth;
+    int h = bmp.bmHeight < 0 ? -bmp.bmHeight : bmp.bmHeight;
+    if (w <= 0 || h <= 0 || w > 1024 || h > 1024) return false;
+
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h; // top-down DIB
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    HDC screenDc = GetDC(nullptr);
+    if (!screenDc) return false;
+
+    const size_t pixelCount = static_cast<size_t>(w) * static_cast<size_t>(h);
+    std::vector<uint32_t> rawPixels(pixelCount, 0u);
+    int lines = GetDIBits(screenDc, hBitmap, 0, static_cast<UINT>(h), rawPixels.data(), &bmi, DIB_RGB_COLORS);
+    ReleaseDC(nullptr, screenDc);
+    if (lines == 0) return false;
+
+    bool hasAlpha = false;
+    bool hasColor = false;
+    for (size_t i = 0; i < pixelCount; ++i) {
+        if ((rawPixels[i] & 0xFF000000u) != 0) hasAlpha = true;
+        if ((rawPixels[i] & 0x00FFFFFFu) != 0) hasColor = true;
+    }
+    if (!hasAlpha && !hasColor) {
+        return false;
+    }
+
+    outPacked.resize(2 + pixelCount);
+    outPacked[0] = static_cast<jint>(w);
+    outPacked[1] = static_cast<jint>(h);
+    if (!hasAlpha) {
+        for (size_t i = 0; i < pixelCount; ++i) {
+            outPacked[2 + i] = static_cast<jint>(0xFF000000u | (rawPixels[i] & 0x00FFFFFFu));
+        }
+    } else {
+        for (size_t i = 0; i < pixelCount; ++i) {
+            outPacked[2 + i] = static_cast<jint>(rawPixels[i]);
+        }
+    }
+    return true;
+}
+#endif
+
+extern "C"
+JNIEXPORT jintArray JNICALL
+Java_com_angitq_toolbox_core_archive_NativeArchiveBridge_extractWindowsShellThumbnailArgbNative(
+        JNIEnv *env, jobject thiz, jstring file_path, jint max_size) {
+    (void)thiz;
+#ifdef _WIN32
+    if (!file_path) return nullptr;
+    const char* chars = env->GetStringUTFChars(file_path, nullptr);
+    if (!chars) return nullptr;
+    std::string utf8Path(chars);
+    env->ReleaseStringUTFChars(file_path, chars);
+
+    int clampedSize = max_size < 32 ? 32 : (max_size > 512 ? 512 : max_size);
+    std::wstring wPath = utf8ToWstring(utf8Path);
+    if (wPath.empty()) return nullptr;
+
+    ScopedComInit comInit;
+
+    IShellItemImageFactory* pFactory = nullptr;
+    HRESULT hr = SHCreateItemFromParsingName(
+            wPath.c_str(), nullptr, IID_PPV_ARGS(&pFactory));
+    if (FAILED(hr) || !pFactory) {
+        return nullptr;
+    }
+
+    SIZE reqSize{};
+    reqSize.cx = clampedSize;
+    reqSize.cy = clampedSize;
+
+    HBITMAP hBitmap = nullptr;
+    // SIIGBF_THUMBNAILONLY guarantees we only get a real video/media frame thumbnail, never a generic file icon.
+    hr = pFactory->GetImage(reqSize, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK, &hBitmap);
+    if (FAILED(hr) || !hBitmap) {
+        hr = pFactory->GetImage(reqSize, SIIGBF_THUMBNAILONLY, &hBitmap);
+    }
+    pFactory->Release();
+
+    if (FAILED(hr) || !hBitmap) {
+        return nullptr;
+    }
+
+    std::vector<jint> packed;
+    bool ok = extractHBitmapToPackedArgb(hBitmap, packed);
+    DeleteObject(hBitmap);
+    if (!ok || packed.size() <= 2) {
+        return nullptr;
+    }
+
+    jintArray result = env->NewIntArray(static_cast<jsize>(packed.size()));
+    if (!result) return nullptr;
+    env->SetIntArrayRegion(result, 0, static_cast<jsize>(packed.size()), packed.data());
+    return result;
+#else
+    (void)env;
+    (void)file_path;
+    (void)max_size;
     return nullptr;
 #endif
 }

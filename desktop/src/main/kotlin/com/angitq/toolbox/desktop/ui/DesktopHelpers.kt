@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.angitq.toolbox.core.tools.AppSettingsStore
+import com.angitq.toolbox.core.tools.VideoThumbnailEngine
 import java.awt.Desktop
 import java.awt.GraphicsEnvironment
 import java.awt.Toolkit
@@ -91,8 +92,7 @@ object DesktopHelpers {
     fun isImageFile(file: File): Boolean =
         file.isFile && file.extension.lowercase(Locale.ROOT) in setOf("png", "jpg", "jpeg", "bmp", "gif", "webp")
 
-    fun isVideoFile(file: File): Boolean =
-        file.isFile && file.extension.lowercase(Locale.ROOT) in setOf("mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "ts", "m4s", "rmvb")
+    fun isVideoFile(file: File): Boolean = VideoThumbnailEngine.isVideoFile(file)
 
     fun isAudioFile(file: File): Boolean =
         file.isFile && file.extension.lowercase(Locale.ROOT) in setOf("mp3", "flac", "wav", "aac", "m4a", "ogg", "opus", "wma")
@@ -107,35 +107,64 @@ object DesktopHelpers {
         ImageIO.read(file)?.toComposeImageBitmap()
     }.getOrNull()
 
-    fun loadThumbnailBitmap(file: File, maxDim: Int = 144): ImageBitmap? = runCatching {
-        val src = ImageIO.read(file) ?: return@runCatching null
-        val maxSide = maxOf(src.width, src.height)
-        if (maxSide <= maxDim) return@runCatching src.toComposeImageBitmap()
-        val scale = maxDim.toDouble() / maxSide.toDouble()
-        val targetW = (src.width * scale).toInt().coerceAtLeast(1)
-        val targetH = (src.height * scale).toInt().coerceAtLeast(1)
-        var current = src
-        var w = src.width
-        var h = src.height
-        while (w / 2 >= targetW && h / 2 >= targetH) {
-            w = (w / 2).coerceAtLeast(targetW)
-            h = (h / 2).coerceAtLeast(targetH)
-            val tmp = java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB)
-            val g = tmp.createGraphics()
+    private val thumbMemoryCache: MutableMap<String, ImageBitmap> =
+        java.util.Collections.synchronizedMap(
+            object : LinkedHashMap<String, ImageBitmap>(256, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?): Boolean = size > 320
+            }
+        )
+
+    private fun thumbCacheKey(file: File, maxDim: Int): String =
+        "${file.absolutePath}|${file.length()}|${file.lastModified()}|$maxDim"
+
+    fun getCachedThumbnail(file: File, maxDim: Int): ImageBitmap? =
+        thumbMemoryCache[thumbCacheKey(file, maxDim)]
+
+    fun loadThumbnailBitmap(file: File, maxDim: Int = 144): ImageBitmap? {
+        val key = thumbCacheKey(file, maxDim)
+        thumbMemoryCache[key]?.let { return it }
+        val bmp = runCatching {
+            val src = ImageIO.read(file) ?: return@runCatching null
+            val maxSide = maxOf(src.width, src.height)
+            if (maxSide <= maxDim) return@runCatching src.toComposeImageBitmap()
+            val scale = maxDim.toDouble() / maxSide.toDouble()
+            val targetW = (src.width * scale).toInt().coerceAtLeast(1)
+            val targetH = (src.height * scale).toInt().coerceAtLeast(1)
+            var current = src
+            var w = src.width
+            var h = src.height
+            while (w / 2 >= targetW && h / 2 >= targetH) {
+                w = (w / 2).coerceAtLeast(targetW)
+                h = (h / 2).coerceAtLeast(targetH)
+                val tmp = java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+                val g = tmp.createGraphics()
+                g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+                g.setRenderingHint(java.awt.RenderingHints.KEY_RENDERING, java.awt.RenderingHints.VALUE_RENDER_QUALITY)
+                g.drawImage(current, 0, 0, w, h, null)
+                g.dispose()
+                current = tmp
+            }
+            val out = java.awt.image.BufferedImage(targetW, targetH, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+            val g = out.createGraphics()
             g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BICUBIC)
             g.setRenderingHint(java.awt.RenderingHints.KEY_RENDERING, java.awt.RenderingHints.VALUE_RENDER_QUALITY)
-            g.drawImage(current, 0, 0, w, h, null)
+            g.drawImage(current, 0, 0, targetW, targetH, null)
             g.dispose()
-            current = tmp
-        }
-        val out = java.awt.image.BufferedImage(targetW, targetH, java.awt.image.BufferedImage.TYPE_INT_ARGB)
-        val g = out.createGraphics()
-        g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BICUBIC)
-        g.setRenderingHint(java.awt.RenderingHints.KEY_RENDERING, java.awt.RenderingHints.VALUE_RENDER_QUALITY)
-        g.drawImage(current, 0, 0, targetW, targetH, null)
-        g.dispose()
-        out.toComposeImageBitmap()
-    }.getOrNull()
+            out.toComposeImageBitmap()
+        }.getOrNull()
+        if (bmp != null) thumbMemoryCache[key] = bmp
+        return bmp
+    }
+
+    fun loadVideoThumbnailBitmap(file: File, maxDim: Int = 180): ImageBitmap? {
+        val key = thumbCacheKey(file, maxDim)
+        thumbMemoryCache[key]?.let { return it }
+        val bmp = runCatching {
+            VideoThumbnailEngine.extractVideoThumbnail(file, maxDim = maxDim)?.toComposeImageBitmap()
+        }.getOrNull()
+        if (bmp != null) thumbMemoryCache[key] = bmp
+        return bmp
+    }
 
     fun loadImageBitmapFromBytes(bytes: ByteArray): ImageBitmap? = runCatching {
         ImageIO.read(bytes.inputStream())?.toComposeImageBitmap()

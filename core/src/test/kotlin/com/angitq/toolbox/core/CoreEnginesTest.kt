@@ -728,4 +728,51 @@ class CoreEnginesTest {
             AppSettingsStore.setDecompressPasswordMemory(origRemember, origPwd)
         }
     }
+
+    @Test
+    fun videoThumbnailEngine_recognizesFormats_and_extractsCachedThumbnail() {
+        val dir = tempFolder.newFolder("vthumb_test")
+        val mp4 = File(dir, "clip.mp4").apply { writeBytes(byteArrayOf(0, 1, 2, 3)) }
+        val mkv = File(dir, "movie.mkv").apply { writeBytes(byteArrayOf(0, 1, 2, 3)) }
+        val mov = File(dir, "cam.MOV").apply { writeBytes(byteArrayOf(0, 1, 2, 3)) }
+        val txt = File(dir, "notes.txt").apply { writeText("hello") }
+        assertTrue(VideoThumbnailEngine.isVideoFile(mp4))
+        assertTrue(VideoThumbnailEngine.isVideoFile(mkv))
+        assertTrue(VideoThumbnailEngine.isVideoFile(mov))
+        assertFalse(VideoThumbnailEngine.isVideoFile(txt))
+
+        // Corrupt 4-byte dummy video should safely return null without throwing
+        assertNull(VideoThumbnailEngine.extractVideoThumbnail(mp4, maxDim = 180))
+
+        // When FFmpeg is available (always true on Windows x64 & ARM64 CI with bundled ffmpeg.exe),
+        // synthesize a real 2-second MP4 and verify end-to-end thumbnail extraction + disk cache!
+        val ffmpeg = FfmpegLocator.findFfmpeg()
+        if (ffmpeg != null) {
+            val realMp4 = File(dir, "real_sample.mp4")
+            val genProc = ProcessBuilder(
+                ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "testsrc=duration=2:size=320x180:rate=15",
+                "-c:v", "mpeg4", "-q:v", "5", realMp4.absolutePath
+            ).redirectErrorStream(true).start()
+            val exitCode = genProc.waitFor()
+            if (exitCode == 0 && realMp4.exists() && realMp4.length() > 1000L) {
+                val cacheFile = VideoThumbnailEngine.getCacheFile(realMp4)
+                if (cacheFile.exists()) cacheFile.delete()
+                try {
+                    val thumb = VideoThumbnailEngine.extractVideoThumbnail(realMp4, maxDim = 180)
+                    assertNotNull("Video thumbnail should be extracted for valid MP4", thumb)
+                    assertTrue("Thumbnail width should be positive and <= 180", thumb!!.width in 1..180)
+                    assertTrue("Thumbnail height should be positive and <= 180", thumb.height in 1..180)
+                    assertTrue("Disk thumbnail cache file should be written", cacheFile.exists() && cacheFile.length() > 128L)
+
+                    // Second call should hit disk cache immediately
+                    val cachedThumb = VideoThumbnailEngine.extractVideoThumbnail(realMp4, maxDim = 112)
+                    assertNotNull("Cached video thumbnail should load cleanly", cachedThumb)
+                    assertTrue("Scaled cached thumbnail should respect maxDim=112", maxOf(cachedThumb!!.width, cachedThumb.height) <= 112)
+                } finally {
+                    if (cacheFile.exists()) cacheFile.delete()
+                }
+            }
+        }
+    }
 }

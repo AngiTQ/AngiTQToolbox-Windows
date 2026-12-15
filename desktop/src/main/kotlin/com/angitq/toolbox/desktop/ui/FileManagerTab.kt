@@ -1443,10 +1443,28 @@ private fun FileItemContainer(
     val isVideo = remember(file.absolutePath) { DesktopHelpers.isVideoFile(file) }
     val isAudio = remember(file.absolutePath) { DesktopHelpers.isAudioFile(file) }
 
-    val thumb by produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, file.absolutePath, isGrid) {
-        if (isImage && file.length() in 1L..(20L * 1024 * 1024)) {
-            value = withContext(Dispatchers.IO) {
-                DesktopHelpers.loadThumbnailBitmap(file, maxDim = if (isGrid) 144 else 96)
+    val thumbMaxDim = if (isGrid) 180 else 112
+    val initialThumb = remember(file.absolutePath, file.length(), file.lastModified(), thumbMaxDim) {
+        if (isImage || isVideo) DesktopHelpers.getCachedThumbnail(file, thumbMaxDim) else null
+    }
+    val thumb by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+        initialValue = initialThumb,
+        file.absolutePath,
+        file.length(),
+        file.lastModified(),
+        thumbMaxDim
+    ) {
+        if (value != null) return@produceState
+        when {
+            isImage && file.length() in 1L..(30L * 1024 * 1024) -> {
+                value = withContext(Dispatchers.IO) {
+                    DesktopHelpers.loadThumbnailBitmap(file, maxDim = thumbMaxDim)
+                }
+            }
+            isVideo && file.length() > 0L -> {
+                value = withContext(Dispatchers.IO) {
+                    DesktopHelpers.loadVideoThumbnailBitmap(file, maxDim = thumbMaxDim)
+                }
             }
         }
     }
@@ -1495,13 +1513,33 @@ private fun FileItemContainer(
                             when {
                                 file.isDirectory -> ModernFolderIcon(folder = file, folderName = file.name, size = 50.dp)
                                 isArchive -> ArchiveTypeFileIcon(file = file, modifier = Modifier.size(54.dp), iconSize = 30.dp)
-                                thumb != null -> Image(
-                                    bitmap = thumb!!,
-                                    contentDescription = file.name,
-                                    contentScale = ContentScale.Crop,
-                                    filterQuality = FilterQuality.High,
-                                    modifier = Modifier.size(54.dp).clip(RoundedCornerShape(10.dp))
-                                )
+                                thumb != null -> Box(
+                                    modifier = Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Image(
+                                        bitmap = thumb!!,
+                                        contentDescription = file.name,
+                                        contentScale = ContentScale.Crop,
+                                        filterQuality = FilterQuality.High,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    if (isVideo) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(Color.Black.copy(alpha = 0.22f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.PlayCircle,
+                                                contentDescription = "视频缩略图",
+                                                tint = Color.White.copy(alpha = 0.94f),
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
+                                }
                                 else -> FileTypeGlyph(file, isArchive, isImage, isVideo, isAudio, 38.dp)
                             }
                         }
@@ -1582,13 +1620,33 @@ private fun FileItemContainer(
                         when {
                             file.isDirectory -> ModernFolderIcon(folder = file, folderName = file.name, size = 34.dp)
                             isArchive -> ArchiveTypeFileIcon(file = file, modifier = Modifier.size(36.dp), iconSize = 20.dp)
-                            thumb != null -> Image(
-                                bitmap = thumb!!,
-                                contentDescription = file.name,
-                                contentScale = ContentScale.Crop,
-                                filterQuality = FilterQuality.High,
-                                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(8.dp))
-                            )
+                            thumb != null -> Box(
+                                modifier = Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Image(
+                                    bitmap = thumb!!,
+                                    contentDescription = file.name,
+                                    contentScale = ContentScale.Crop,
+                                    filterQuality = FilterQuality.High,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                if (isVideo) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(Color.Black.copy(alpha = 0.24f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.PlayCircle,
+                                            contentDescription = "视频缩略图",
+                                            tint = Color.White.copy(alpha = 0.94f),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
                             else -> FileTypeGlyph(file, isArchive, isImage, isVideo, isAudio, 24.dp)
                         }
                     }

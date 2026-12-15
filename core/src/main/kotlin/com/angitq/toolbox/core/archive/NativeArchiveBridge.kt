@@ -192,4 +192,13 @@ object NativeArchiveBridge {
         iconIndex: Int,
         size: Int
     ): IntArray?
+
+    /**
+     * Extracts a real Windows Shell cached/generated thumbnail (SIIGBF_THUMBNAILONLY) via IShellItemImageFactory.
+     * Returned IntArray layout: [width, height, argb0, argb1, ...] or null if no native thumbnail is available.
+     */
+    external fun extractWindowsShellThumbnailArgbNative(
+        filePath: String,
+        maxSize: Int
+    ): IntArray?
 }

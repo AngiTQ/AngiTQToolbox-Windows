@@ -355,6 +355,9 @@ jobs:
               - 绿色便携版：`AngiTQToolbox-Windows-x64-Portable.zip`
 
             ### v2.0.5 更新重点
+            - **文件管理新增高速视频文件缩略图预览（列表 & 网格双视图同步）**：
+              - 升级为 **双引擎 + 内存/磁盘二级缓存** 视频缩略图方案：优先调用 Windows 原生 Shell 缩略图缓存（`IShellItemImageFactory` + `SIIGBF_THUMBNAILONLY`，毫秒级秒开不拉起子进程），无系统解码器的格式（如 `MKV / FLV / TS / RMVB / WEBM / M4S / HEVC` 等）自动无缝回退至内置原生 `ffmpeg.exe` 关键帧极速抽帧（并发限流 + 超时保护 + 磁盘 JPEG 持久化缓存）。
+              - 列表视图与网格视图同步展示圆角视频缩略图与居中白色播放徽标，一眼区分视频与静态图片，大文件夹流畅滑动零闪烁。
             - **修复独立同名文件夹解压、7z 字典显示遮挡，并同步 Android 端常用提取口令与密码管理**：
               - 修复 `TAR / TAR.GZ / TAR.BZ2 / TAR.XZ / GZ / BZ2 / XZ / WIM` 等格式选择「独立同名文件夹」解压时，因目标路径未剥离非 zip/7z/rar 扩展名而与压缩包文件重名报错 `Could not open the file: The system cannot find the path specified.` 的问题；新增全格式复合后缀剥离与同名文件碰撞自动规避逻辑（如 `report.txt.gz` 同级已有 `report.txt` 时自动解压至 `report/` 文件夹）。
               - 优化「压缩与分卷打包」界面 7Z 字典大小布局，由单行溢出改为 2 行 4 列自适应网格，完整展示 `自动 / 1 MB / 4 MB / 8 MB / 16 MB / 32 MB / 64 MB / 128 MB` 无遮挡。
