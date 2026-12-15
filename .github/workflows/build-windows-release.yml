@@ -294,12 +294,26 @@ jobs:
             Assert-Arm64Pe $found.FullName
           }
 
-          # Verify Skiko Windows ARM64 runtime JAR is bundled
-          $skikoArm64 = Get-ChildItem -Path "$appDir/app" -Filter "*skiko*windows-arm64*.jar" -Recurse
-          if (-not $skikoArm64) {
-            throw "Missing skiko windows-arm64 runtime JAR in bundled app!"
+          # Verify Skiko Windows ARM64 native DLL is bundled (either in skiko-awt-runtime-windows-arm64 or skiko-awt-runtime-all)
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $skikoJars = Get-ChildItem -Path "$appDir/app" -Filter "*skiko*runtime*.jar" -Recurse
+          $foundSkikoArm64Dll = $false
+          foreach ($jar in $skikoJars) {
+            $zip = [System.IO.Compression.ZipFile]::OpenRead($jar.FullName)
+            try {
+              $entry = $zip.Entries | Where-Object { $_.FullName -like "*skiko-windows-arm64.dll" } | Select-Object -First 1
+              if ($entry) {
+                Write-Host "Verified bundled native Skiko ARM64 DLL: $($entry.FullName) ($($entry.Length) bytes) inside $($jar.Name)"
+                $foundSkikoArm64Dll = $true
+                break
+              }
+            } finally {
+              $zip.Dispose()
+            }
           }
-          Write-Host "Verified bundled Skiko ARM64 runtime: $($skikoArm64.Name)"
+          if (-not $foundSkikoArm64Dll) {
+            throw "Missing skiko-windows-arm64.dll inside bundled Skiko runtime JARs: $($skikoJars.Name -join ', ')"
+          }
 
           # Package Portable ARM64 ZIP
           Compress-Archive -Path "$appDir\*" -DestinationPath "AngiTQToolbox-Windows-arm64-Portable.zip" -Force
