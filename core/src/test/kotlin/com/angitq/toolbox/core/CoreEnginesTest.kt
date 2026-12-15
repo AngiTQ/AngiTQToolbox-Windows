@@ -1,6 +1,7 @@
 package com.angitq.toolbox.core
 
 import com.angitq.toolbox.core.archive.ArchiveEngine
+import com.angitq.toolbox.core.archive.NativeArchiveBridge
 import com.angitq.toolbox.core.archive.FileDetector
 import com.angitq.toolbox.core.archive.SplitSizeUnit
 import com.angitq.toolbox.core.archive.ZipSplitMode
