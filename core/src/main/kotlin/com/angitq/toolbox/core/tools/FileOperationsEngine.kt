@@ -136,6 +136,101 @@ object AppSettingsStore {
         saveProps(p)
     }
 
+    // ---- Android-synced Decompress Password Memory & Saved Common Password Book ----
+    private fun encryptPwdEntry(plain: String): String {
+        return try {
+            val key = javax.crypto.spec.SecretKeySpec("ANGITQ_WIN_PWD16".toByteArray(Charsets.UTF_8), "AES")
+            val cipher = javax.crypto.Cipher.getInstance("AES/ECB/PKCS5Padding")
+            cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+            val enc = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+            "ENC:" + java.util.Base64.getEncoder().encodeToString(enc)
+        } catch (_: Throwable) {
+            "B64:" + java.util.Base64.getEncoder().encodeToString(plain.toByteArray(Charsets.UTF_8))
+        }
+    }
+
+    private fun decryptPwdEntry(encoded: String): String {
+        return try {
+            when {
+                encoded.startsWith("ENC:") -> {
+                    val raw = java.util.Base64.getDecoder().decode(encoded.removePrefix("ENC:"))
+                    val key = javax.crypto.spec.SecretKeySpec("ANGITQ_WIN_PWD16".toByteArray(Charsets.UTF_8), "AES")
+                    val cipher = javax.crypto.Cipher.getInstance("AES/ECB/PKCS5Padding")
+                    cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key)
+                    String(cipher.doFinal(raw), Charsets.UTF_8)
+                }
+                encoded.startsWith("B64:") -> {
+                    String(java.util.Base64.getDecoder().decode(encoded.removePrefix("B64:")), Charsets.UTF_8)
+                }
+                else -> encoded
+            }
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    fun isRememberDecompressPassword(): Boolean {
+        val p = loadProps()
+        return if (p.containsKey("decompress_remember_pwd")) {
+            p.getProperty("decompress_remember_pwd", "false").toBoolean()
+        } else {
+            p.getProperty("remember_pwd", "false").toBoolean()
+        }
+    }
+
+    fun getSavedDecompressPassword(): String {
+        val p = loadProps()
+        val enc = p.getProperty("decompress_saved_pwd", "")
+        if (enc.isNotEmpty()) return decryptPwdEntry(enc)
+        return p.getProperty("saved_pwd", "")
+    }
+
+    fun setDecompressPasswordMemory(remember: Boolean, password: String) {
+        val p = loadProps()
+        p.setProperty("decompress_remember_pwd", remember.toString())
+        p.setProperty("decompress_saved_pwd", if (remember && password.isNotEmpty()) encryptPwdEntry(password) else "")
+        saveProps(p)
+    }
+
+    fun getSavedCommonPasswords(): List<String> {
+        val raw = loadProps().getProperty("secure_saved_passwords", "")
+        if (raw.isBlank()) return emptyList()
+        return raw.split("\n")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .map { decryptPwdEntry(it) }
+            .filter { it.isNotEmpty() }
+            .distinct()
+    }
+
+    fun saveCommonPassword(password: String): List<String> {
+        val trimmed = password.trim()
+        if (trimmed.isEmpty()) return getSavedCommonPasswords()
+        val current = getSavedCommonPasswords().toMutableList()
+        current.remove(trimmed)
+        current.add(0, trimmed)
+        val limited = current.take(20)
+        val p = loadProps()
+        p.setProperty("secure_saved_passwords", limited.joinToString("\n") { encryptPwdEntry(it) })
+        saveProps(p)
+        return limited
+    }
+
+    fun deleteCommonPassword(password: String): List<String> {
+        val current = getSavedCommonPasswords().toMutableList()
+        current.remove(password)
+        val p = loadProps()
+        p.setProperty("secure_saved_passwords", current.joinToString("\n") { encryptPwdEntry(it) })
+        saveProps(p)
+        return current
+    }
+
+    fun clearSavedCommonPasswords() {
+        val p = loadProps()
+        p.setProperty("secure_saved_passwords", "")
+        saveProps(p)
+    }
+
     fun getFavorites(): List<String> {
         val raw = loadProps().getProperty("favorites", "")
         return raw.split("|").map { it.trim() }.filter { it.isNotEmpty() && File(it).exists() }

@@ -3,6 +3,7 @@ package com.angitq.toolbox.desktop.ui
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -268,28 +269,41 @@ fun CompressArchiveDialog(
                 ) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("7Z 高级压缩参数（同步 Android 端）", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("算法：", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            sevenZMethods.forEach { m ->
-                                FilterChip(
-                                    selected = sevenZMethod == m,
-                                    onClick = { sevenZMethod = m },
-                                    label = { Text(m, fontSize = 12.sp) }
-                                )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("压缩算法", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Medium)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                sevenZMethods.forEach { m ->
+                                    FilterChip(
+                                        selected = sevenZMethod == m,
+                                        onClick = { sevenZMethod = m },
+                                        label = { Text(m, fontSize = 12.sp, maxLines = 1) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             }
                         }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.horizontalScroll(rememberScrollState())
-                        ) {
-                            Text("字典：", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            sevenZDictOptions.forEach { (mb, lbl) ->
-                                FilterChip(
-                                    selected = sevenZDictSizeMb == mb,
-                                    onClick = { sevenZDictSizeMb = mb },
-                                    label = { Text(lbl, fontSize = 12.sp) }
-                                )
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            val selectedDictLabel = sevenZDictOptions.firstOrNull { it.first == sevenZDictSizeMb }?.second ?: "${sevenZDictSizeMb} MB"
+                            Text(
+                                "字典大小（当前：$selectedDictLabel）",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.Medium
+                            )
+                            sevenZDictOptions.chunked(4).forEach { rowItems ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    rowItems.forEach { (mb, lbl) ->
+                                        FilterChip(
+                                            selected = sevenZDictSizeMb == mb,
+                                            onClick = { sevenZDictSizeMb = mb },
+                                            label = { Text(lbl, fontSize = 12.sp, maxLines = 1) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    repeat(4 - rowItems.size) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
                             }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -461,6 +475,9 @@ fun CompressArchiveDialog(
                 } else 0L
 
                 AppSettingsStore.setPasswordMemory(rememberPwd, password)
+                if (rememberPwd && supportsEncryption && password.isNotBlank()) {
+                    AppSettingsStore.saveCommonPassword(password)
+                }
                 val dest = ArchiveEngine.resolveCompressOutputFile(defaultDir, clean, format, sourceFiles)
                 onConfirm(
                     CompressRequest(
@@ -487,7 +504,8 @@ fun CompressArchiveDialog(
 }
 
 /**
- * Full-featured Extract & Archive Preview dialog with binary split diagnosis banner.
+ * Full-featured Extract & Archive Preview dialog with binary split diagnosis banner,
+ * collision-safe subfolder destination resolution, and Android-synced common password presets & manager.
  */
 @Composable
 fun ExtractArchiveDialog(
@@ -496,7 +514,15 @@ fun ExtractArchiveDialog(
     onExtract: (destDir: File, password: String, codePage: Int) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    var password by remember { mutableStateOf(if (AppSettingsStore.isRememberPassword()) AppSettingsStore.getSavedPassword() else "") }
+    var rememberDecompressPwd by remember { mutableStateOf(AppSettingsStore.isRememberDecompressPassword()) }
+    var password by remember {
+        mutableStateOf(if (rememberDecompressPwd) AppSettingsStore.getSavedDecompressPassword() else "")
+    }
+    var saveToCommonList by remember { mutableStateOf(true) }
+    var savedCommonPasswords by remember { mutableStateOf(AppSettingsStore.getSavedCommonPasswords()) }
+    var passwordToDelete by remember { mutableStateOf<String?>(null) }
+    var showPasswordManager by remember { mutableStateOf(false) }
+
     var showPwd by remember { mutableStateOf(false) }
     var codePage by remember { mutableStateOf(0) }
     var destMode by remember { mutableStateOf(1) } // 0 = current dir, 1 = subfolder, 2 = custom
@@ -511,6 +537,13 @@ fun ExtractArchiveDialog(
 
     val codePages = listOf(0 to "自动检测", 65001 to "UTF-8", 936 to "GBK / 简体中文", 950 to "Big5 / 繁体中文", 932 to "Shift-JIS / 日文")
 
+    fun persistPasswordPrefs() {
+        AppSettingsStore.setDecompressPasswordMemory(rememberDecompressPwd, password)
+        if (saveToCommonList && password.isNotBlank()) {
+            savedCommonPasswords = AppSettingsStore.saveCommonPassword(password)
+        }
+    }
+
     LaunchedEffect(archiveFile) {
         withContext(Dispatchers.IO) {
             splitParts = ArchiveEngine.findSplitParts(archiveFile)
@@ -520,6 +553,9 @@ fun ExtractArchiveDialog(
     }
 
     fun loadEntries() {
+        if (password.isNotBlank()) {
+            persistPasswordPrefs()
+        }
         loadingEntries = true
         previewError = null
         scope.launch {
@@ -531,7 +567,7 @@ fun ExtractArchiveDialog(
         }
     }
 
-    BouncyGlassDialog(onDismissRequest = onDismiss, width = 640.dp, maxHeight = 760.dp) {
+    BouncyGlassDialog(onDismissRequest = onDismiss, width = 660.dp, maxHeight = 790.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.Unarchive, null, tint = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.width(10.dp))
@@ -546,7 +582,7 @@ fun ExtractArchiveDialog(
         val resolvedDest = remember(destMode, customDir, archiveFile) {
             when (destMode) {
                 0 -> archiveFile.parentFile ?: customDir
-                1 -> File(archiveFile.parentFile ?: customDir, ArchiveEngine.getBaseCleanName(archiveFile))
+                1 -> ArchiveEngine.resolveExtractSubfolderDir(archiveFile, archiveFile.parentFile ?: customDir)
                 else -> customDir
             }
         }
@@ -584,7 +620,112 @@ fun ExtractArchiveDialog(
             Spacer(Modifier.height(10.dp))
         }
 
-        // Password & CodePage
+        // Android-synced Common Extraction Password Presets & Password Manager
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(
+                            Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            "常用提取口令 (点击一键极速填充)：",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    TextButton(
+                        onClick = { showPasswordManager = true },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.height(30.dp)
+                    ) {
+                        Icon(Icons.Default.VpnKey, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("记住的密码管理 (${savedCommonPasswords.size})", fontSize = 11.sp)
+                    }
+                }
+
+                if (savedCommonPasswords.isNotEmpty()) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(savedCommonPasswords) { pwd ->
+                            val displayPwd = if (pwd.length > 5) pwd.take(2) + "..." + pwd.takeLast(2) else pwd
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (password == pwd) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.9f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (password == pwd) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                )
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clickable { password = pwd }
+                                        .padding(start = 9.dp, end = 5.dp, top = 5.dp, bottom = 5.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Lock,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(12.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = displayPwd,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Icon(
+                                        Icons.Default.Cancel,
+                                        contentDescription = "删除常用口令",
+                                        modifier = Modifier
+                                            .size(15.dp)
+                                            .clip(CircleShape)
+                                            .clickable { passwordToDelete = pwd },
+                                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.78f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        "暂无已保存口令，输入密码解压并勾选「保存至常用密码本」，或点击右侧「记住的密码管理」添加。",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+
+        // Password & Preview Button
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = password,
@@ -605,7 +746,37 @@ fun ExtractArchiveDialog(
                 Text(if (loadingEntries) "读取中..." else "预览目录")
             }
         }
-        Spacer(Modifier.height(8.dp))
+
+        // Android-synced Remember Password + Save to Common Password Book Checkboxes
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { rememberDecompressPwd = !rememberDecompressPwd }.padding(end = 4.dp)
+            ) {
+                Checkbox(
+                    checked = rememberDecompressPwd,
+                    onCheckedChange = { rememberDecompressPwd = it },
+                    modifier = Modifier.size(32.dp)
+                )
+                Text("记住密码", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { saveToCommonList = !saveToCommonList }.padding(end = 4.dp)
+            ) {
+                Checkbox(
+                    checked = saveToCommonList,
+                    onCheckedChange = { saveToCommonList = it },
+                    modifier = Modifier.size(32.dp)
+                )
+                Text("保存至常用密码本", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Spacer(Modifier.height(6.dp))
 
         // Codepage chips
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
@@ -674,12 +845,334 @@ fun ExtractArchiveDialog(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = onDismiss) { Text("取消") }
             Spacer(Modifier.width(10.dp))
-            Button(onClick = { onExtract(resolvedDest, password, codePage) }) {
+            Button(onClick = {
+                persistPasswordPrefs()
+                onExtract(resolvedDest, password, codePage)
+            }) {
                 Icon(Icons.Default.Unarchive, null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("立即解压")
             }
         }
+    }
+
+    // Android-synced confirmation dialog before deleting a common password pill
+    passwordToDelete?.let { pwdToDel ->
+        AlertDialog(
+            onDismissRequest = { passwordToDelete = null },
+            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("确认删除常用口令", fontWeight = FontWeight.Bold) },
+            text = { Text("确定要从本地密码本中永久移除口令 \"$pwdToDel\" 吗？\n删除后将无法点击自动填充。") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        savedCommonPasswords = AppSettingsStore.deleteCommonPassword(pwdToDel)
+                        passwordToDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("确认删除")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { passwordToDelete = null }) {
+                    Text("取消")
+                }
+            }
+        )
+    }
+
+    if (showPasswordManager) {
+        SavedPasswordManagerDialog(
+            onDismiss = { showPasswordManager = false },
+            onSelectPassword = { selected ->
+                password = selected
+                showPasswordManager = false
+            },
+            onChanged = {
+                savedCommonPasswords = AppSettingsStore.getSavedCommonPasswords()
+                rememberDecompressPwd = AppSettingsStore.isRememberDecompressPassword()
+            }
+        )
+    }
+}
+
+/**
+ * Dedicated Android-synced Saved Password Manager dialog for common extraction passwords
+ * and remembered default compression/decompression passwords.
+ */
+@Composable
+fun SavedPasswordManagerDialog(
+    onDismiss: () -> Unit,
+    onSelectPassword: ((String) -> Unit)? = null,
+    onChanged: () -> Unit = {}
+) {
+    var savedList by remember { mutableStateOf(AppSettingsStore.getSavedCommonPasswords()) }
+    var newPwdInput by remember { mutableStateOf("") }
+    var revealPlaintext by remember { mutableStateOf(false) }
+    var pendingDeletePwd by remember { mutableStateOf<String?>(null) }
+    var confirmClearAll by remember { mutableStateOf(false) }
+    var statusTip by remember { mutableStateOf<String?>(null) }
+
+    var hasDecompressDefault by remember {
+        mutableStateOf(AppSettingsStore.isRememberDecompressPassword() && AppSettingsStore.getSavedDecompressPassword().isNotEmpty())
+    }
+    var hasCompressDefault by remember {
+        mutableStateOf(AppSettingsStore.isRememberPassword() && AppSettingsStore.getSavedPassword().isNotEmpty())
+    }
+
+    BouncyGlassDialog(onDismissRequest = onDismiss, width = 560.dp, maxHeight = 680.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.VpnKey, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("记住的密码管理", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(
+                    "常用提取口令本（共 ${savedList.size} / 20 条 · AES 加密本地存储）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(onClick = { revealPlaintext = !revealPlaintext }) {
+                Icon(
+                    if (revealPlaintext) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                    contentDescription = if (revealPlaintext) "隐藏明文" else "显示明文"
+                )
+            }
+            IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, "关闭") }
+        }
+        Spacer(Modifier.height(10.dp))
+
+        // Remembered Default Password Status
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("默认记住的密码状态", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                    val decLabel = if (hasDecompressDefault) {
+                        val p = AppSettingsStore.getSavedDecompressPassword()
+                        if (revealPlaintext) "解压默认：$p" else "解压默认：已记住 (${p.length}位)"
+                    } else "解压默认：未设置"
+                    val cmpLabel = if (hasCompressDefault) {
+                        val p = AppSettingsStore.getSavedPassword()
+                        if (revealPlaintext) "压缩默认：$p" else "压缩默认：已记住 (${p.length}位)"
+                    } else "压缩默认：未设置"
+                    Text("$decLabel  ·  $cmpLabel", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (hasDecompressDefault || hasCompressDefault) {
+                    TextButton(onClick = {
+                        AppSettingsStore.setDecompressPasswordMemory(false, "")
+                        AppSettingsStore.setPasswordMemory(false, "")
+                        hasDecompressDefault = false
+                        hasCompressDefault = false
+                        statusTip = "已清除默认记住的压缩与解压密码"
+                        onChanged()
+                    }) {
+                        Text("清除默认", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+
+        // Quick Add Input
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = newPwdInput,
+                onValueChange = { newPwdInput = it; statusTip = null },
+                label = { Text("添加新的常用提取口令") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            Button(
+                onClick = {
+                    val trimmed = newPwdInput.trim()
+                    if (trimmed.isNotEmpty()) {
+                        savedList = AppSettingsStore.saveCommonPassword(trimmed)
+                        newPwdInput = ""
+                        statusTip = "已添加至常用提取口令本"
+                        onChanged()
+                    }
+                },
+                enabled = newPwdInput.trim().isNotEmpty()
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("添加")
+            }
+        }
+
+        statusTip?.let { tip ->
+            Spacer(Modifier.height(6.dp))
+            Text(tip, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // Saved Passwords List
+        if (savedList.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp, horizontal = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Default.LockOpen, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(28.dp))
+                    Text("常用提取口令本为空", fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                    Text("您可以在上方手动添加常用口令，或在解压界面勾选「保存至常用密码本」自动收录。", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        } else {
+            val listState = rememberLazyListState()
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 320.dp)
+            ) {
+                Box(Modifier.fillMaxWidth()) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxWidth().padding(start = 10.dp, top = 8.dp, bottom = 8.dp, end = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(savedList) { pwd ->
+                            val masked = if (pwd.length > 5) pwd.take(2) + "•••" + pwd.takeLast(2) else "••••"
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (revealPlaintext) pwd else masked,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = 13.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text("${pwd.length} 个字符", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    if (onSelectPassword != null) {
+                                        FilledTonalButton(
+                                            onClick = { onSelectPassword(pwd) },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(30.dp)
+                                        ) {
+                                            Text("一键填入", fontSize = 11.sp)
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            DesktopHelpers.copyToClipboard(pwd)
+                                            statusTip = "已复制该口令到剪贴板"
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(Icons.Default.ContentCopy, contentDescription = "复制口令", modifier = Modifier.size(16.dp))
+                                    }
+                                    IconButton(
+                                        onClick = { pendingDeletePwd = pwd },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(Icons.Default.Delete, contentDescription = "删除口令", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(17.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    LiquidVerticalScrollbar(listState)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (savedList.isNotEmpty()) {
+                TextButton(
+                    onClick = { confirmClearAll = true },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("清空全部")
+                }
+            } else {
+                Spacer(Modifier.width(1.dp))
+            }
+            Button(onClick = onDismiss) {
+                Text("完成")
+            }
+        }
+    }
+
+    pendingDeletePwd?.let { pwdToDel ->
+        AlertDialog(
+            onDismissRequest = { pendingDeletePwd = null },
+            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("确认删除常用口令", fontWeight = FontWeight.Bold) },
+            text = { Text("确定要从本地密码本中永久移除口令 \"$pwdToDel\" 吗？\n删除后将无法点击自动填充。") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        savedList = AppSettingsStore.deleteCommonPassword(pwdToDel)
+                        pendingDeletePwd = null
+                        statusTip = "已删除该常用口令"
+                        onChanged()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("确认删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeletePwd = null }) { Text("取消") }
+            }
+        )
+    }
+
+    if (confirmClearAll) {
+        AlertDialog(
+            onDismissRequest = { confirmClearAll = false },
+            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("清空常用提取口令本", fontWeight = FontWeight.Bold) },
+            text = { Text("确定要清空全部 ${savedList.size} 条已保存的常用提取口令吗？此操作不可撤销。") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        AppSettingsStore.clearSavedCommonPasswords()
+                        savedList = emptyList()
+                        confirmClearAll = false
+                        statusTip = "已清空全部常用提取口令"
+                        onChanged()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("确认清空") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearAll = false }) { Text("取消") }
+            }
+        )
     }
 }
 
@@ -1148,6 +1641,8 @@ fun SettingsAboutDialog(
 ) {
     var customFfmpeg by remember { mutableStateOf(AppSettingsStore.getCustomFfmpegPath()) }
     var ffmpegStatus by remember { mutableStateOf(FfmpegLocator.detectStatus(customFfmpeg.ifBlank { null }, forceRefresh = true)) }
+    var showPasswordManager by remember { mutableStateOf(false) }
+    var savedPasswordCount by remember { mutableStateOf(AppSettingsStore.getSavedCommonPasswords().size) }
 
     BouncyGlassDialog(onDismissRequest = onDismiss, width = 640.dp, maxHeight = 760.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1191,6 +1686,30 @@ fun SettingsAboutDialog(
                         listOf(0 to "跟随 Windows 系统", 1 to "浅色液态玻璃", 2 to "深色 OLED 纯黑").forEach { (m, lbl) ->
                             FilterChip(selected = themeMode == m, onClick = { onThemeModeChange(m) }, label = { Text(lbl) })
                         }
+                    }
+                }
+            }
+
+            // Saved Password Book Management (synced with Android)
+            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f), modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("记住的密码管理（常用提取口令本）", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text(
+                            "当前已安全保存 $savedPasswordCount 条常用提取口令，支持解压界面一键极速填充与集中管理。",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    FilledTonalButton(onClick = { showPasswordManager = true }) {
+                        Icon(Icons.Default.VpnKey, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("管理密码")
                     }
                 }
             }
@@ -1247,5 +1766,12 @@ fun SettingsAboutDialog(
         }
             LiquidVerticalScrollbar(settingsScroll)
         }
+    }
+
+    if (showPasswordManager) {
+        SavedPasswordManagerDialog(
+            onDismiss = { showPasswordManager = false },
+            onChanged = { savedPasswordCount = AppSettingsStore.getSavedCommonPasswords().size }
+        )
     }
 }

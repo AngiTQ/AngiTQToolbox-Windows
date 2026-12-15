@@ -475,9 +475,9 @@ fun FileManagerTab(
     }
 
     fun runQuickExtract(file: File, toSubfolder: Boolean) {
-        val dest = if (toSubfolder) File(file.parentFile ?: currentDir, ArchiveEngine.getBaseCleanName(file))
+        val dest = if (toSubfolder) ArchiveEngine.resolveExtractSubfolderDir(file, file.parentFile ?: currentDir)
         else (file.parentFile ?: currentDir)
-        val pwd = if (AppSettingsStore.isRememberPassword()) AppSettingsStore.getSavedPassword() else ""
+        val pwd = if (AppSettingsStore.isRememberDecompressPassword()) AppSettingsStore.getSavedDecompressPassword() else ""
         initiateExtract(file, dest, pwd, 0, openDialogOnFailure = true)
     }
 

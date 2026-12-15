@@ -313,6 +313,82 @@ object ArchiveEngine {
         }
     }
 
+    private val EXTRACT_STRIP_COMPOUND_EXTS = listOf(
+        ".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst", ".tar.lz4"
+    )
+
+    private val EXTRACT_STRIP_SINGLE_EXTS = setOf(
+        "7z", "7zip", "zip", "zipx", "rar", "rar5",
+        "tar", "gz", "gzip", "tgz", "bz2", "bzip2", "tbz", "tbz2",
+        "xz", "txz", "zst", "zstd", "tzst",
+        "wim", "swm", "esd", "cab", "iso", "img",
+        "arj", "lzh", "lha", "cpio", "rpm", "deb", "chm", "nsis",
+        "xar", "dmg", "udf", "msi", "jar", "apk", "apks", "xapk", "cbz", "cbr"
+    )
+
+    /**
+     * Resolves a clean subfolder name for "独立同名文件夹" extraction across ALL supported archive formats
+     * (including TAR, TAR.GZ, TAR.BZ2, TAR.XZ, GZ, BZ2, XZ, WIM, 7Z, ZIP, RAR, split volumes, etc.).
+     */
+    fun resolveExtractSubfolderName(file: File): String {
+        var name = getBaseCleanName(file).trim()
+        // Pass 1: strip compound TAR suffixes (.tar.gz / .tar.bz2 / .tar.xz / .tar.zst / .tar.lz4)
+        for (compound in EXTRACT_STRIP_COMPOUND_EXTS) {
+            if (name.lowercase(Locale.ROOT).endsWith(compound) && name.length > compound.length) {
+                name = name.substring(0, name.length - compound.length)
+                break
+            }
+        }
+        // Pass 2: strip up to 3 trailing archive extensions (e.g. foo.tar.gz.001 -> foo.tar.gz -> foo.tar -> foo)
+        repeat(3) {
+            val dot = name.lastIndexOf('.')
+            if (dot > 0 && dot < name.length - 1) {
+                val ext = name.substring(dot + 1).lowercase(Locale.ROOT)
+                if (ext in EXTRACT_STRIP_SINGLE_EXTS) {
+                    name = name.substring(0, dot)
+                }
+            }
+        }
+        // Windows forbids directory names ending with '.' or whitespace
+        name = name.trim().trimEnd('.', ' ')
+        if (name.isEmpty() || name.equals(file.name, ignoreCase = true)) {
+            val stem = file.nameWithoutExtension.trim().trimEnd('.', ' ')
+            name = if (stem.isNotEmpty() && !stem.equals(file.name, ignoreCase = true)) stem else "${file.name}_extracted"
+        }
+        return name
+    }
+
+    /**
+     * Resolves the target directory for "独立同名文件夹" extraction, guaranteeing that the resulting
+     * path NEVER collides with the archive file itself or any existing regular file in [parentDir].
+     */
+    fun resolveExtractSubfolderDir(archiveFile: File, parentDir: File = archiveFile.parentFile ?: File(".")): File {
+        val base = resolveExtractSubfolderName(archiveFile)
+        val direct = File(parentDir, base)
+        if (!direct.exists() || direct.isDirectory) {
+            return direct
+        }
+        // Direct candidate collides with an existing regular file (e.g., report.txt already exists next to report.txt.gz)
+        val dot = base.lastIndexOf('.')
+        if (dot > 0) {
+            val stem = base.substring(0, dot).trim().trimEnd('.', ' ')
+            if (stem.isNotEmpty()) {
+                val stemDir = File(parentDir, stem)
+                if (!stemDir.exists() || stemDir.isDirectory) {
+                    return stemDir
+                }
+            }
+        }
+        var suffix = 1
+        while (suffix <= 999) {
+            val altName = if (suffix == 1) "${base}_extracted" else "${base}_extracted ($suffix)"
+            val alt = File(parentDir, altName)
+            if (!alt.exists() || alt.isDirectory) return alt
+            suffix++
+        }
+        return File(parentDir, "${base}_${System.currentTimeMillis()}")
+    }
+
     fun findSplitParts(file: File): List<File> {
         if (file.exists() && file.isFile) {
             val binaryCheck = SplitArchiveBinaryInspector.inspectSingleFile(file)
@@ -724,7 +800,12 @@ object ArchiveEngine {
             extractArchive(archiveFile, destDir, password, codePage, onProgress)
             return MergeStats(movedCount = -1, skippedCount = 0, renamedCount = 0)
         }
-        if (!destDir.exists()) destDir.mkdirs()
+        if (destDir.exists() && destDir.isFile) {
+            throw IllegalStateException("解压目标路径与已有文件同名冲突，无法创建文件夹: ${destDir.absolutePath}")
+        }
+        if (!destDir.exists() && !destDir.mkdirs() && !destDir.isDirectory) {
+            throw IllegalStateException("无法创建解压目标文件夹: ${destDir.absolutePath}")
+        }
         val stageParent = destDir.parentFile?.takeIf { it.exists() && it.canWrite() } ?: destDir
         val stageDir = File(stageParent, ".angitq_extract_stage_${System.currentTimeMillis()}_${System.nanoTime() and 0xFFFF}")
         stageDir.mkdirs()
@@ -752,7 +833,12 @@ object ArchiveEngine {
         onProgress: ((Float, String) -> Unit)? = null
     ) {
         require(archiveFile.exists() && archiveFile.isFile) { "压缩包不存在: ${archiveFile.name}" }
-        if (!destDir.exists()) destDir.mkdirs()
+        if (destDir.exists() && destDir.isFile) {
+            throw IllegalStateException("解压目标路径与已有文件同名冲突，无法创建文件夹: ${destDir.absolutePath}")
+        }
+        if (!destDir.exists() && !destDir.mkdirs() && !destDir.isDirectory) {
+            throw IllegalStateException("无法创建解压目标文件夹: ${destDir.absolutePath}")
+        }
 
         // 1. Check split archive topology
         val parts = findSplitParts(archiveFile)

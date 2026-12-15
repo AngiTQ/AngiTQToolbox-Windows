@@ -355,6 +355,10 @@ jobs:
               - 绿色便携版：`AngiTQToolbox-Windows-x64-Portable.zip`
 
             ### v2.0.5 更新重点
+            - **修复独立同名文件夹解压、7z 字典显示遮挡，并同步 Android 端常用提取口令与密码管理**：
+              - 修复 `TAR / TAR.GZ / TAR.BZ2 / TAR.XZ / GZ / BZ2 / XZ / WIM` 等格式选择「独立同名文件夹」解压时，因目标路径未剥离非 zip/7z/rar 扩展名而与压缩包文件重名报错 `Could not open the file: The system cannot find the path specified.` 的问题；新增全格式复合后缀剥离与同名文件碰撞自动规避逻辑（如 `report.txt.gz` 同级已有 `report.txt` 时自动解压至 `report/` 文件夹）。
+              - 优化「压缩与分卷打包」界面 7Z 字典大小布局，由单行溢出改为 2 行 4 列自适应网格，完整展示 `自动 / 1 MB / 4 MB / 8 MB / 16 MB / 32 MB / 64 MB / 128 MB` 无遮挡。
+              - 解压弹窗与「设置」页完整对齐 Android 端 **「常用提取口令（点击一键极速填充）」** 与 **「记住的密码管理」**：支持加密存储常用口令本（最多 20 条）、一键填充与红叉删除确认、勾选「记住密码」与「保存至常用密码本」，以及集中查看/显隐明文/新增/复制/单条删除/清空管理。
             - **100% 对齐 Android 端 10 种压缩格式并彻底修复 GZ 压缩 ClassFactory 报错**：
               - 完整对齐 Android 端全部 10 种压缩格式：**`ZIP`、`7Z`、`TAR`、`TAR.GZ`、`TAR.BZ2`、`TAR.XZ`、`GZ`、`BZ2`、`XZ`、`WIM`**，并同步 7Z 算法（`LZMA2 / LZMA / PPMd / Copy`）与字典大小配置。
               - 在原生 7-Zip 动态库（`unrar-jni.dll`）中补齐编译并注册 **`GzHandler.cpp`**，彻底修复选择 GZ 压缩时出现 `无法初始化输出存档对象: ClassFactory ...` 的问题；同步修复中文 Windows 下原生 C++ 异常提示编码乱码问题。

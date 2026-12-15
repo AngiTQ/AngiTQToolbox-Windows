@@ -613,4 +613,119 @@ class CoreEnginesTest {
             assertEquals("readme.md mismatch for $fmt", File(nestedDir, "readme.md").readText(), restoredReadme!!.readText())
         }
     }
+
+    @Test
+    fun archiveEngine_resolveExtractSubfolderDir_allFormatsAndCollisions() {
+        val dir = tempFolder.newFolder("subfolder_resolve")
+        val cases = listOf(
+            "demo.tar" to "demo",
+            "demo.tar.gz" to "demo",
+            "demo.tar.bz2" to "demo",
+            "demo.tar.xz" to "demo",
+            "demo.tgz" to "demo",
+            "demo.tbz2" to "demo",
+            "demo.txz" to "demo",
+            "report.txt.gz" to "report.txt",
+            "report.txt.bz2" to "report.txt",
+            "report.txt.xz" to "report.txt",
+            "backup.wim" to "backup",
+            "pack.7z" to "pack",
+            "pack.zip" to "pack",
+            "split.tar.gz.001" to "split"
+        )
+        for ((archiveName, expectedSub) in cases) {
+            val f = File(dir, archiveName).apply { writeBytes(byteArrayOf(1, 2, 3)) }
+            assertEquals("Wrong subfolder name for $archiveName", expectedSub, ArchiveEngine.resolveExtractSubfolderName(f))
+            val resolved = ArchiveEngine.resolveExtractSubfolderDir(f, dir)
+            assertNotEquals("Subfolder must never equal archive file itself for $archiveName", f.absolutePath, resolved.absolutePath)
+            assertFalse("Resolved subfolder must not collide with an existing regular file", resolved.exists() && resolved.isFile)
+        }
+
+        // Collision check: report.txt already exists as a regular file alongside report.txt.gz
+        val existingTxt = File(dir, "report.txt").apply { writeText("original") }
+        val gzArchive = File(dir, "report.txt.gz")
+        val resolvedNoCollision = ArchiveEngine.resolveExtractSubfolderDir(gzArchive, dir)
+        assertNotEquals(existingTxt.absolutePath, resolvedNoCollision.absolutePath)
+        assertEquals("report", resolvedNoCollision.name)
+
+        // If "report" also exists as a regular file, fall back to "report.txt_extracted"
+        File(dir, "report").writeText("collision")
+        val resolvedSecondFallback = ArchiveEngine.resolveExtractSubfolderDir(gzArchive, dir)
+        assertEquals("report.txt_extracted", resolvedSecondFallback.name)
+    }
+
+    @Test
+    fun archiveEngine_extractToSameParentSubfolder_all8PreviouslyFailingFormats() {
+        val srcRoot = tempFolder.newFolder("sub_src")
+        val singleFile = File(srcRoot, "sample.txt").apply {
+            writeText("Subfolder extraction regression check for TAR/GZ/BZ2/XZ/WIM! ".repeat(60))
+        }
+        val nestedDir = File(srcRoot, "notes").apply { mkdirs() }
+        File(nestedDir, "info.txt").writeText("Nested subfolder test payload.")
+
+        // Always verify single-file GZ extracted into same-parent subfolder (reproduces file collision too)
+        val gzWork = tempFolder.newFolder("sub_work_gz_jvm")
+        val gzArchive = ArchiveEngine.resolveCompressOutputFile(gzWork, "sample", "gz", listOf(singleFile))
+        ArchiveEngine.compressArchive(listOf(singleFile), gzArchive, format = "gz", level = 5)
+        // Put original sample.txt right next to sample.txt.gz to verify collision safety!
+        File(gzWork, "sample.txt").writeText("existing sibling file")
+        val gzSub = ArchiveEngine.resolveExtractSubfolderDir(gzArchive, gzWork)
+        assertEquals("sample", gzSub.name)
+        ArchiveEngine.extractArchive(gzArchive, gzSub)
+        val restoredJvmGz = gzSub.walkTopDown().firstOrNull { it.isFile }
+        assertNotNull("Extracted single GZ inside sibling subfolder should exist", restoredJvmGz)
+        assertEquals(singleFile.readText(), restoredJvmGz!!.readText())
+
+        if (!NativeArchiveBridge.isNativeLoaded) {
+            return
+        }
+
+        val formats = listOf("tar", "tar.gz", "tar.bz2", "tar.xz", "gz", "bz2", "xz", "wim")
+        for (fmt in formats) {
+            val tag = fmt.replace(".", "_")
+            val workDir = tempFolder.newFolder("sub_work_$tag")
+            val sources = if (fmt in listOf("gz", "bz2", "xz")) listOf(singleFile) else listOf(singleFile, nestedDir)
+            val archive = ArchiveEngine.resolveCompressOutputFile(workDir, "pkg_$tag", fmt, sources)
+            ArchiveEngine.compressArchive(sources, archive, format = fmt, level = 5)
+            assertTrue("Archive ${archive.name} should exist", archive.exists() && archive.length() > 16L)
+
+            val subDest = ArchiveEngine.resolveExtractSubfolderDir(archive, workDir)
+            assertNotEquals("Subfolder path must differ from archive path for $fmt", archive.absolutePath, subDest.absolutePath)
+            ArchiveEngine.extractArchive(archive, subDest)
+            assertTrue("Subfolder should be created for $fmt", subDest.exists() && subDest.isDirectory)
+            val extractedFile = subDest.walkTopDown().firstOrNull { it.isFile && it.readText() == singleFile.readText() }
+            assertNotNull("Expected extracted file inside ${subDest.absolutePath} for $fmt", extractedFile)
+        }
+    }
+
+    @Test
+    fun appSettingsStore_commonPasswordBookAndMemoryRoundTrip() {
+        val origCommon = AppSettingsStore.getSavedCommonPasswords()
+        val origRemember = AppSettingsStore.isRememberDecompressPassword()
+        val origPwd = AppSettingsStore.getSavedDecompressPassword()
+        try {
+            AppSettingsStore.clearSavedCommonPasswords()
+            assertTrue(AppSettingsStore.getSavedCommonPasswords().isEmpty())
+
+            AppSettingsStore.saveCommonPassword("alpha123")
+            AppSettingsStore.saveCommonPassword("beta456")
+            AppSettingsStore.saveCommonPassword("alpha123") // MRU dedup moves to front
+            assertEquals(listOf("alpha123", "beta456"), AppSettingsStore.getSavedCommonPasswords())
+
+            AppSettingsStore.deleteCommonPassword("alpha123")
+            assertEquals(listOf("beta456"), AppSettingsStore.getSavedCommonPasswords())
+
+            AppSettingsStore.setDecompressPasswordMemory(true, "secret#2026")
+            assertTrue(AppSettingsStore.isRememberDecompressPassword())
+            assertEquals("secret#2026", AppSettingsStore.getSavedDecompressPassword())
+
+            AppSettingsStore.setDecompressPasswordMemory(false, "")
+            assertFalse(AppSettingsStore.isRememberDecompressPassword())
+            assertEquals("", AppSettingsStore.getSavedDecompressPassword())
+        } finally {
+            AppSettingsStore.clearSavedCommonPasswords()
+            origCommon.asReversed().forEach { AppSettingsStore.saveCommonPassword(it) }
+            AppSettingsStore.setDecompressPasswordMemory(origRemember, origPwd)
+        }
+    }
 }
