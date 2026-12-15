@@ -96,8 +96,13 @@ object DesktopTaskManager {
                     _tasks.update { list ->
                         list.map { item ->
                             if (item.id == taskId) {
+                                val smoothProgress = when {
+                                    clamped < 0f -> item.progress
+                                    item.progress >= 0f && clamped < item.progress -> item.progress
+                                    else -> clamped
+                                }
                                 item.copy(
-                                    progress = clamped,
+                                    progress = smoothProgress,
                                     detail = msg.ifBlank { item.detail },
                                     lastUpdateMs = ts
                                 )
@@ -152,7 +157,7 @@ object DesktopTaskManager {
     fun estimateEtaText(progress: Float, elapsedMs: Long): String {
         if (progress < 0f) return "处理中..."
         if (progress >= 0.995f) return "即将完成"
-        if (progress < 0.015f || elapsedMs < 700L) return "正在估算剩余时间..."
+        if (progress < 0.01f || elapsedMs < 500L) return "正在计算剩余时间..."
         val remainingMs = (elapsedMs.toDouble() * (1.0 - progress) / progress).toLong().coerceAtLeast(0L)
         if (remainingMs > 24L * 3600L * 1000L) return "预计剩余 > 24小时"
         return "预计剩余 ${formatDurationCompact(remainingMs)}"

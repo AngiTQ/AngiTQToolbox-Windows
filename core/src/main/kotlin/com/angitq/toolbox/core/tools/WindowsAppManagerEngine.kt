@@ -1,11 +1,16 @@
 package com.angitq.toolbox.core.tools
 
+import com.angitq.toolbox.core.archive.NativeArchiveBridge
 import java.awt.Desktop
+import java.awt.RenderingHints
+import java.awt.image.BufferedImage
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import javax.imageio.ImageIO
+import javax.swing.filechooser.FileSystemView
 
 data class InstalledWindowsApp(
     val displayName: String,
@@ -16,7 +21,8 @@ data class InstalledWindowsApp(
     val installLocation: String,
     val uninstallString: String,
     val quietUninstallString: String,
-    val scope: String
+    val scope: String,
+    val displayIcon: String = ""
 )
 
 object WindowsAppManagerEngine {
@@ -72,7 +78,8 @@ object WindowsAppManagerEngine {
                     ${'$'}u = ([string]${'$'}it.UninstallString) -replace '[\r\n\t]', ' '
                     ${'$'}q = ([string]${'$'}it.QuietUninstallString) -replace '[\r\n\t]', ' '
                     ${'$'}sc = ${'$'}e.Scope
-                    [Console]::Out.WriteLine("${'$'}n`t${'$'}v`t${'$'}p`t${'$'}d`t${'$'}s`t${'$'}l`t${'$'}u`t${'$'}q`t${'$'}sc")
+                    ${'$'}ic = ([string]${'$'}it.DisplayIcon) -replace '[\r\n\t]', ' '
+                    [Console]::Out.WriteLine("${'$'}n`t${'$'}v`t${'$'}p`t${'$'}d`t${'$'}s`t${'$'}l`t${'$'}u`t${'$'}q`t${'$'}sc`t${'$'}ic")
                 }
             }
         """.trimIndent()
@@ -113,7 +120,8 @@ object WindowsAppManagerEngine {
                 installLocation = cols[5].trim().trim('"'),
                 uninstallString = cols[6].trim(),
                 quietUninstallString = cols[7].trim(),
-                scope = SCOPE_MAP[cols[8].trim()] ?: cols[8].trim()
+                scope = SCOPE_MAP[cols[8].trim()] ?: cols[8].trim(),
+                displayIcon = cols.getOrNull(9)?.trim().orEmpty()
             )
         }
     }
@@ -162,7 +170,8 @@ object WindowsAppManagerEngine {
                         installLocation = current["InstallLocation"]?.trim()?.trim('"').orEmpty(),
                         uninstallString = current["UninstallString"]?.trim().orEmpty(),
                         quietUninstallString = current["QuietUninstallString"]?.trim().orEmpty(),
-                        scope = scopeLabel
+                        scope = scopeLabel,
+                        displayIcon = current["DisplayIcon"]?.trim().orEmpty()
                     )
                 )
             }
@@ -232,6 +241,122 @@ object WindowsAppManagerEngine {
             ProcessBuilder("cmd.exe", "/c", "start", "", cmd).start()
             true
         }.getOrDefault(false)
+    }
+
+    private val ENV_VAR_REGEX = Regex("%([^%]+)%")
+    private val GENERIC_UNINSTALLERS = setOf("msiexec.exe", "rundll32.exe", "cmd.exe", "powershell.exe", "wscript.exe", "cscript.exe")
+
+    internal fun expandEnvVars(raw: String): String {
+        if (!raw.contains('%')) return raw
+        return ENV_VAR_REGEX.replace(raw) { m ->
+            val key = m.groupValues[1]
+            System.getenv(key) ?: System.getenv(key.uppercase(Locale.ROOT)) ?: m.value
+        }
+    }
+
+    internal fun parseDisplayIconSpec(raw: String): Pair<String, Int>? {
+        val trimmed = expandEnvVars(raw.trim())
+        if (trimmed.isBlank()) return null
+        if (trimmed.startsWith("\"")) {
+            val endQuote = trimmed.indexOf('"', 1)
+            if (endQuote > 1) {
+                val path = trimmed.substring(1, endQuote).trim()
+                val rest = trimmed.substring(endQuote + 1).trim()
+                val idx = if (rest.startsWith(",")) rest.substring(1).trim().toIntOrNull() ?: 0 else 0
+                return path to idx
+            }
+        }
+        val lastComma = trimmed.lastIndexOf(',')
+        if (lastComma > 0) {
+            val maybeIdx = trimmed.substring(lastComma + 1).trim().toIntOrNull()
+            if (maybeIdx != null) {
+                return trimmed.substring(0, lastComma).trim().trim('"') to maybeIdx
+            }
+        }
+        return trimmed.trim('"') to 0
+    }
+
+    private fun extractExecutableFromCommand(rawCmd: String): File? {
+        val cmd = expandEnvVars(rawCmd.trim())
+        if (cmd.isBlank()) return null
+        val candidate = if (cmd.startsWith("\"")) {
+            cmd.substring(1).substringBefore("\"")
+        } else {
+            val exeIdx = cmd.lowercase(Locale.ROOT).indexOf(".exe")
+            if (exeIdx > 0) cmd.substring(0, exeIdx + 4) else cmd.substringBefore(" ")
+        }.trim()
+        val f = File(candidate)
+        if (!f.exists() || !f.isFile) return null
+        if (f.name.lowercase(Locale.ROOT) in GENERIC_UNINSTALLERS) return null
+        return f
+    }
+
+    /**
+     * Resolves the best Windows icon source file + icon index for an installed application.
+     */
+    fun resolveIconSource(app: InstalledWindowsApp): Pair<File, Int>? {
+        parseDisplayIconSpec(app.displayIcon)?.let { (pathStr, idx) ->
+            val f = File(pathStr)
+            if (f.exists() && f.isFile) return f to idx
+        }
+        val installDir = resolveInstallDirectory(app)
+        if (installDir != null && installDir.isDirectory) {
+            val children = installDir.listFiles().orEmpty()
+            val exes = children.filter { it.isFile && it.extension.equals("exe", ignoreCase = true) }
+            val nameNorm = app.displayName.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9\\u4e00-\\u9fa5]"), "")
+            val preferredExe = exes.firstOrNull { exe ->
+                val n = exe.nameWithoutExtension.lowercase(Locale.ROOT)
+                !n.contains("unins") && !n.contains("setup") && !n.contains("update") &&
+                    (nameNorm.isNotEmpty() && (nameNorm.contains(n) || n.contains(nameNorm.take(6))))
+            } ?: exes.filterNot {
+                val n = it.nameWithoutExtension.lowercase(Locale.ROOT)
+                n.contains("unins") || n.contains("crash") || n.contains("helper")
+            }.maxByOrNull { it.length() }
+            if (preferredExe != null) return preferredExe to 0
+
+            val ico = children.firstOrNull { it.isFile && it.extension.equals("ico", ignoreCase = true) }
+            if (ico != null) return ico to 0
+        }
+        extractExecutableFromCommand(app.uninstallString)?.let { return it to 0 }
+        extractExecutableFromCommand(app.quietUninstallString)?.let { return it to 0 }
+        return null
+    }
+
+    /**
+     * Loads a crisp high-DPI ARGB icon BufferedImage for an installed Windows application.
+     * Priority: direct PNG/JPG -> Native Win32 PrivateExtractIconsW (64x64) -> JDK 21 FileSystemView.getSystemIcon.
+     */
+    fun loadAppIconBufferedImage(app: InstalledWindowsApp, size: Int = 64): BufferedImage? {
+        val (iconFile, iconIndex) = resolveIconSource(app) ?: return null
+        val ext = iconFile.extension.lowercase(Locale.ROOT)
+        if (ext in setOf("png", "jpg", "jpeg", "bmp", "gif")) {
+            return runCatching { ImageIO.read(iconFile) }.getOrNull()
+        }
+        if (isWindows && NativeArchiveBridge.isNativeLoaded) {
+            val pixels = runCatching {
+                NativeArchiveBridge.extractWindowsIconArgbNative(iconFile.absolutePath, iconIndex, size)
+            }.getOrNull()
+            if (pixels != null && pixels.size == size * size) {
+                val img = BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB)
+                img.setRGB(0, 0, size, size, pixels, 0, size)
+                return img
+            }
+        }
+        return runCatching {
+            val fsv = FileSystemView.getFileSystemView()
+            val swingIcon = runCatching { fsv.getSystemIcon(iconFile, size, size) }.getOrNull()
+                ?: fsv.getSystemIcon(iconFile)
+                ?: return null
+            val w = swingIcon.iconWidth.coerceAtLeast(16)
+            val h = swingIcon.iconHeight.coerceAtLeast(16)
+            val img = BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB)
+            val g = img.createGraphics()
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+            swingIcon.paintIcon(null, g, 0, 0)
+            g.dispose()
+            img
+        }.getOrNull()
     }
 
     private fun formatInstallDate(raw: String): String {

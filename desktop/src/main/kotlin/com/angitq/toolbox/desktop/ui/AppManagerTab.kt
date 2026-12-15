@@ -18,8 +18,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import java.util.concurrent.ConcurrentHashMap
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,6 +47,28 @@ private data class PendingApkUnpackRequest(
     val targetDir: File,
     val conflicts: ConflictCheckResult
 )
+
+private object WindowsAppIconCache {
+    private val cache = ConcurrentHashMap<String, ImageBitmap>()
+    private val misses = ConcurrentHashMap.newKeySet<String>()
+
+    fun get(key: String): ImageBitmap? = cache[key]
+    fun isMiss(key: String): Boolean = key in misses
+
+    fun load(key: String, app: InstalledWindowsApp): ImageBitmap? {
+        cache[key]?.let { return it }
+        if (key in misses) return null
+        val bmp = runCatching {
+            WindowsAppManagerEngine.loadAppIconBufferedImage(app, 64)?.toComposeImageBitmap()
+        }.getOrNull()
+        if (bmp != null) {
+            cache[key] = bmp
+        } else {
+            misses.add(key)
+        }
+        return bmp
+    }
+}
 
 @Composable
 fun AppManagerTab(
@@ -304,7 +329,18 @@ fun AppManagerTab(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         items(filteredApps, key = { "${it.scope}|${it.displayName}|${it.version}" }) { app ->
+                            val appKey = "${app.scope}|${app.displayName}|${app.version}|${app.displayIcon}"
                             val installDir = remember(app) { WindowsAppManagerEngine.resolveInstallDirectory(app) }
+                            val appIconBmp by produceState<ImageBitmap?>(
+                                initialValue = WindowsAppIconCache.get(appKey),
+                                key1 = appKey
+                            ) {
+                                if (value == null && !WindowsAppIconCache.isMiss(appKey)) {
+                                    value = withContext(Dispatchers.IO) {
+                                        WindowsAppIconCache.load(appKey, app)
+                                    }
+                                }
+                            }
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f)
@@ -315,11 +351,22 @@ fun AppManagerTab(
                                 ) {
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                                        modifier = Modifier.size(38.dp)
+                                        color = if (appIconBmp != null) Color.Transparent else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                                        modifier = Modifier.size(40.dp)
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Default.Apps, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                                            val ico = appIconBmp
+                                            if (ico != null) {
+                                                Image(
+                                                    bitmap = ico,
+                                                    contentDescription = app.displayName,
+                                                    contentScale = ContentScale.Fit,
+                                                    filterQuality = FilterQuality.High,
+                                                    modifier = Modifier.size(36.dp)
+                                                )
+                                            } else {
+                                                Icon(Icons.Default.Apps, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                                            }
                                         }
                                     }
                                     Spacer(Modifier.width(12.dp))
@@ -467,7 +514,7 @@ fun AppManagerTab(
                             ) {
                                 val ico = apkIcon
                                 if (ico != null) {
-                                    Image(ico, res.appLabel, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(4.dp))
+                                    Image(ico, res.appLabel, contentScale = ContentScale.Fit, filterQuality = FilterQuality.High, modifier = Modifier.fillMaxSize().padding(4.dp))
                                 } else {
                                     Icon(Icons.Default.Android, null, tint = Color(0xFF10B981), modifier = Modifier.size(36.dp))
                                 }

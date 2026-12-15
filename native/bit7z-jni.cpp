@@ -4,6 +4,8 @@
 #include <memory>
 #include <chrono>
 #include <thread>
+#include <mutex>
+#include <algorithm>
 #include <filesystem>
 #include <cmath>
 #include <cctype>
@@ -173,25 +175,179 @@ static void throwJavaException(JNIEnv* env, const char* message) {
     }
 }
 
-static std::unique_ptr<bit7z::Bit7zLibrary> openBit7zLibrary(const std::string& libPathStr) {
+static std::mutex g_libCacheMutex;
+static std::shared_ptr<bit7z::Bit7zLibrary> g_cachedLib;
+static std::string g_cachedLibPath;
+
+static std::shared_ptr<bit7z::Bit7zLibrary> openBit7zLibrary(const std::string& libPathStr) {
+    std::lock_guard<std::mutex> lock(g_libCacheMutex);
+    if (g_cachedLib && (g_cachedLibPath == libPathStr || libPathStr.empty())) {
+        return g_cachedLib;
+    }
+    std::shared_ptr<bit7z::Bit7zLibrary> lib;
     if (!libPathStr.empty()) {
         try {
-            return std::make_unique<bit7z::Bit7zLibrary>(libPathStr);
+            lib = std::make_shared<bit7z::Bit7zLibrary>(libPathStr);
         } catch (...) {}
     }
-    try {
-        return std::make_unique<bit7z::Bit7zLibrary>(DEFAULT_SELF_LIB);
-    } catch (...) {}
-    return std::make_unique<bit7z::Bit7zLibrary>("");
+    if (!lib) {
+        try {
+            lib = std::make_shared<bit7z::Bit7zLibrary>(DEFAULT_SELF_LIB);
+        } catch (...) {}
+    }
+    if (!lib) {
+        lib = std::make_shared<bit7z::Bit7zLibrary>("");
+    }
+#ifdef _WIN32
+    try { lib->useLargePages(); } catch (...) {}
+#endif
+    g_cachedLib = lib;
+    g_cachedLibPath = libPathStr;
+    return lib;
+}
+
+struct Bit7zCallbackState {
+    JavaVM* vm = nullptr;
+    std::shared_ptr<_jobject> globalProgressShared;
+    jclass globalFloatClass = nullptr;
+    jmethodID floatConstructor = nullptr;
+    jmethodID invokeMethod = nullptr;
+    std::string actionName;
+    uint64_t totalSize = 0;
+    uint64_t processedBytes = 0;
+    uint64_t totalItems = 0;
+    uint64_t processedFiles = 0;
+    std::string currentFile;
+    double lastProgress = 0.0;
+    std::chrono::steady_clock::time_point lastUpdateTime{};
+    bool hasEmitted = false;
+    std::mutex mutex;
+};
+
+static double computeBlendedProgress(const Bit7zCallbackState& st) {
+    double byteProg = (st.totalSize > 0)
+        ? (std::min)(1.0, static_cast<double>(st.processedBytes) / static_cast<double>(st.totalSize))
+        : 0.0;
+    double fileProg = (st.totalItems > 0)
+        ? (std::min)(1.0, static_cast<double>(st.processedFiles) / static_cast<double>(st.totalItems))
+        : 0.0;
+
+    double combined = 0.0;
+    if (byteProg > 0.001 && fileProg > 0.001) {
+        // Blend byte progress (70%) and file count progress (30%) for smooth updates across mixed file sizes
+        combined = 0.70 * byteProg + 0.30 * fileProg;
+        if (byteProg > combined) combined = 0.85 * byteProg + 0.15 * fileProg;
+    } else if (byteProg > 0.001) {
+        combined = byteProg;
+    } else if (fileProg > 0.001) {
+        // Crucial for solid archives / many small files before 7-Zip flushes SetCompleted bytes
+        combined = fileProg * 0.96;
+    } else if (st.processedFiles > 0) {
+        combined = 0.02;
+    }
+    if (combined >= 0.995) combined = 0.995;
+    if (combined < st.lastProgress) combined = st.lastProgress;
+    return combined;
+}
+
+static void emitCallbackProgress(
+    const std::shared_ptr<Bit7zCallbackState>& state,
+    double progress,
+    const std::string& customMsg,
+    bool force
+) {
+    if (!state || !state->vm) return;
+
+    std::string msgToSend;
+    double progressToSend = 0.0;
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        double clamped = (std::max)(0.0, (std::min)(1.0, progress));
+        if (clamped < state->lastProgress) clamped = state->lastProgress;
+
+        auto now = std::chrono::steady_clock::now();
+        auto elapsed_ms = state->hasEmitted
+            ? std::chrono::duration_cast<std::chrono::milliseconds>(now - state->lastUpdateTime).count()
+            : 1000LL;
+
+        if (!force && clamped < 1.0) {
+            if (elapsed_ms < 80) return;
+            if (state->hasEmitted && (clamped - state->lastProgress) < 0.002 && elapsed_ms < 220) return;
+        }
+
+        state->lastProgress = clamped;
+        state->lastUpdateTime = now;
+        state->hasEmitted = true;
+        progressToSend = clamped;
+
+        if (!customMsg.empty()) {
+            msgToSend = customMsg;
+        } else {
+            std::string fileTail = state->currentFile;
+            auto slashPos = fileTail.find_last_of("/\\");
+            if (slashPos != std::string::npos && slashPos + 1 < fileTail.size()) {
+                fileTail = fileTail.substr(slashPos + 1);
+            }
+            if (state->totalItems > 0 && state->processedFiles > 0) {
+                uint64_t shownFiles = (std::min)(state->processedFiles, state->totalItems);
+                msgToSend = state->actionName + " (" + std::to_string(shownFiles) + "/" + std::to_string(state->totalItems) + "): " + fileTail;
+            } else if (!fileTail.empty()) {
+                msgToSend = state->actionName + ": " + fileTail;
+            } else {
+                msgToSend = state->actionName + "...";
+            }
+        }
+    }
+
+    JavaVM* cbVm = state->vm;
+    JNIEnv* threadEnv = nullptr;
+    bool attached = false;
+    if (cbVm->GetEnv(reinterpret_cast<void**>(&threadEnv), JNI_VERSION_1_6) == JNI_EDETACHED) {
+        if (cbVm->AttachCurrentThread(reinterpret_cast<void**>(&threadEnv), nullptr) == JNI_OK) {
+            attached = true;
+        }
+    }
+
+    if (threadEnv) {
+        if (threadEnv->ExceptionCheck()) threadEnv->ExceptionClear();
+        jobject progressObj = state->globalProgressShared.get();
+        if (progressObj && state->invokeMethod && state->globalFloatClass && state->floatConstructor) {
+            jobject floatObj = threadEnv->NewObject(state->globalFloatClass, state->floatConstructor, static_cast<float>(progressToSend));
+            if (threadEnv->ExceptionCheck()) { threadEnv->ExceptionClear(); floatObj = nullptr; }
+
+            if (floatObj) {
+                jstring statusMsg = safeStringToJstring(threadEnv, msgToSend);
+                if (threadEnv->ExceptionCheck()) { threadEnv->ExceptionClear(); statusMsg = nullptr; }
+
+                if (statusMsg) {
+                    threadEnv->CallObjectMethod(progressObj, state->invokeMethod, floatObj, statusMsg);
+                    if (threadEnv->ExceptionCheck()) threadEnv->ExceptionClear();
+                    threadEnv->DeleteLocalRef(statusMsg);
+                }
+                threadEnv->DeleteLocalRef(floatObj);
+            }
+        }
+    }
+
+    if (attached) {
+        cbVm->DetachCurrentThread();
+    }
 }
 
 template<typename HandlerType>
-void setupHandlerCallbacks(JNIEnv *env, HandlerType& handler, jobject on_progress, const std::string& actionName) {
-    if (!on_progress) return;
+std::shared_ptr<Bit7zCallbackState> setupHandlerCallbacks(
+    JNIEnv *env,
+    HandlerType& handler,
+    jobject on_progress,
+    const std::string& actionName,
+    uint64_t expectedItems = 0,
+    uint64_t expectedTotalBytes = 0
+) {
+    if (!on_progress) return nullptr;
 
     JavaVM* vm = nullptr;
     env->GetJavaVM(&vm);
-    if (!vm) return;
+    if (!vm) return nullptr;
 
     jobject globalProgress = env->NewGlobalRef(on_progress);
 
@@ -221,93 +377,48 @@ void setupHandlerCallbacks(JNIEnv *env, HandlerType& handler, jobject on_progres
         }
     });
 
-    struct CallbackState {
-        JavaVM* vm;
-        std::shared_ptr<_jobject> globalProgressShared;
-        jclass globalFloatClass;
-        jmethodID floatConstructor;
-        jmethodID invokeMethod;
-        std::string actionName;
-        uint64_t totalSize;
-        std::string currentFile;
-        double lastProgress;
-        std::chrono::steady_clock::time_point lastUpdateTime;
-    };
-
-    auto state = std::make_shared<CallbackState>();
+    auto state = std::make_shared<Bit7zCallbackState>();
     state->vm = vm;
     state->globalProgressShared = globalProgressShared;
     state->globalFloatClass = globalFloatClass;
     state->floatConstructor = floatConstructor;
     state->invokeMethod = invokeMethod;
     state->actionName = actionName;
-    state->totalSize = 0;
-    state->currentFile = "";
-    state->lastProgress = -1.0;
-    state->lastUpdateTime = std::chrono::steady_clock::now();
+    state->totalSize = expectedTotalBytes;
+    state->totalItems = expectedItems;
 
     handler.setTotalCallback([state](uint64_t total) {
-        state->totalSize = total;
+        std::lock_guard<std::mutex> lock(state->mutex);
+        if (total > 0) state->totalSize = total;
     });
 
     handler.setFileCallback([state](const std::string& path) {
-        state->currentFile = path;
+        double p = 0.0;
+        bool firstFile = false;
+        {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            state->currentFile = path;
+            state->processedFiles++;
+            firstFile = (state->processedFiles == 1);
+            p = computeBlendedProgress(*state);
+        }
+        emitCallbackProgress(state, p, "", firstFile);
     });
 
     handler.setProgressCallback([state](uint64_t processed) -> bool {
-        double progress = state->totalSize > 0 ? static_cast<double>(processed) / state->totalSize : 0.0;
-        if (progress > 1.0) progress = 1.0;
-        if (state->lastProgress >= 0.0 && progress < state->lastProgress) {
-            progress = state->lastProgress;
-        }
-        auto now = std::chrono::steady_clock::now();
-        auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - state->lastUpdateTime).count();
-
-        if (progress < 1.0) {
-            if (elapsed_ms < 150) return true;
-            if (state->totalSize > 0 && std::abs(progress - state->lastProgress) < 0.01 && elapsed_ms < 500) {
-                return true;
+        double p = 0.0;
+        {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            if (processed > state->processedBytes) {
+                state->processedBytes = processed;
             }
+            p = computeBlendedProgress(*state);
         }
-        state->lastProgress = progress;
-        state->lastUpdateTime = now;
-
-        JavaVM* cbVm = state->vm;
-        JNIEnv* threadEnv = nullptr;
-        bool attached = false;
-        if (cbVm->GetEnv(reinterpret_cast<void**>(&threadEnv), JNI_VERSION_1_6) == JNI_EDETACHED) {
-            if (cbVm->AttachCurrentThread(reinterpret_cast<void**>(&threadEnv), nullptr) == JNI_OK) {
-                attached = true;
-            }
-        }
-
-        if (threadEnv) {
-            if (threadEnv->ExceptionCheck()) threadEnv->ExceptionClear();
-            jobject progressObj = state->globalProgressShared.get();
-            if (progressObj && state->invokeMethod && state->globalFloatClass && state->floatConstructor) {
-                jobject floatObj = threadEnv->NewObject(state->globalFloatClass, state->floatConstructor, static_cast<float>(progress));
-                if (threadEnv->ExceptionCheck()) { threadEnv->ExceptionClear(); floatObj = nullptr; }
-
-                if (floatObj) {
-                    std::string msg = state->actionName + ": " + state->currentFile;
-                    jstring statusMsg = safeStringToJstring(threadEnv, msg);
-                    if (threadEnv->ExceptionCheck()) { threadEnv->ExceptionClear(); statusMsg = nullptr; }
-
-                    if (statusMsg) {
-                        threadEnv->CallObjectMethod(progressObj, state->invokeMethod, floatObj, statusMsg);
-                        if (threadEnv->ExceptionCheck()) threadEnv->ExceptionClear();
-                        threadEnv->DeleteLocalRef(statusMsg);
-                    }
-                    threadEnv->DeleteLocalRef(floatObj);
-                }
-            }
-        }
-
-        if (attached) {
-            cbVm->DetachCurrentThread();
-        }
+        emitCallbackProgress(state, p, "", false);
         return true;
     });
+
+    return state;
 }
 
 static const bit7z::BitInFormat* resolveBitInFormat(const std::string& fmt) {
@@ -399,14 +510,41 @@ Java_com_angitq_toolbox_core_archive_NativeArchiveBridge_decompressNativeWithCod
         auto lib = openBit7zLibrary(libPathStr);
         const bit7z::BitInFormat* format = resolveBitInFormat(formatNameStr);
 
+        // Fast header-only pre-scan for exact item count and uncompressed byte total
+        // (eliminates 0% stall -> sudden jump on solid archives & archives with thousands of small files)
+        uint64_t expectedItems = 0;
+        uint64_t expectedBytes = 0;
+        try {
+            if (!passwordStr.empty()) {
+                bit7z::BitArchiveReader metaReader{ *lib, archivePathStr, *format, passwordStr };
+                expectedItems = metaReader.filesCount() > 0 ? metaReader.filesCount() : metaReader.itemsCount();
+                expectedBytes = metaReader.size();
+            } else {
+                bit7z::BitArchiveReader metaReader{ *lib, archivePathStr, *format };
+                expectedItems = metaReader.filesCount() > 0 ? metaReader.filesCount() : metaReader.itemsCount();
+                expectedBytes = metaReader.size();
+            }
+        } catch (...) {
+            // Encrypted-header archives or stream formats will fall back to SetTotal/FileCallback seamlessly
+        }
+
         bit7z::BitFileExtractor extractor{ *lib, *format };
         extractor.setOverwriteMode(bit7z::OverwriteMode::Overwrite);
         if (!passwordStr.empty()) {
             extractor.setPassword(passwordStr);
         }
 
-        setupHandlerCallbacks(env, extractor, on_progress, "正在提取");
+        auto cbState = setupHandlerCallbacks(env, extractor, on_progress, "正在极速提取", expectedItems, expectedBytes);
+        if (cbState) {
+            std::string initMsg = expectedItems > 0
+                ? ("高速原生引擎已就绪（共 " + std::to_string(expectedItems) + " 项）...")
+                : "正在初始化高速原生 7-Zip 引擎...";
+            emitCallbackProgress(cbState, 0.01, initMsg, true);
+        }
         extractor.extract(archivePathStr, destDirStr);
+        if (cbState) {
+            emitCallbackProgress(cbState, 1.0, "解压完成", true);
+        }
         return JNI_TRUE;
     } catch (const bit7z::BitException& ex) {
         LOGE("bit7z decompression exception: %s", ex.what());
@@ -521,8 +659,40 @@ Java_com_angitq_toolbox_core_archive_NativeArchiveBridge_compressNative(
             compressor.setVolumeSize(static_cast<uint64_t>(volume_size));
         }
 
-        setupHandlerCallbacks(env, compressor, on_progress, "正在压缩");
+        // Fast input pre-count for smooth compression progress across many small files
+        uint64_t expectedItems = 0;
+        uint64_t expectedBytes = 0;
+        try {
+            for (const auto& pStr : inPaths) {
+                std::error_code ec;
+                std::filesystem::path fp = std::filesystem::u8path(pStr);
+                if (std::filesystem::is_regular_file(fp, ec)) {
+                    expectedItems++;
+                    expectedBytes += static_cast<uint64_t>(std::filesystem::file_size(fp, ec));
+                } else if (std::filesystem::is_directory(fp, ec)) {
+                    for (const auto& entry : std::filesystem::recursive_directory_iterator(
+                            fp, std::filesystem::directory_options::skip_permission_denied, ec)) {
+                        if (entry.is_regular_file(ec)) {
+                            expectedItems++;
+                            expectedBytes += static_cast<uint64_t>(entry.file_size(ec));
+                        }
+                        if (expectedItems >= 200000) break;
+                    }
+                }
+            }
+        } catch (...) {}
+
+        auto cbState = setupHandlerCallbacks(env, compressor, on_progress, "正在多线程压缩", expectedItems, expectedBytes);
+        if (cbState) {
+            std::string initMsg = expectedItems > 0
+                ? ("启动 " + std::to_string(threads) + " 线程高速压缩（共 " + std::to_string(expectedItems) + " 个文件）...")
+                : ("启动 " + std::to_string(threads) + " 线程高速原生压缩...");
+            emitCallbackProgress(cbState, 0.01, initMsg, true);
+        }
         compressor.compress(inPaths, destPathStr);
+        if (cbState) {
+            emitCallbackProgress(cbState, 1.0, "压缩完成", true);
+        }
         return JNI_TRUE;
     } catch (const bit7z::BitException& ex) {
         LOGE("bit7z compression exception: %s", ex.what());

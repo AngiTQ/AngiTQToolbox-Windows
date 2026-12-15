@@ -12,7 +12,7 @@ data class ArchivePreviewEntry(
 
 /**
  * JNI Bridge to the bundled native C++ library (`unrar-jni.dll` on Windows / `libunrar-jni.so` on Linux)
- * containing 7-Zip 26.06 + bit7z 4.1.0 + UnRAR 7.30 beta 2 + LegacyEncoding (GBK/GB18030/Big5).
+ * containing 7-Zip 26.06 + bit7z 4.1.0 + UnRAR 7.30 Final + LegacyEncoding (GBK/GB18030/Big5) + Win32 HiDPI Icon Extractor.
  *
  * Gracefully degrades to pure-JVM engines (Zip4j 2.12.0 + java.util.zip) when the native library
  * is not present (e.g., running JVM unit tests on a Linux host without native build).
@@ -178,4 +178,13 @@ object NativeArchiveBridge {
         startOffset: Long,
         onProgress: ((Float, String) -> Unit)?
     ): Int
+
+    /**
+     * Extracts crisp high-DPI 32-bit ARGB icon pixels (size x size) from Windows .exe/.dll/.ico via Win32 API.
+     */
+    external fun extractWindowsIconArgbNative(
+        filePath: String,
+        iconIndex: Int,
+        size: Int
+    ): IntArray?
 }

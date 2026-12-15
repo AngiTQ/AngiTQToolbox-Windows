@@ -418,4 +418,65 @@ class CoreEnginesTest {
         ArchiveEngine.extractArchiveWithStrategy(zipFile, destDir, conflictStrategy = ConflictStrategy.OVERWRITE)
         assertEquals("archive-version", existingHello.readText())
     }
+
+    @Test
+    fun windowsAppManager_parsesDisplayIconAndSpecs() {
+        val spec1 = WindowsAppManagerEngine.parseDisplayIconSpec("\"C:\\Program Files\\MyApp\\app.exe\",0")
+        assertNotNull(spec1)
+        assertEquals("C:\\Program Files\\MyApp\\app.exe", spec1!!.first)
+        assertEquals(0, spec1.second)
+
+        val spec2 = WindowsAppManagerEngine.parseDisplayIconSpec("C:\\Tools\\demo.exe,-101")
+        assertNotNull(spec2)
+        assertEquals("C:\\Tools\\demo.exe", spec2!!.first)
+        assertEquals(-101, spec2.second)
+
+        val spec3 = WindowsAppManagerEngine.parseDisplayIconSpec("D:\\Icons\\brand.ico")
+        assertNotNull(spec3)
+        assertEquals("D:\\Icons\\brand.ico", spec3!!.first)
+        assertEquals(0, spec3.second)
+
+        val sampleReg = listOf(
+            "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\SampleApp",
+            "    DisplayName    REG_SZ    Sample Windows Tool",
+            "    DisplayVersion    REG_SZ    3.2.1",
+            "    Publisher    REG_SZ    AngiTQ Lab",
+            "    DisplayIcon    REG_SZ    \"C:\\Program Files\\Sample\\sample.exe\",0",
+            "    InstallLocation    REG_SZ    C:\\Program Files\\Sample",
+            ""
+        )
+        val parsed = WindowsAppManagerEngine.parseRegQueryOutput(sampleReg, "本机 (64位)")
+        assertEquals(1, parsed.size)
+        assertEquals("Sample Windows Tool", parsed[0].displayName)
+        assertEquals("\"C:\\Program Files\\Sample\\sample.exe\",0", parsed[0].displayIcon)
+    }
+
+    @Test
+    fun archiveEngine_manySmallFilesProgress_isMonotonicAndComplete() {
+        val workDir = tempFolder.newFolder("many_small_zip")
+        val zipFile = File(workDir, "many_small.zip")
+        ZipOutputStream(zipFile.outputStream()).use { zos ->
+            for (i in 1..40) {
+                zos.putNextEntry(ZipEntry("folder/file_%02d.txt".format(i)))
+                zos.write("Small payload content #$i for smooth progress verification.".toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+            }
+        }
+
+        val destDir = tempFolder.newFolder("many_small_out")
+        val observed = mutableListOf<Float>()
+        val ok = ArchiveEngine.extractArchive(zipFile, destDir) { p, _ ->
+            observed.add(p)
+        }
+        assertTrue("Extraction should succeed", ok)
+        assertEquals(40, File(destDir, "folder").listFiles()?.size ?: 0)
+        assertTrue("Should emit progress updates", observed.isNotEmpty())
+        assertEquals(1.0f, observed.last(), 0.01f)
+        for (i in 1 until observed.size) {
+            assertTrue(
+                "Progress must be monotonic: ${observed[i - 1]} -> ${observed[i]}",
+                observed[i] >= observed[i - 1] - 0.0001f
+            )
+        }
+    }
 }

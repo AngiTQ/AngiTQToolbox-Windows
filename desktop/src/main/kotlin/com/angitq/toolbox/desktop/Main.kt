@@ -14,7 +14,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -88,7 +90,7 @@ fun main() {
 
         Window(
             onCloseRequest = ::exitApplication,
-            title = "AngiTQ工具箱 v2.0.3 — 全功能液态玻璃同步版",
+            title = "AngiTQ工具箱 v2.0.4 — 全功能液态玻璃同步版",
             state = windowState,
             icon = windowIconPainter
         ) {
@@ -96,6 +98,9 @@ fun main() {
 
             LaunchedEffect(window) {
                 window.minimumSize = Dimension(740, 520)
+                if (AppIconResources.windowIconAwtImages.isNotEmpty()) {
+                    window.iconImages = AppIconResources.windowIconAwtImages
+                }
                 DesktopHelpers.installGlobalFileDropTarget(window) { files ->
                     droppedFiles = files
                 }
@@ -212,10 +217,12 @@ private fun AngiTQDesktopApp(
                                 modifier = Modifier.fillMaxSize().padding(vertical = 14.dp, horizontal = 6.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                AppIconResources.avatarBitmap?.let { av ->
+                                (AppIconResources.crispIcon128 ?: AppIconResources.iconBitmap)?.let { av ->
                                     Image(
                                         bitmap = av,
                                         contentDescription = "AngiTQ工具箱",
+                                        contentScale = ContentScale.Crop,
+                                        filterQuality = FilterQuality.High,
                                         modifier = Modifier
                                             .size(46.dp)
                                             .clip(RoundedCornerShape(14.dp))
@@ -230,7 +237,7 @@ private fun AngiTQDesktopApp(
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Text("AngiTQ", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                                Text("v2.0.3", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("v2.0.4", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
                                 Spacer(Modifier.height(20.dp))
 

@@ -44,8 +44,8 @@ enum class ZipSplitMode(val label: String, val desc: String) {
 }
 
 enum class ZipEnginePreference(val label: String) {
-    NATIVE("bit7z 原生引擎 (多核/高性能)"),
-    ZIP4J("Zip4j 引擎 (标准兼容)")
+    NATIVE("高速原生 7-Zip 引擎 (多线程推荐)"),
+    ZIP4J("Zip4j 引擎 (备用兼容)")
 }
 
 enum class ZipEncryptionMode(val label: String) {
@@ -849,7 +849,35 @@ object ArchiveEngine {
         codePage: Int,
         onProgress: ((Float, String) -> Unit)?
     ) {
-        // Prefer Zip4j 2.12.0 (handles UTF-8, GB18030, AES-256, ZipCrypto, ZIP64 cleanly on all platforms)
+        // Priority #1: High-speed Native 7-Zip 26.06 / bit7z C++ engine (optimized for Windows throughput & many small files)
+        if (NativeArchiveBridge.isNativeLoaded) {
+            try {
+                val ok = NativeArchiveBridge.decompressNativeWithCodePage(
+                    libPath = NativeArchiveBridge.loadedLibraryPath,
+                    archivePath = zipFile.absolutePath,
+                    destDir = destDir.absolutePath,
+                    password = password,
+                    formatName = "zip",
+                    codePage = codePage,
+                    onProgress = onProgress
+                )
+                if (ok) {
+                    onProgress?.invoke(1f, "ZIP 解压完成")
+                    return
+                }
+            } catch (nativeErr: Throwable) {
+                val msg = nativeErr.message.orEmpty().lowercase(Locale.ROOT)
+                val isPasswordIssue = msg.contains("wrong password") ||
+                    msg.contains("password") ||
+                    msg.contains("encrypted")
+                if (isPasswordIssue) {
+                    throw IllegalStateException("ZIP 密码错误或需要密码")
+                }
+                // Non-password edge case: gracefully fall back to Zip4j 2.12.0 backup engine
+            }
+        }
+
+        // Priority #2 (Fallback): Pure-JVM Zip4j 2.12.0 engine
         val charset: Charset = when (codePage) {
             936, 54936 -> runCatching { Charset.forName("GB18030") }.getOrDefault(Charsets.UTF_8)
             950 -> runCatching { Charset.forName("Big5") }.getOrDefault(Charsets.UTF_8)
@@ -860,29 +888,27 @@ object ArchiveEngine {
             val zf = if (password.isNotEmpty()) ZipFile(zipFile, password.toCharArray()) else ZipFile(zipFile)
             zf.charset = charset
             val headers = zf.fileHeaders
-            val total = headers.size.coerceAtLeast(1)
+            val totalCount = headers.size.coerceAtLeast(1)
+            val totalBytes = headers.sumOf { it.uncompressedSize.coerceAtLeast(0L) }
+            var doneBytes = 0L
+            var lastEmitMs = 0L
+            onProgress?.invoke(0.01f, "备用引擎 Zip4j 正在提取（共 $totalCount 项）...")
             headers.forEachIndexed { idx, header ->
-                onProgress?.invoke(idx.toFloat() / total, "正在提取: ${header.fileName}")
                 zf.extractFile(header, destDir.absolutePath)
+                doneBytes += header.uncompressedSize.coerceAtLeast(0L)
+                val now = System.currentTimeMillis()
+                if (now - lastEmitMs >= 80L || idx == headers.lastIndex) {
+                    lastEmitMs = now
+                    val fileRatio = (idx + 1).toFloat() / totalCount.toFloat()
+                    val byteRatio = if (totalBytes > 0L) (doneBytes.toDouble() / totalBytes.toDouble()).toFloat() else fileRatio
+                    val p = (0.70f * byteRatio + 0.30f * fileRatio).coerceIn(0.01f, 0.99f)
+                    onProgress?.invoke(p, "正在提取 (${idx + 1}/$totalCount): ${header.fileName}")
+                }
             }
             onProgress?.invoke(1f, "ZIP 解压完成")
-            return
         } catch (e: ZipException) {
             if (e.type == ZipException.Type.WRONG_PASSWORD) {
                 throw IllegalStateException("ZIP 密码错误或需要密码")
-            }
-            // Fallback to native 7-Zip engine if loaded (handles Deflate64 / LZMA / BZip2-in-ZIP)
-            if (NativeArchiveBridge.isNativeLoaded) {
-                NativeArchiveBridge.decompressNativeWithCodePage(
-                    libPath = NativeArchiveBridge.loadedLibraryPath,
-                    archivePath = zipFile.absolutePath,
-                    destDir = destDir.absolutePath,
-                    password = password,
-                    formatName = "zip",
-                    codePage = codePage,
-                    onProgress = onProgress
-                )
-                return
             }
             throw e
         }
@@ -1071,6 +1097,14 @@ object ArchiveEngine {
             return NativeArchiveBridge.listRarEntriesNativeAt(first.absolutePath, password, offset)
         }
         if (fmt == "zip" && parts.size <= 1) {
+            if (NativeArchiveBridge.isNativeLoaded) {
+                val nativeEntries = runCatching {
+                    NativeArchiveBridge.listArchiveEntriesNativeWithCodePage(
+                        NativeArchiveBridge.loadedLibraryPath, first.absolutePath, password, "zip", codePage
+                    )
+                }.getOrNull()
+                if (!nativeEntries.isNullOrEmpty()) return nativeEntries
+            }
             return try {
                 val zf = if (password.isNotEmpty()) ZipFile(first, password.toCharArray()) else ZipFile(first)
                 zf.charset = detectBestZipCharset(first)
@@ -1078,11 +1112,7 @@ object ArchiveEngine {
                     ArchivePreviewEntry(h.fileName, h.uncompressedSize, h.isDirectory)
                 }
             } catch (_: Throwable) {
-                if (NativeArchiveBridge.isNativeLoaded) {
-                    NativeArchiveBridge.listArchiveEntriesNativeWithCodePage(
-                        NativeArchiveBridge.loadedLibraryPath, first.absolutePath, password, "zip", codePage
-                    )
-                } else emptyList()
+                emptyList()
             }
         }
         if (NativeArchiveBridge.isNativeLoaded) {

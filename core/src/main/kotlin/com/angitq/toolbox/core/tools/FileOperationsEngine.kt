@@ -36,7 +36,6 @@ sealed class UndoRecord(val label: String) {
     data class Rename(val oldPath: String, val newPath: String) : UndoRecord("重命名: ${File(newPath).name}")
     data class BatchRename(val pairs: List<CompletedRenamePair>) : UndoRecord("批量重命名 (${pairs.size} 项)")
     data class Move(val pairs: List<Pair<String, String>>) : UndoRecord("移动 (${pairs.size} 项)")
-    data class SoftTrash(val pairs: List<Pair<String, String>>) : UndoRecord("移入内置回收站 (${pairs.size} 项)")
 }
 
 object DesktopUndoManager {
@@ -81,19 +80,7 @@ object DesktopUndoManager {
                 }
                 "已撤销移动，恢复 $n 项"
             }
-            is UndoRecord.SoftTrash -> {
-                var n = 0
-                for ((orig, trashed) in rec.pairs.reversed()) {
-                    val t = File(trashed)
-                    val o = File(orig)
-                    if (t.exists()) {
-                        o.parentFile?.mkdirs()
-                        val target = if (o.exists()) FileOperationsEngine.deduplicateTarget(o) else o
-                        if (runCatching { Files.move(t.toPath(), target.toPath()) }.isSuccess) n++
-                    }
-                }
-                "已从内置回收站还原 $n 项"
-            }
+
         }
     }
 }
@@ -105,7 +92,6 @@ object AppSettingsStore {
         File(appData, "AngiTQToolbox").apply { mkdirs() }
     }
     private val configFile: File get() = File(configDir, "settings.properties")
-    val builtInTrashDir: File get() = File(configDir, "RecycleBin").apply { mkdirs() }
 
     private fun loadProps(): Properties {
         val p = Properties()
@@ -538,9 +524,8 @@ object FileOperationsEngine {
         onProgress: ((Float, String) -> Unit)? = null
     ): Int {
         var count = 0
-        val softTrashed = mutableListOf<Pair<String, String>>()
         val canNativeTrash = !permanent && Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.MOVE_TO_TRASH)
-        val totalUnits = if (permanent) {
+        val totalUnits = if (permanent || !canNativeTrash) {
             files.sumOf { countFilesRecursively(it) }.coerceAtLeast(1)
         } else {
             files.size.coerceAtLeast(1)
@@ -551,40 +536,23 @@ object FileOperationsEngine {
                 doneUnits++
                 continue
             }
-            if (permanent) {
+            if (permanent || !canNativeTrash) {
                 val ok = deleteRecursivelyWithProgress(f) { name ->
                     doneUnits++
-                    onProgress?.invoke((doneUnits.toFloat() / totalUnits).coerceIn(0f, 0.99f), "正在彻底删除：$name")
+                    onProgress?.invoke((doneUnits.toFloat() / totalUnits).coerceIn(0f, 0.99f), "正在删除：$name")
                 }
                 if (ok) count++
             } else {
-                onProgress?.invoke((doneUnits.toFloat() / totalUnits).coerceIn(0f, 0.99f), "正在移至回收站：${f.name}")
-                val trashedNative = if (canNativeTrash) runCatching { Desktop.getDesktop().moveToTrash(f) }.getOrDefault(false) else false
+                onProgress?.invoke((doneUnits.toFloat() / totalUnits).coerceIn(0f, 0.99f), "正在移至系统回收站：${f.name}")
+                val trashedNative = runCatching { Desktop.getDesktop().moveToTrash(f) }.getOrDefault(false)
                 if (trashedNative) {
                     count++
-                } else {
-                    val dest = deduplicateTarget(File(AppSettingsStore.builtInTrashDir, "${System.currentTimeMillis()}_${f.name}"))
-                    val moved = runCatching {
-                        Files.move(f.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING)
-                        true
-                    }.getOrElse {
-                        runCatching {
-                            if (f.isDirectory) f.copyRecursively(dest, overwrite = true) else f.copyTo(dest, overwrite = true)
-                            if (f.isDirectory) f.deleteRecursively() else f.delete()
-                            true
-                        }.getOrDefault(false)
-                    }
-                    if (moved) {
-                        softTrashed.add(f.absolutePath to dest.absolutePath)
-                        count++
-                    }
+                } else if (if (f.isDirectory) f.deleteRecursively() else f.delete()) {
+                    count++
                 }
                 doneUnits++
                 onProgress?.invoke((doneUnits.toFloat() / totalUnits).coerceIn(0f, 0.99f), "已处理：${f.name}")
             }
-        }
-        if (softTrashed.isNotEmpty()) {
-            DesktopUndoManager.push(UndoRecord.SoftTrash(softTrashed))
         }
         onProgress?.invoke(1f, "删除完成")
         return count

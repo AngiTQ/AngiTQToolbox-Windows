@@ -465,6 +465,7 @@ add_library(unrar-jni SHARED
     unrar-jni.cpp
     lzma-jni.cpp
     bit7z-jni.cpp
+    win_icon_jni.cpp
     LegacyEncoding.cpp
     ${UNRAR_SOURCES}
     ${Z7_SOURCES}
@@ -497,6 +498,7 @@ if(WIN32)
         oleaut32
         uuid
         user32
+        gdi32
     )
 else()
     target_link_libraries(unrar-jni PRIVATE dl pthread)

@@ -140,7 +140,9 @@ struct UnrarUserData {
     const wchar_t *password;
     uint64_t totalExtractedBytes;
     uint64_t totalArchiveSize;
+    uint64_t totalExpectedFiles;
     int processedFiles;
+    float lastReportedProgress;
     int volumeChangeAttempts;
     std::chrono::steady_clock::time_point lastProgressTime;
     JNIEnv *env;
@@ -222,14 +224,25 @@ static int CALLBACK commonUnrarCallback(UINT msg, LPARAM userData, LPARAM p1, LP
         if (cb->on_progress && cb->invokeMethod && cb->floatClass && cb->floatConstructor && cb->env) {
             auto now = std::chrono::steady_clock::now();
             auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(now - cb->lastProgressTime).count();
-            if (elapsedMs >= 120) {
+            if (elapsedMs >= 80) {
                 cb->lastProgressTime = now;
-                float progress = 0.5f;
-                if (cb->totalArchiveSize > 0) {
-                    progress = (std::min)(0.99f, static_cast<float>(cb->totalExtractedBytes) / static_cast<float>(cb->totalArchiveSize));
-                }
+                float byteProg = (cb->totalArchiveSize > 0)
+                    ? (std::min)(0.99f, static_cast<float>(static_cast<double>(cb->totalExtractedBytes) / static_cast<double>(cb->totalArchiveSize)))
+                    : 0.0f;
+                float fileProg = (cb->totalExpectedFiles > 0)
+                    ? (std::min)(0.99f, static_cast<float>(static_cast<double>(cb->processedFiles) / static_cast<double>(cb->totalExpectedFiles)))
+                    : 0.0f;
+                float progress = (byteProg > 0.001f && fileProg > 0.001f)
+                    ? (0.75f * byteProg + 0.25f * fileProg)
+                    : (std::max)(byteProg, fileProg * 0.96f);
+                if (progress < cb->lastReportedProgress) progress = cb->lastReportedProgress;
+                if (progress > 0.99f) progress = 0.99f;
+                cb->lastReportedProgress = progress;
+
                 jobject floatObj = cb->env->NewObject(cb->floatClass, cb->floatConstructor, progress);
-                std::wstring progressMsg = L"正在极速提取: " + cb->currentFileName;
+                std::wstring progressMsg = cb->totalExpectedFiles > 0
+                    ? (L"正在极速提取 (" + std::to_wstring(cb->processedFiles) + L"/" + std::to_wstring(cb->totalExpectedFiles) + L"): " + cb->currentFileName)
+                    : (L"正在极速提取: " + cb->currentFileName);
                 jstring statusMsg = wstringToJstring(cb->env, progressMsg);
 
                 cb->env->CallObjectMethod(cb->on_progress, cb->invokeMethod, floatObj, statusMsg);
@@ -382,13 +395,40 @@ Java_com_angitq_toolbox_core_archive_NativeArchiveBridge_extractRarNativeWithCod
         totalArchiveSize -= static_cast<uint64_t>(start_offset);
     }
 
+    // Fast header-only pre-scan for exact uncompressed byte total & file count
+    uint64_t totalUnpBytes = 0;
+    uint64_t totalExpectedFiles = 0;
+    {
+        UnrarUserData scanCb{};
+        scanCb.password = pwd.c_str();
+        RAROpenArchiveDataEx scanOpen{};
+        scanOpen.ArcNameW = const_cast<wchar_t*>(path.c_str());
+        scanOpen.OpenMode = RAR_OM_LIST;
+        scanOpen.Callback = commonUnrarCallback;
+        scanOpen.UserData = reinterpret_cast<LPARAM>(&scanCb);
+        HANDLE sh = RAROpenArchiveEx(&scanOpen);
+        if (sh) {
+            RARHeaderDataEx shdr{};
+            while (RARReadHeaderEx(sh, &shdr) == 0) {
+                if ((shdr.Flags & RHDF_DIRECTORY) == 0) {
+                    totalExpectedFiles++;
+                    totalUnpBytes += (static_cast<uint64_t>(shdr.UnpSizeHigh) << 32) | static_cast<uint32_t>(shdr.UnpSize);
+                }
+                if (RARProcessFile(sh, RAR_SKIP, nullptr, nullptr) != 0) break;
+            }
+            RARCloseArchive(sh);
+        }
+    }
+
     UnrarUserData cbData{};
     cbData.password = pwd.c_str();
     cbData.totalExtractedBytes = 0;
-    cbData.totalArchiveSize = totalArchiveSize;
+    cbData.totalArchiveSize = (totalUnpBytes > 0) ? totalUnpBytes : totalArchiveSize;
+    cbData.totalExpectedFiles = totalExpectedFiles;
     cbData.processedFiles = 0;
+    cbData.lastReportedProgress = 0.0f;
     cbData.volumeChangeAttempts = 0;
-    cbData.lastProgressTime = std::chrono::steady_clock::now();
+    cbData.lastProgressTime = std::chrono::steady_clock::time_point{};
     cbData.env = env;
     cbData.on_progress = on_progress;
 
@@ -423,6 +463,36 @@ Java_com_angitq_toolbox_core_archive_NativeArchiveBridge_extractRarNativeWithCod
     while ((result = RARReadHeaderEx(h, &header)) == 0) {
         cbData.processedFiles++;
         cbData.currentFileName = header.FileNameW;
+        if (cbData.on_progress && cbData.invokeMethod && cbData.floatClass && cbData.floatConstructor && cbData.env) {
+            auto now = std::chrono::steady_clock::now();
+            auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(now - cbData.lastProgressTime).count();
+            if (cbData.processedFiles == 1 || elapsedMs >= 80) {
+                cbData.lastProgressTime = now;
+                float byteProg = (cbData.totalArchiveSize > 0)
+                    ? (std::min)(0.99f, static_cast<float>(static_cast<double>(cbData.totalExtractedBytes) / static_cast<double>(cbData.totalArchiveSize)))
+                    : 0.0f;
+                float fileProg = (cbData.totalExpectedFiles > 0)
+                    ? (std::min)(0.99f, static_cast<float>(static_cast<double>(cbData.processedFiles) / static_cast<double>(cbData.totalExpectedFiles)))
+                    : 0.0f;
+                float progress = (byteProg > 0.001f && fileProg > 0.001f)
+                    ? (0.75f * byteProg + 0.25f * fileProg)
+                    : (std::max)(byteProg, fileProg * 0.96f);
+                if (progress < cbData.lastReportedProgress) progress = cbData.lastReportedProgress;
+                if (progress < 0.01f) progress = 0.01f;
+                if (progress > 0.99f) progress = 0.99f;
+                cbData.lastReportedProgress = progress;
+
+                jobject floatObj = cbData.env->NewObject(cbData.floatClass, cbData.floatConstructor, progress);
+                std::wstring progressMsg = cbData.totalExpectedFiles > 0
+                    ? (L"正在极速提取 (" + std::to_wstring(cbData.processedFiles) + L"/" + std::to_wstring(cbData.totalExpectedFiles) + L"): " + cbData.currentFileName)
+                    : (L"正在极速提取: " + cbData.currentFileName);
+                jstring statusMsg = wstringToJstring(cbData.env, progressMsg);
+                cbData.env->CallObjectMethod(cbData.on_progress, cbData.invokeMethod, floatObj, statusMsg);
+                if (cbData.env->ExceptionCheck()) cbData.env->ExceptionClear();
+                cbData.env->DeleteLocalRef(floatObj);
+                cbData.env->DeleteLocalRef(statusMsg);
+            }
+        }
         const bool entryEncrypted = ((header.Flags & RHDF_ENCRYPTED) != 0);
 
         int processResult = RARProcessFileW(h, RAR_EXTRACT, const_cast<wchar_t*>(dest.c_str()), nullptr);

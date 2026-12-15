@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.ContentScale
@@ -578,6 +579,7 @@ fun ExtractArchiveDialog(
 fun ImageViewerDialog(
     images: List<File>,
     initialIndex: Int,
+    onViewedFileChanged: (File) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     var index by remember { mutableStateOf(initialIndex.coerceIn(0, (images.size - 1).coerceAtLeast(0))) }
@@ -587,6 +589,7 @@ fun ImageViewerDialog(
 
     var bitmap by remember(currentFile) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     LaunchedEffect(currentFile) {
+        currentFile?.let(onViewedFileChanged)
         zoom = 1f
         rotation = 0f
         bitmap = currentFile?.let { withContext(Dispatchers.IO) { DesktopHelpers.loadImageBitmap(it) } }
@@ -621,6 +624,7 @@ fun ImageViewerDialog(
                         bitmap = bmp,
                         contentDescription = currentFile?.name,
                         contentScale = ContentScale.Fit,
+                        filterQuality = FilterQuality.High,
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(20.dp)
@@ -1035,17 +1039,22 @@ fun SettingsAboutDialog(
 
     BouncyGlassDialog(onDismissRequest = onDismiss, width = 640.dp, maxHeight = 760.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            AppIconResources.avatarBitmap?.let { av ->
+            (AppIconResources.crispIcon128 ?: AppIconResources.iconBitmap)?.let { av ->
                 Image(
                     bitmap = av,
                     contentDescription = "AngiTQ工具箱图标",
-                    modifier = Modifier.size(54.dp).clip(CircleShape).border(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f), CircleShape)
+                    contentScale = ContentScale.Crop,
+                    filterQuality = FilterQuality.High,
+                    modifier = Modifier
+                        .size(54.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .border(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
                 )
                 Spacer(Modifier.width(12.dp))
             }
             Column(Modifier.weight(1f)) {
                 Text("AngiTQ工具箱 Windows 桌面版", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("v2.0.3 全功能液态玻璃同步版 · 同步 Android v1.12.4 内核", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("v2.0.4 高速原生同步版 · 同步 Android v1.12.4 内核与视觉", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, "关闭") }
         }
@@ -1070,9 +1079,9 @@ fun SettingsAboutDialog(
             Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("底层原生内核状态", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    Text("• 7-Zip / LZMA SDK：${NativeArchiveBridge.get7zVersion()}  |  bit7z：${NativeArchiveBridge.getBit7zVersion()}", fontSize = 12.sp)
+                    Text("• 7-Zip / LZMA SDK：${NativeArchiveBridge.get7zVersion()}  |  bit7z：${NativeArchiveBridge.getBit7zVersion()}（高速原生首选引擎）", fontSize = 12.sp)
                     Text("• UnRAR 原生引擎：${NativeArchiveBridge.getUnrarVersion()} (正式版，支持 64位伪装偏移 & 128MB 扫描)", fontSize = 12.sp)
-                    Text("• Zip4j 引擎：2.12.0 (支持 PKWare .z01/.zip 分卷 & 后缀篡改直解)", fontSize = 12.sp)
+                    Text("• Zip4j 引擎：2.12.0（备用兼容引擎 · PKWare .z01/.zip 分卷 & AES 回退）", fontSize = 12.sp)
                     Text(
                         "• FFmpeg 媒体引擎：${if (ffmpegStatus.isAvailable) (if (ffmpegStatus.isBundled) "已内置开箱即用" else "外部可用") else "未检测到"} (${ffmpegStatus.versionLine.take(60)})",
                         fontSize = 12.sp,
@@ -1109,7 +1118,7 @@ fun SettingsAboutDialog(
                     Text("• 双击文件：图片内置查看、视频调用系统播放器、压缩包直开解压弹窗", fontSize = 12.sp)
                     Text("• 右键条目：打开桌面完整上下文菜单（解压/分卷/纠错/伪装/定位）", fontSize = 12.sp)
                     Text("• Ctrl+C / Ctrl+X / Ctrl+V / Ctrl+Z：复制 / 剪切 / 粘贴 / 撤销", fontSize = 12.sp)
-                    Text("• F2 重命名 · F5 刷新 · Delete 回收站 · Shift+Delete 永久删除 · Backspace 返回上级", fontSize = 12.sp)
+                    Text("• F2 重命名 · F5 刷新 · Delete 系统回收站 · Shift+Delete 永久删除 · Backspace 返回上级", fontSize = 12.sp)
                     Text("• ↑ / ↓ / PageUp / PageDown / Home / End：键盘上下浏览列表并自动跟随滚动，Enter 打开选中项", fontSize = 12.sp)
                     Text("• 全局拖拽：直接从 Windows 资源管理器拖入文件/文件夹即可操作", fontSize = 12.sp)
                 }

@@ -107,6 +107,36 @@ object DesktopHelpers {
         ImageIO.read(file)?.toComposeImageBitmap()
     }.getOrNull()
 
+    fun loadThumbnailBitmap(file: File, maxDim: Int = 144): ImageBitmap? = runCatching {
+        val src = ImageIO.read(file) ?: return@runCatching null
+        val maxSide = maxOf(src.width, src.height)
+        if (maxSide <= maxDim) return@runCatching src.toComposeImageBitmap()
+        val scale = maxDim.toDouble() / maxSide.toDouble()
+        val targetW = (src.width * scale).toInt().coerceAtLeast(1)
+        val targetH = (src.height * scale).toInt().coerceAtLeast(1)
+        var current = src
+        var w = src.width
+        var h = src.height
+        while (w / 2 >= targetW && h / 2 >= targetH) {
+            w = (w / 2).coerceAtLeast(targetW)
+            h = (h / 2).coerceAtLeast(targetH)
+            val tmp = java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+            val g = tmp.createGraphics()
+            g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+            g.setRenderingHint(java.awt.RenderingHints.KEY_RENDERING, java.awt.RenderingHints.VALUE_RENDER_QUALITY)
+            g.drawImage(current, 0, 0, w, h, null)
+            g.dispose()
+            current = tmp
+        }
+        val out = java.awt.image.BufferedImage(targetW, targetH, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+        val g = out.createGraphics()
+        g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+        g.setRenderingHint(java.awt.RenderingHints.KEY_RENDERING, java.awt.RenderingHints.VALUE_RENDER_QUALITY)
+        g.drawImage(current, 0, 0, targetW, targetH, null)
+        g.dispose()
+        out.toComposeImageBitmap()
+    }.getOrNull()
+
     fun loadImageBitmapFromBytes(bytes: ByteArray): ImageBitmap? = runCatching {
         ImageIO.read(bytes.inputStream())?.toComposeImageBitmap()
     }.getOrNull()

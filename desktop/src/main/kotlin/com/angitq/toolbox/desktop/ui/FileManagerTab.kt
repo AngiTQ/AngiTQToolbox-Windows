@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.state.ToggleableState
@@ -106,6 +107,30 @@ fun FileManagerTab(
     val gridState = rememberLazyGridState()
     val sidebarScroll = rememberScrollState()
 
+    // Android-synced recently viewed / exited file & folder highlight + scroll restoration
+    var highlightsByPath by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    var lastImageViewerFile by remember { mutableStateOf<File?>(null) }
+    var pendingScrollTargetPath by remember { mutableStateOf<String?>(null) }
+    val dirScrollPositions = remember { mutableMapOf<String, Pair<Int, Int>>() }
+
+    fun markRecentlyViewed(filePath: String, autoScroll: Boolean = false) {
+        highlightsByPath = mapOf(filePath to System.currentTimeMillis())
+        if (autoScroll) {
+            pendingScrollTargetPath = filePath
+        }
+    }
+
+    LaunchedEffect(highlightsByPath) {
+        if (highlightsByPath.isNotEmpty()) {
+            kotlinx.coroutines.delay(6500L)
+            val now = System.currentTimeMillis()
+            val remaining = highlightsByPath.filterValues { now - it < 6400L }
+            if (remaining.size != highlightsByPath.size) {
+                highlightsByPath = remaining
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         runCatching { focusRequester.requestFocus() }
     }
@@ -123,13 +148,46 @@ fun FileManagerTab(
     var pendingExtractConflict by remember { mutableStateOf<PendingExtractRequest?>(null) }
     var batchCorrectionPlan by remember { mutableStateOf<List<RenamePlanItem>?>(null) }
 
+    fun findExitedChildInside(ancestorDir: File, fromDir: File): File? {
+        val targetNorm = ancestorDir.toPath().normalize()
+        var cursor: File? = fromDir
+        var guard = 0
+        while (cursor != null && guard++ < 64) {
+            val parent = cursor.parentFile ?: break
+            if (parent.toPath().normalize() == targetNorm) {
+                return cursor
+            }
+            cursor = parent
+        }
+        return null
+    }
+
     fun navigateTo(dir: File, pushHistory: Boolean = true) {
         if (!dir.exists() || !dir.isDirectory) {
             onShowMessage("目录不存在或无访问权限: ${dir.absolutePath}")
             return
         }
-        if (pushHistory && currentDir.absolutePath != dir.absolutePath) {
-            dirHistory = (dirHistory + currentDir).takeLast(30)
+        val previousDir = currentDir
+        if (previousDir.absolutePath != dir.absolutePath) {
+            // Save scroll offset of current directory before leaving
+            val pos = if (isGridView) {
+                gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
+            } else {
+                listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+            }
+            dirScrollPositions[previousDir.absolutePath] = pos
+
+            // If navigating up to an ancestor directory, highlight & focus the exited subfolder (Android parity)
+            val exitedChild = findExitedChildInside(dir, previousDir)
+            if (exitedChild != null) {
+                markRecentlyViewed(exitedChild.absolutePath, autoScroll = true)
+            } else {
+                pendingScrollTargetPath = null
+            }
+
+            if (pushHistory) {
+                dirHistory = (dirHistory + previousDir).takeLast(30)
+            }
         }
         currentDir = dir
         pathInput = dir.absolutePath
@@ -149,9 +207,9 @@ fun FileManagerTab(
         }
     }
 
-    // Load directory listing
+    // Load directory listing & restore scroll / scroll to recently viewed or exited item
     LaunchedEffect(currentDir, refreshNonce, globalRefreshNonce, showHidden, sortField, sortAsc, searchQuery) {
-        files = withContext(Dispatchers.IO) {
+        val loaded = withContext(Dispatchers.IO) {
             val raw = currentDir.listFiles()?.toList().orEmpty()
             val filtered = raw.filter { f ->
                 (showHidden || (!f.isHidden && !f.name.startsWith("."))) &&
@@ -168,6 +226,26 @@ fun FileManagerTab(
                 val dirs = sorted.filter { it.isDirectory }.reversed()
                 val regular = sorted.filter { !it.isDirectory }.reversed()
                 dirs + regular
+            }
+        }
+        files = loaded
+
+        val targetPath = pendingScrollTargetPath
+        if (targetPath != null) {
+            val idx = loaded.indexOfFirst { it.absolutePath == targetPath }
+            pendingScrollTargetPath = null
+            if (idx >= 0) {
+                lastClickedIndex = idx
+                val anchor = (idx - 2).coerceAtLeast(0)
+                if (isGridView) gridState.scrollToItem(anchor) else listState.scrollToItem(anchor)
+            }
+        } else {
+            val savedPos = dirScrollPositions[currentDir.absolutePath]
+            if (savedPos != null && savedPos.first < loaded.size) {
+                if (isGridView) gridState.scrollToItem(savedPos.first, savedPos.second)
+                else listState.scrollToItem(savedPos.first, savedPos.second)
+            } else if (loaded.isNotEmpty()) {
+                if (isGridView) gridState.scrollToItem(0) else listState.scrollToItem(0)
             }
         }
     }
@@ -197,15 +275,28 @@ fun FileManagerTab(
         files.filter { it.absolutePath in selectedPaths }
     }
 
+    fun scrollFileIntoView(filePath: String) {
+        val idx = files.indexOfFirst { it.absolutePath == filePath }
+        if (idx >= 0) {
+            lastClickedIndex = idx
+            scope.launch {
+                val anchor = (idx - 2).coerceAtLeast(0)
+                if (isGridView) gridState.animateScrollToItem(anchor) else listState.animateScrollToItem(anchor)
+            }
+        }
+    }
+
     fun openFileItem(file: File) {
         if (file.isDirectory) {
             navigateTo(file)
             return
         }
+        markRecentlyViewed(file.absolutePath)
         when {
             DesktopHelpers.isImageFile(file) -> {
                 val imgs = files.filter { DesktopHelpers.isImageFile(it) }
                 val idx = imgs.indexOfFirst { it.absolutePath == file.absolutePath }.coerceAtLeast(0)
+                lastImageViewerFile = file
                 imageViewerState = imgs to idx
             }
             DesktopHelpers.isVideoFile(file) || DesktopHelpers.isAudioFile(file) -> {
@@ -309,10 +400,10 @@ fun FileManagerTab(
         DesktopTaskManager.launchTask(
             title = "$label ${targets.size} 个项目",
             initialDetail = targets.first().name,
-            successTitle = if (permanent) "删除成功" else "已移至回收站",
+            successTitle = if (permanent) "删除成功" else "已移至系统回收站",
             errorTitle = "删除失败",
             successMessage = { n ->
-                if (permanent) "已永久删除 $n 个项目" else "已将 $n 个项目移至回收站（Ctrl+Z 可撤销）"
+                if (permanent) "已永久删除 $n 个项目" else "已将 $n 个项目移至 Windows 系统回收站"
             },
             onCompleted = { refreshNonce++ }
         ) { onProgress ->
@@ -542,12 +633,7 @@ fun FileManagerTab(
                     selected = false,
                     onClick = { showRecentDialog = true }
                 )
-                SidebarNavItem(
-                    label = "内置回收站",
-                    icon = Icons.Default.DeleteOutline,
-                    selected = currentDir.absolutePath.equals(AppSettingsStore.builtInTrashDir.absolutePath, ignoreCase = true),
-                    onClick = { navigateTo(AppSettingsStore.builtInTrashDir) }
-                )
+
 
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 Text("磁盘驱动器", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
@@ -857,6 +943,7 @@ fun FileManagerTab(
                                 FileItemContainer(
                                     file = file,
                                     isSelected = file.absolutePath in selectedPaths,
+                                    isRecentViewed = file.absolutePath in highlightsByPath,
                                     isGrid = true,
                                     onToggleCheck = {
                                         focusRequester.requestFocus()
@@ -915,6 +1002,7 @@ fun FileManagerTab(
                                 FileItemContainer(
                                     file = file,
                                     isSelected = file.absolutePath in selectedPaths,
+                                    isRecentViewed = file.absolutePath in highlightsByPath,
                                     isGrid = false,
                                     onToggleCheck = {
                                         focusRequester.requestFocus()
@@ -1065,24 +1153,54 @@ fun FileManagerTab(
     extractTargetFile?.let { target ->
         ExtractArchiveDialog(
             archiveFile = target,
-            onDismiss = { extractTargetFile = null },
+            onDismiss = {
+                extractTargetFile = null
+                markRecentlyViewed(target.absolutePath)
+                scrollFileIntoView(target.absolutePath)
+            },
             onExtract = { destDir, pwd, cp ->
                 extractTargetFile = null
+                markRecentlyViewed(target.absolutePath)
                 initiateExtract(target, destDir, pwd, cp, openDialogOnFailure = false)
             }
         )
     }
 
     imageViewerState?.let { (imgs, idx) ->
-        ImageViewerDialog(images = imgs, initialIndex = idx, onDismiss = { imageViewerState = null })
+        ImageViewerDialog(
+            images = imgs,
+            initialIndex = idx,
+            onViewedFileChanged = { viewed -> lastImageViewerFile = viewed },
+            onDismiss = {
+                val lastViewed = lastImageViewerFile ?: imgs.getOrNull(idx)
+                imageViewerState = null
+                if (lastViewed != null) {
+                    markRecentlyViewed(lastViewed.absolutePath)
+                    scrollFileIntoView(lastViewed.absolutePath)
+                }
+            }
+        )
     }
 
     largeViewerFile?.let { f ->
-        LargeFileViewerDialog(file = f, onDismiss = { largeViewerFile = null })
+        LargeFileViewerDialog(
+            file = f,
+            onDismiss = {
+                largeViewerFile = null
+                markRecentlyViewed(f.absolutePath)
+                scrollFileIntoView(f.absolutePath)
+            }
+        )
     }
 
     propertiesFile?.let { f ->
-        FilePropertiesDialog(file = f, onDismiss = { propertiesFile = null })
+        FilePropertiesDialog(
+            file = f,
+            onDismiss = {
+                propertiesFile = null
+                markRecentlyViewed(f.absolutePath)
+            }
+        )
     }
 
     if (showRecentDialog) {
@@ -1090,6 +1208,7 @@ fun FileManagerTab(
             onDismiss = { showRecentDialog = false },
             onLocateFile = { f ->
                 f.parentFile?.let { navigateTo(it) }
+                markRecentlyViewed(f.absolutePath, autoScroll = true)
                 selectedPaths = setOf(f.absolutePath)
             }
         )
@@ -1295,6 +1414,7 @@ private fun BasicTextFieldCompat(
 private fun FileItemContainer(
     file: File,
     isSelected: Boolean,
+    isRecentViewed: Boolean,
     isGrid: Boolean,
     onToggleCheck: () -> Unit,
     onSelect: (ctrl: Boolean, shift: Boolean) -> Unit,
@@ -1313,24 +1433,33 @@ private fun FileItemContainer(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     var isHovered by remember { mutableStateOf(false) }
-    val isArchive = remember(file) { !file.isDirectory && ArchiveEngine.isArchiveOrSplitFile(file) }
-    val isImage = remember(file) { DesktopHelpers.isImageFile(file) }
-    val isVideo = remember(file) { DesktopHelpers.isVideoFile(file) }
-    val isAudio = remember(file) { DesktopHelpers.isAudioFile(file) }
+    val isArchive = remember(file.absolutePath) { !file.isDirectory && ArchiveEngine.isArchiveOrSplitFile(file) }
+    val archiveDesign = remember(file.absolutePath, isArchive) {
+        if (isArchive) ArchiveDesignUtils.getArchiveTypeDesign(file) else null
+    }
+    val isImage = remember(file.absolutePath) { DesktopHelpers.isImageFile(file) }
+    val isVideo = remember(file.absolutePath) { DesktopHelpers.isVideoFile(file) }
+    val isAudio = remember(file.absolutePath) { DesktopHelpers.isAudioFile(file) }
 
-    val thumb by produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, file, isGrid) {
-        if (isImage && file.length() in 1L..(15L * 1024 * 1024)) {
-            value = withContext(Dispatchers.IO) { DesktopHelpers.loadImageBitmap(file) }
+    val thumb by produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, file.absolutePath, isGrid) {
+        if (isImage && file.length() in 1L..(20L * 1024 * 1024)) {
+            value = withContext(Dispatchers.IO) {
+                DesktopHelpers.loadThumbnailBitmap(file, maxDim = if (isGrid) 144 else 96)
+            }
         }
     }
 
     val bg = when {
         isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+        isRecentViewed -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
         isHovered -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
         else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.45f)
     }
-    val border = if (isSelected) BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary)
-    else BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    val border = when {
+        isSelected -> BorderStroke(1.4.dp, MaterialTheme.colorScheme.primary)
+        isRecentViewed -> BorderStroke(1.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.88f))
+        else -> BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    }
 
     Box {
         Surface(
@@ -1356,23 +1485,43 @@ private fun FileItemContainer(
             if (isGrid) {
                 Box(modifier = Modifier.fillMaxWidth()) {
                     Column(
-                        modifier = Modifier.fillMaxWidth().padding(10.dp).height(118.dp),
+                        modifier = Modifier.fillMaxWidth().padding(10.dp).height(122.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
                         Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
                             when {
-                                file.isDirectory -> ModernFolderIcon(Modifier.size(50.dp))
-                                thumb != null -> Image(thumb!!, file.name, contentScale = ContentScale.Crop, modifier = Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)))
+                                file.isDirectory -> ModernFolderIcon(folder = file, folderName = file.name, size = 50.dp)
+                                isArchive -> ArchiveTypeFileIcon(file = file, modifier = Modifier.size(54.dp), iconSize = 30.dp)
+                                thumb != null -> Image(
+                                    bitmap = thumb!!,
+                                    contentDescription = file.name,
+                                    contentScale = ContentScale.Crop,
+                                    filterQuality = FilterQuality.High,
+                                    modifier = Modifier.size(54.dp).clip(RoundedCornerShape(10.dp))
+                                )
                                 else -> FileTypeGlyph(file, isArchive, isImage, isVideo, isAudio, 38.dp)
                             }
                         }
                         Spacer(Modifier.height(6.dp))
-                        Text(file.name, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(
-                            if (file.isDirectory) "文件夹" else ArchiveEngine.formatFileSize(file.length()),
+                            file.name,
+                            fontSize = 12.sp,
+                            fontWeight = if (isRecentViewed) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isRecentViewed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            when {
+                                file.isDirectory -> "文件夹"
+                                archiveDesign != null -> "${ArchiveEngine.formatFileSize(file.length())} · ${archiveDesign.badgeLabel}"
+                                else -> ArchiveEngine.formatFileSize(file.length())
+                            },
                             fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = archiveDesign?.tintColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     Box(
@@ -1390,6 +1539,21 @@ private fun FileItemContainer(
                             onCheckedChange = { onToggleCheck() },
                             modifier = Modifier.size(28.dp)
                         )
+                    }
+                    if (isRecentViewed) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
+                        ) {
+                            Text(
+                                "刚查看",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
                     }
                 }
             } else {
@@ -1412,25 +1576,67 @@ private fun FileItemContainer(
                         )
                     }
                     Spacer(Modifier.width(4.dp))
-                    Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
                         when {
-                            file.isDirectory -> ModernFolderIcon(Modifier.size(30.dp))
-                            thumb != null -> Image(thumb!!, file.name, contentScale = ContentScale.Crop, modifier = Modifier.size(32.dp).clip(RoundedCornerShape(7.dp)))
+                            file.isDirectory -> ModernFolderIcon(folder = file, folderName = file.name, size = 34.dp)
+                            isArchive -> ArchiveTypeFileIcon(file = file, modifier = Modifier.size(36.dp), iconSize = 20.dp)
+                            thumb != null -> Image(
+                                bitmap = thumb!!,
+                                contentDescription = file.name,
+                                contentScale = ContentScale.Crop,
+                                filterQuality = FilterQuality.High,
+                                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(8.dp))
+                            )
                             else -> FileTypeGlyph(file, isArchive, isImage, isVideo, isAudio, 24.dp)
                         }
                     }
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(file.name, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                file.name,
+                                fontSize = 13.sp,
+                                fontWeight = if (isRecentViewed) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isRecentViewed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (isRecentViewed) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                ) {
+                                    Text(
+                                        "刚查看",
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 if (file.isDirectory) "文件夹" else ArchiveEngine.formatFileSize(file.length()),
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(DesktopHelpers.formatDateTime(file.lastModified()), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (isArchive) {
-                                Text("压缩/分卷", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                            if (archiveDesign != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(5.dp),
+                                    color = archiveDesign.containerBgColor
+                                ) {
+                                    Text(
+                                        archiveDesign.description,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = archiveDesign.tintColor,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1458,7 +1664,7 @@ private fun FileItemContainer(
             DropdownMenuItem(text = { Text("复制 (Ctrl+C)") }, leadingIcon = { Icon(Icons.Default.ContentCopy, null) }, onClick = { menuExpanded = false; onCopy() })
             DropdownMenuItem(text = { Text("剪切 (Ctrl+X)") }, leadingIcon = { Icon(Icons.Default.ContentCut, null) }, onClick = { menuExpanded = false; onCut() })
             DropdownMenuItem(text = { Text("重命名 (F2)") }, leadingIcon = { Icon(Icons.Default.DriveFileRenameOutline, null) }, onClick = { menuExpanded = false; onRename() })
-            DropdownMenuItem(text = { Text("移入回收站 (Delete)") }, leadingIcon = { Icon(Icons.Default.DeleteOutline, null, tint = MaterialTheme.colorScheme.error) }, onClick = { menuExpanded = false; onDelete() })
+            DropdownMenuItem(text = { Text("删除 / 系统回收站 (Delete)") }, leadingIcon = { Icon(Icons.Default.DeleteOutline, null, tint = MaterialTheme.colorScheme.error) }, onClick = { menuExpanded = false; onDelete() })
             if (file.isFile) {
                 HorizontalDivider()
                 DropdownMenuItem(text = { Text("发送到：文件伪装") }, leadingIcon = { Icon(Icons.Default.EnhancedEncryption, null) }, onClick = { menuExpanded = false; onSendToTool("camouflage") })
