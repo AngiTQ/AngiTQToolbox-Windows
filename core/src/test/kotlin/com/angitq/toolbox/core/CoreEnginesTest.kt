@@ -465,10 +465,9 @@ class CoreEnginesTest {
 
         val destDir = tempFolder.newFolder("many_small_out")
         val observed = mutableListOf<Float>()
-        val ok = ArchiveEngine.extractArchive(zipFile, destDir) { p, _ ->
+        ArchiveEngine.extractArchive(zipFile, destDir, onProgress = { p, _ ->
             observed.add(p)
-        }
-        assertTrue("Extraction should succeed", ok)
+        })
         assertEquals(40, File(destDir, "folder").listFiles()?.size ?: 0)
         assertTrue("Should emit progress updates", observed.isNotEmpty())
         assertEquals(1.0f, observed.last(), 0.01f)
