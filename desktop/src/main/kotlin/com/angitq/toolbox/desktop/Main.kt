@@ -90,7 +90,7 @@ fun main() {
 
         Window(
             onCloseRequest = ::exitApplication,
-            title = "AngiTQ工具箱 v2.0.4 — 全功能液态玻璃同步版",
+            title = "AngiTQ工具箱 v2.0.5 — 全功能液态玻璃同步版",
             state = windowState,
             icon = windowIconPainter
         ) {
@@ -237,7 +237,7 @@ private fun AngiTQDesktopApp(
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Text("AngiTQ", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                                Text("v2.0.4", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("v2.0.5", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
                                 Spacer(Modifier.height(20.dp))
 

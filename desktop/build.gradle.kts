@@ -26,7 +26,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "AngiTQToolbox"
-            packageVersion = "2.0.4"
+            packageVersion = "2.0.5"
             description = "AngiTQToolbox Windows Desktop v2.0 - Full LiquidGlass Suite with Archive Split, Camouflage, Image Confusion, Bili Merge, EzConvert, EXIF, App Manager & APK Analyzer"
             vendor = "AngiTQ"
             copyright = "Copyright (c) 2026 AngiTQ"

@@ -1054,7 +1054,7 @@ fun SettingsAboutDialog(
             }
             Column(Modifier.weight(1f)) {
                 Text("AngiTQ工具箱 Windows 桌面版", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("v2.0.4 高速原生同步版 · 同步 Android v1.12.4 内核与视觉", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("v2.0.5 高速原生同步版 · 同步 Android v1.12.4 内核与视觉", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, "关闭") }
         }

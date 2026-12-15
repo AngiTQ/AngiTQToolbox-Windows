@@ -55,6 +55,11 @@ private object WindowsAppIconCache {
     fun get(key: String): ImageBitmap? = cache[key]
     fun isMiss(key: String): Boolean = key in misses
 
+    fun clear() {
+        cache.clear()
+        misses.clear()
+    }
+
     fun load(key: String, app: InstalledWindowsApp): ImageBitmap? {
         cache[key]?.let { return it }
         if (key in misses) return null
@@ -128,6 +133,9 @@ fun AppManagerTab(
     fun loadWindowsApps(notifyUser: Boolean = false) {
         scope.launch {
             isLoadingApps = true
+            if (notifyUser) {
+                WindowsAppIconCache.clear()
+            }
             val result = withContext(Dispatchers.IO) {
                 runCatching { WindowsAppManagerEngine.listInstalledApps() }
             }
@@ -329,7 +337,7 @@ fun AppManagerTab(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         items(filteredApps, key = { "${it.scope}|${it.displayName}|${it.version}" }) { app ->
-                            val appKey = "${app.scope}|${app.displayName}|${app.version}|${app.displayIcon}"
+                            val appKey = "${app.scope}|${app.displayName}|${app.version}|${app.displayIcon}|${app.registryKeyName}"
                             val installDir = remember(app) { WindowsAppManagerEngine.resolveInstallDirectory(app) }
                             val appIconBmp by produceState<ImageBitmap?>(
                                 initialValue = WindowsAppIconCache.get(appKey),

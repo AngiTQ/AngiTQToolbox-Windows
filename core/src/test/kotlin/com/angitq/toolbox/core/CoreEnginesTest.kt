@@ -478,4 +478,34 @@ class CoreEnginesTest {
             )
         }
     }
+
+    @Test
+    fun windowsAppManager_resolvesNestedSubdirAndRelativeDisplayIcon() {
+        val appRoot = tempFolder.newFolder("ElectronSampleApp")
+        val verDir = File(appRoot, "app-2.4.1").apply { mkdirs() }
+        val mainExe = File(verDir, "SampleNote.exe").apply { writeBytes(ByteArray(4096) { 1 }) }
+        val relIco = File(appRoot, "brand.ico").apply { writeBytes(ByteArray(512) { 2 }) }
+
+        // Relative DisplayIcon should resolve against InstallLocation
+        val appWithRel = InstalledWindowsApp(
+            displayName = "SampleNote 2.4.1 (64-bit)",
+            version = "2.4.1",
+            publisher = "AngiTQ",
+            installDate = "2026-12-15",
+            estimatedSizeKb = 10240,
+            installLocation = appRoot.absolutePath,
+            uninstallString = "",
+            quietUninstallString = "",
+            scope = "当前用户",
+            displayIcon = "brand.ico"
+        )
+        val cands1 = WindowsAppManagerEngine.resolveIconCandidates(appWithRel)
+        assertTrue(cands1.any { it.first.absolutePath == relIco.absolutePath })
+
+        // Missing DisplayIcon should discover nested app-2.4.1/SampleNote.exe at depth 1
+        val appNoDisplayIcon = appWithRel.copy(displayIcon = "")
+        val cands2 = WindowsAppManagerEngine.resolveIconCandidates(appNoDisplayIcon)
+        assertTrue(cands2.any { it.first.absolutePath == mainExe.absolutePath })
+        assertEquals("samplenote", WindowsAppManagerEngine.normalizeAppName("SampleNote 2.4.1 (64-bit)"))
+    }
 }

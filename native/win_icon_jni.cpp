@@ -3,13 +3,37 @@
 #include <string>
 #include <cstdint>
 #include <algorithm>
+#include <cwctype>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <objbase.h>
 #include <shellapi.h>
+#include <commctrl.h>
+#include <commoncontrols.h>
+
+// Explicit IID_IImageList GUID to avoid any SDK lib linkage mismatches across MSVC versions
+static const GUID kIID_IImageList = {
+    0x46EB5926, 0x582E, 0x4017, { 0x9F, 0xDF, 0xE8, 0x99, 0x8D, 0xAA, 0x09, 0x50 }
+};
+
+struct ScopedComInit {
+    bool shouldUninit = false;
+    ScopedComInit() {
+        HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        if (hr == S_OK || hr == S_FALSE) {
+            shouldUninit = true;
+        }
+    }
+    ~ScopedComInit() {
+        if (shouldUninit) {
+            CoUninitialize();
+        }
+    }
+};
 
 static std::wstring utf8ToWstring(const std::string& utf8) {
     if (utf8.empty()) return L"";
@@ -18,6 +42,37 @@ static std::wstring utf8ToWstring(const std::string& utf8) {
     std::wstring ws(static_cast<size_t>(len), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), static_cast<int>(utf8.size()), &ws[0], len);
     return ws;
+}
+
+static bool endsWithIgnoreCase(const std::wstring& s, const std::wstring& suffix) {
+    if (s.size() < suffix.size()) return false;
+    size_t off = s.size() - suffix.size();
+    for (size_t i = 0; i < suffix.size(); ++i) {
+        if (std::towlower(s[off + i]) != std::towlower(suffix[i])) return false;
+    }
+    return true;
+}
+
+static HICON extractShellExtraLargeIcon(const std::wstring& wPath) {
+    SHFILEINFOW sfi{};
+    if (SHGetFileInfoW(wPath.c_str(), 0, &sfi, sizeof(sfi), SHGFI_SYSICONINDEX) != 0) {
+        IImageList* pImgList = nullptr;
+        // SHIL_EXTRALARGE (48x48) gives crisp icons on HiDPI without scaling artifacts
+        HRESULT hr = SHGetImageList(SHIL_EXTRALARGE, kIID_IImageList, reinterpret_cast<void**>(&pImgList));
+        if (SUCCEEDED(hr) && pImgList) {
+            HICON hIcon = nullptr;
+            HRESULT hrIcon = pImgList->GetIcon(sfi.iIcon, ILD_TRANSPARENT, &hIcon);
+            pImgList->Release();
+            if (SUCCEEDED(hrIcon) && hIcon) {
+                return hIcon;
+            }
+        }
+    }
+    SHFILEINFOW sfiFallback{};
+    if (SHGetFileInfoW(wPath.c_str(), 0, &sfiFallback, sizeof(sfiFallback), SHGFI_ICON | SHGFI_LARGEICON) != 0) {
+        return sfiFallback.hIcon;
+    }
+    return nullptr;
 }
 
 static bool renderHIconToArgb(HICON hIcon, int size, std::vector<jint>& outPixels) {
@@ -73,7 +128,6 @@ static bool renderHIconToArgb(HICON hIcon, int size, std::vector<jint>& outPixel
             DrawIconEx(memDc, 0, 0, hIcon, size, size, 0, nullptr, DI_MASK);
             SelectObject(memDc, oldMask);
             for (size_t i = 0; i < pixelCount; ++i) {
-                // In DI_MASK, white (0xFFFFFF) = transparent, black (0x000000) = opaque
                 uint32_t maskRgb = mpx[i] & 0x00FFFFFFu;
                 if (maskRgb == 0x00FFFFFFu) {
                     px[i] = 0x00000000u;
@@ -119,31 +173,66 @@ Java_com_angitq_toolbox_core_archive_NativeArchiveBridge_extractWindowsIconArgbN
     std::wstring wPath = utf8ToWstring(utf8Path);
     if (wPath.empty()) return nullptr;
 
+    // Ensure COM is initialized on JVM Dispatchers.IO threads before calling Shell APIs
+    ScopedComInit comInit;
+
     HICON hIcon = nullptr;
-    UINT iconId = 0;
-    UINT extracted = PrivateExtractIconsW(
-            wPath.c_str(),
-            static_cast<int>(icon_index),
-            clampedSize,
-            clampedSize,
-            &hIcon,
-            &iconId,
-            1,
-            LR_DEFAULTCOLOR
-    );
-    if (extracted == 0 || !hIcon) {
-        if (icon_index != 0) {
-            extracted = PrivateExtractIconsW(
-                    wPath.c_str(), 0, clampedSize, clampedSize, &hIcon, &iconId, 1, LR_DEFAULTCOLOR
-            );
+    bool isLnk = endsWithIgnoreCase(wPath, L".lnk");
+    bool isIco = endsWithIgnoreCase(wPath, L".ico");
+
+    if (isLnk) {
+        // Shortcuts (.lnk): resolve via Shell ExtraLarge ImageList (48x48) / SHGetFileInfoW
+        hIcon = extractShellExtraLargeIcon(wPath);
+    } else {
+        // 1. For .ico files, LoadImageW natively supports PNG-compressed Vista/Win10 high-DPI icons
+        if (isIco) {
+            hIcon = static_cast<HICON>(LoadImageW(
+                    nullptr, wPath.c_str(), IMAGE_ICON, clampedSize, clampedSize, LR_LOADFROMFILE));
+        }
+
+        // 2. PrivateExtractIconsW (exact size & index / negative resource ID support)
+        if (!hIcon) {
+            UINT iconId = 0;
+            UINT extracted = PrivateExtractIconsW(
+                    wPath.c_str(), static_cast<int>(icon_index),
+                    clampedSize, clampedSize, &hIcon, &iconId, 1, LR_DEFAULTCOLOR);
+            if (extracted == 0 || extracted == 0xFFFFFFFFu) {
+                hIcon = nullptr;
+            }
+        }
+        if (!hIcon && icon_index != 0) {
+            UINT iconId = 0;
+            UINT extracted = PrivateExtractIconsW(
+                    wPath.c_str(), 0, clampedSize, clampedSize, &hIcon, &iconId, 1, LR_DEFAULTCOLOR);
+            if (extracted == 0 || extracted == 0xFFFFFFFFu) {
+                hIcon = nullptr;
+            }
+        }
+
+        // 3. ExtractIconExW fallback
+        if (!hIcon) {
+            HICON hLarge = nullptr;
+            UINT cnt = ExtractIconExW(wPath.c_str(), static_cast<int>(icon_index), &hLarge, nullptr, 1);
+            if (cnt > 0 && hLarge) {
+                hIcon = hLarge;
+            } else if (icon_index != 0) {
+                cnt = ExtractIconExW(wPath.c_str(), 0, &hLarge, nullptr, 1);
+                if (cnt > 0 && hLarge) hIcon = hLarge;
+            }
+        }
+
+        // 4. Extensionless MSI Installer icon files (e.g. %WINDIR%\Installer\{GUID}\ARPPRODUCTICON.exe or ProductIcon)
+        if (!hIcon && !isIco) {
+            hIcon = static_cast<HICON>(LoadImageW(
+                    nullptr, wPath.c_str(), IMAGE_ICON, clampedSize, clampedSize, LR_LOADFROMFILE));
+        }
+
+        // 5. Shell ExtraLarge ImageList / SHGetFileInfoW final native fallback
+        if (!hIcon) {
+            hIcon = extractShellExtraLargeIcon(wPath);
         }
     }
-    if (extracted == 0 || !hIcon) {
-        SHFILEINFOW sfi{};
-        if (SHGetFileInfoW(wPath.c_str(), 0, &sfi, sizeof(sfi), SHGFI_ICON | SHGFI_LARGEICON) != 0) {
-            hIcon = sfi.hIcon;
-        }
-    }
+
     if (!hIcon) return nullptr;
 
     std::vector<jint> pixels;
