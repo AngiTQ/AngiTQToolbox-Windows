@@ -285,10 +285,14 @@ jobs:
           }
 
           Assert-Arm64Pe "$appDir/AngiTQToolbox.exe"
-          Assert-Arm64Pe "$appDir/runtime/bin/java.exe"
-          Assert-Arm64Pe "$appDir/app/resources/unrar-jni.dll"
-          Assert-Arm64Pe "$appDir/app/resources/ffmpeg.exe"
-          Assert-Arm64Pe "$appDir/app/resources/ffprobe.exe"
+          $jvmDll = Get-ChildItem -Path "$appDir/runtime" -Recurse -Filter "jvm.dll" | Select-Object -First 1
+          if (-not $jvmDll) { throw "Missing bundled jvm.dll in $appDir/runtime" }
+          Assert-Arm64Pe $jvmDll.FullName
+          foreach ($resBin in @("unrar-jni.dll", "ffmpeg.exe", "ffprobe.exe")) {
+            $found = Get-ChildItem -Path $appDir -Recurse -Filter $resBin | Select-Object -First 1
+            if (-not $found) { throw "Missing bundled resource binary: $resBin in $appDir" }
+            Assert-Arm64Pe $found.FullName
+          }
 
           # Verify Skiko Windows ARM64 runtime JAR is bundled
           $skikoArm64 = Get-ChildItem -Path "$appDir/app" -Filter "*skiko*windows-arm64*.jar" -Recurse
