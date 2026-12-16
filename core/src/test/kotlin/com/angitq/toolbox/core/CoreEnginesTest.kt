@@ -775,4 +775,51 @@ class CoreEnginesTest {
             }
         }
     }
+
+    @Test
+    fun testDefaultArchiveNamingMatchesAndroid() {
+        val dir = java.nio.file.Files.createTempDirectory("angitq_naming_test").toFile()
+        try {
+            val singleFile = File(dir, "quarterly_report.pdf").apply { writeText("pdf") }
+            val singleFolder = File(dir, "VacationPhotos").apply { mkdirs() }
+            val secondFile = File(dir, "notes.txt").apply { writeText("notes") }
+
+            assertEquals("quarterly_report", ArchiveEngine.resolveDefaultArchiveBaseName(listOf(singleFile)))
+            assertEquals("VacationPhotos", ArchiveEngine.resolveDefaultArchiveBaseName(listOf(singleFolder)))
+
+            val fixedDate = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).parse("2026-12-16")!!
+            assertEquals("20261216", ArchiveEngine.resolveDefaultArchiveBaseName(listOf(singleFile, secondFile), fixedDate))
+            assertEquals("20261216", ArchiveEngine.resolveDefaultArchiveBaseName(listOf(singleFile, singleFolder), fixedDate))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun testBatchDecompressFailureQuarantineAndPasswordDetection() {
+        val dir = java.nio.file.Files.createTempDirectory("angitq_batch_quarantine").toFile()
+        try {
+            assertTrue(ArchiveEngine.isPasswordRelatedError(IllegalStateException("Wrong password for archive")))
+            assertTrue(ArchiveEngine.isPasswordRelatedError(IllegalStateException("Data Error in encrypted file")))
+            assertFalse(ArchiveEngine.isPasswordRelatedError(IllegalStateException("Disk full")))
+
+            val part1 = File(dir, "demo.7z.001").apply { writeBytes(ByteArray(64) { 1 }) }
+            val part2 = File(dir, "demo.7z.002").apply { writeBytes(ByteArray(64) { 2 }) }
+            val failedDir = File(dir, "批量解压失败存档")
+
+            val moved = ArchiveEngine.moveArchiveToDirectory(part1, failedDir)
+            assertEquals(2, moved.size)
+            assertFalse(part1.exists())
+            assertFalse(part2.exists())
+            assertTrue(File(failedDir, "demo.7z.001").exists())
+            assertTrue(File(failedDir, "demo.7z.002").exists())
+
+            val partialDir = File(dir, "partial_out").apply { mkdirs() }
+            File(partialDir, "half_written.bin").writeText("partial")
+            ArchiveEngine.cleanupFailedExtraction(partialDir, existedInitially = false, initialSnapshot = emptySet())
+            assertFalse(partialDir.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

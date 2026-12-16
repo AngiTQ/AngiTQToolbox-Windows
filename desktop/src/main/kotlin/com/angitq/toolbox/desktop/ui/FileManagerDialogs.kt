@@ -67,8 +67,7 @@ fun CompressArchiveDialog(
     onConfirm: (CompressRequest) -> Unit
 ) {
     val defaultBase = remember(sourceFiles) {
-        if (sourceFiles.size == 1) sourceFiles.first().nameWithoutExtension.ifBlank { sourceFiles.first().name }
-        else "${defaultDir.name.ifBlank { "archive" }}_packed"
+        ArchiveEngine.resolveDefaultArchiveBaseName(sourceFiles)
     }
     var archiveName by remember { mutableStateOf(defaultBase) }
     var format by remember { mutableStateOf("zip") }
@@ -1669,7 +1668,7 @@ fun SettingsAboutDialog(
                         else -> arch.uppercase()
                     }
                 }
-                Text("v2.0.5 ($runtimeArchLabel) · 同步 Android v1.12.4 内核与视觉", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("v2.0.6 ($runtimeArchLabel) · 同步 Android v1.12.5 内核与视觉", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, "关闭") }
         }

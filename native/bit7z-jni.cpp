@@ -268,28 +268,53 @@ struct Bit7zCallbackState {
     std::mutex mutex;
 };
 
+static std::string formatBytesShort(uint64_t bytes) {
+    char buf[64];
+    constexpr double KB = 1024.0;
+    constexpr double MB = 1024.0 * 1024.0;
+    constexpr double GB = 1024.0 * 1024.0 * 1024.0;
+    if (bytes >= static_cast<uint64_t>(GB)) {
+        std::snprintf(buf, sizeof(buf), "%.2f GB", static_cast<double>(bytes) / GB);
+    } else if (bytes >= static_cast<uint64_t>(MB)) {
+        std::snprintf(buf, sizeof(buf), "%.1f MB", static_cast<double>(bytes) / MB);
+    } else if (bytes >= static_cast<uint64_t>(KB)) {
+        std::snprintf(buf, sizeof(buf), "%.0f KB", static_cast<double>(bytes) / KB);
+    } else {
+        std::snprintf(buf, sizeof(buf), "%llu B", static_cast<unsigned long long>(bytes));
+    }
+    return std::string(buf);
+}
+
 static double computeBlendedProgress(const Bit7zCallbackState& st) {
+    // 7-Zip/bit7z fires fileCallback when STARTING each file (not when finished).
+    // Previously, for a single >100MB file (totalItems == 1), fileCallback incremented
+    // processedFiles to 1 while processedBytes was still 0, causing fileProg * 0.96 = 0.96
+    // to latch immediately and stall the progress bar at 96% until completion!
     double byteProg = (st.totalSize > 0)
         ? (std::min)(1.0, static_cast<double>(st.processedBytes) / static_cast<double>(st.totalSize))
         : 0.0;
-    double fileProg = (st.totalItems > 0)
-        ? (std::min)(1.0, static_cast<double>(st.processedFiles) / static_cast<double>(st.totalItems))
+    uint64_t completedFiles = (st.processedFiles > 0) ? (st.processedFiles - 1) : 0;
+    double completedFileProg = (st.totalItems > 1 && completedFiles > 0)
+        ? (std::min)(1.0, static_cast<double>(completedFiles) / static_cast<double>(st.totalItems))
         : 0.0;
 
     double combined = 0.0;
-    if (byteProg > 0.001 && fileProg > 0.001) {
-        // Blend byte progress (70%) and file count progress (30%) for smooth updates across mixed file sizes
-        combined = 0.70 * byteProg + 0.30 * fileProg;
-        if (byteProg > combined) combined = 0.85 * byteProg + 0.15 * fileProg;
-    } else if (byteProg > 0.001) {
-        combined = byteProg;
-    } else if (fileProg > 0.001) {
-        // Crucial for solid archives / many small files before 7-Zip flushes SetCompleted bytes
-        combined = fileProg * 0.96;
+    if (byteProg > 0.0005) {
+        // Real byte progress from 7-Zip SetCompleted is always authoritative.
+        // Never allow file-start counts to leap ahead of real byte progress on large files.
+        if (st.totalItems > 1 && completedFileProg > 0.001) {
+            combined = 0.92 * byteProg + 0.08 * completedFileProg;
+            if (byteProg > combined) combined = byteProg;
+        } else {
+            combined = byteProg;
+        }
+    } else if (completedFileProg > 0.001) {
+        // Conservative cap for solid archives buffering many tiny files before SetCompleted arrives
+        combined = completedFileProg * 0.35;
     } else if (st.processedFiles > 0) {
-        combined = 0.02;
+        combined = 0.015;
     }
-    if (combined >= 0.995) combined = 0.995;
+    if (combined >= 0.99) combined = 0.99;
     if (combined < st.lastProgress) combined = st.lastProgress;
     return combined;
 }
@@ -315,8 +340,8 @@ static void emitCallbackProgress(
             : 1000LL;
 
         if (!force && clamped < 1.0) {
-            if (elapsed_ms < 80) return;
-            if (state->hasEmitted && (clamped - state->lastProgress) < 0.002 && elapsed_ms < 220) return;
+            if (elapsed_ms < 60) return;
+            if (state->hasEmitted && (clamped - state->lastProgress) < 0.0015 && elapsed_ms < 200) return;
         }
 
         state->lastProgress = clamped;
@@ -332,13 +357,18 @@ static void emitCallbackProgress(
             if (slashPos != std::string::npos && slashPos + 1 < fileTail.size()) {
                 fileTail = fileTail.substr(slashPos + 1);
             }
-            if (state->totalItems > 0 && state->processedFiles > 0) {
+            std::string byteHint;
+            if (state->totalSize >= 10ULL * 1024ULL * 1024ULL && state->processedBytes > 0) {
+                uint64_t shownBytes = (std::min)(state->processedBytes, state->totalSize);
+                byteHint = " [" + formatBytesShort(shownBytes) + " / " + formatBytesShort(state->totalSize) + "]";
+            }
+            if (state->totalItems > 1 && state->processedFiles > 0) {
                 uint64_t shownFiles = (std::min)(state->processedFiles, state->totalItems);
-                msgToSend = state->actionName + " (" + std::to_string(shownFiles) + "/" + std::to_string(state->totalItems) + "): " + fileTail;
+                msgToSend = state->actionName + " (" + std::to_string(shownFiles) + "/" + std::to_string(state->totalItems) + ")" + byteHint + (fileTail.empty() ? "" : ": " + fileTail);
             } else if (!fileTail.empty()) {
-                msgToSend = state->actionName + ": " + fileTail;
+                msgToSend = state->actionName + byteHint + ": " + fileTail;
             } else {
-                msgToSend = state->actionName + "...";
+                msgToSend = state->actionName + byteHint + "...";
             }
         }
     }

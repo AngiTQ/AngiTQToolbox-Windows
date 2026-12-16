@@ -42,6 +42,14 @@ fun AdvancedToolsTab(
     val tools = remember {
         listOf(
             ToolCardSpec(
+                id = "batch_compress",
+                title = "批量压缩",
+                subtitle = "与 Android 端一致：支持多选文件/文件夹合并打包或分别打包，ZIP/7Z 加密与日期命名",
+                badge = "合并 / 分别打包",
+                icon = Icons.Default.FolderZip,
+                accent = Color(0xFF2563EB)
+            ),
+            ToolCardSpec(
                 id = "ezconvert",
                 title = "音视频格式转换",
                 subtitle = "内置 FFmpeg：视频转码压缩、无损裁剪、音频提取、视频转 GIF",
@@ -223,6 +231,7 @@ fun AdvancedToolsTab(
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when (activeToolId) {
+                    "batch_compress" -> BatchCompressTab(incomingFiles, onConsumeIncoming, onShowMessage)
                     "ezconvert" -> EzConvertTab(incomingFiles, onConsumeIncoming, onShowMessage)
                     "bili_merge" -> BiliMergeTab(incomingFiles, onConsumeIncoming, onShowMessage)
                     "camouflage" -> CamouflageTab(incomingFiles, onConsumeIncoming, onShowMessage)

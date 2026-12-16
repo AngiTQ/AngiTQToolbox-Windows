@@ -16,7 +16,7 @@ on:
           - arm64
           - x64
       release_tag:
-        description: 'Optional existing tag (e.g. v2.0.5) to attach release assets to'
+        description: 'Optional existing tag (e.g. v2.0.6) to attach release assets to'
         required: false
         default: ''
         type: string
@@ -347,32 +347,26 @@ jobs:
 
             ### 下载版本说明
             - **Windows ARM64 原生版（骁龙 Snapdragon X / Surface Pro X / Windows 11 ARM64）**：
-              - 安装版：`AngiTQToolbox-2.0.5-arm64.exe`
+              - 安装版：`AngiTQToolbox-2.0.6-arm64.exe`
               - 绿色便携版：`AngiTQToolbox-Windows-arm64-Portable.zip`
               - 全链路原生 ARM64 编译：**ARM64 JDK 21 运行时 + Compose Skiko Windows ARM64 原生渲染 + ARM64/NEON 硬件加速 `unrar-jni.dll`（7-Zip 26.06 / bit7z 4.1.0 / UnRAR 7.30 Final / Win32 图标提取）+ 原生静态 ARM64 FFmpeg (`ffmpeg.exe` / `ffprobe.exe`)**，零转译原生全速运行。
             - **Windows x64 原生版（传统 Intel / AMD 64 位电脑）**：
-              - 安装版：`AngiTQToolbox-2.0.5.exe`
+              - 安装版：`AngiTQToolbox-2.0.6.exe`
               - 绿色便携版：`AngiTQToolbox-Windows-x64-Portable.zip`
 
-            ### v2.0.5 更新重点
-            - **文件管理新增高速视频文件缩略图预览（列表 & 网格双视图同步）**：
-              - 升级为 **双引擎 + 内存/磁盘二级缓存** 视频缩略图方案：优先调用 Windows 原生 Shell 缩略图缓存（`IShellItemImageFactory` + `SIIGBF_THUMBNAILONLY`，毫秒级秒开不拉起子进程），无系统解码器的格式（如 `MKV / FLV / TS / RMVB / WEBM / M4S / HEVC` 等）自动无缝回退至内置原生 `ffmpeg.exe` 关键帧极速抽帧（并发限流 + 超时保护 + 磁盘 JPEG 持久化缓存）。
-              - 列表视图与网格视图同步展示圆角视频缩略图与居中白色播放徽标，一眼区分视频与静态图片，大文件夹流畅滑动零闪烁。
-            - **修复独立同名文件夹解压、7z 字典显示遮挡，并同步 Android 端常用提取口令与密码管理**：
-              - 修复 `TAR / TAR.GZ / TAR.BZ2 / TAR.XZ / GZ / BZ2 / XZ / WIM` 等格式选择「独立同名文件夹」解压时，因目标路径未剥离非 zip/7z/rar 扩展名而与压缩包文件重名报错 `Could not open the file: The system cannot find the path specified.` 的问题；新增全格式复合后缀剥离与同名文件碰撞自动规避逻辑（如 `report.txt.gz` 同级已有 `report.txt` 时自动解压至 `report/` 文件夹）。
-              - 优化「压缩与分卷打包」界面 7Z 字典大小布局，由单行溢出改为 2 行 4 列自适应网格，完整展示 `自动 / 1 MB / 4 MB / 8 MB / 16 MB / 32 MB / 64 MB / 128 MB` 无遮挡。
-              - 解压弹窗与「设置」页完整对齐 Android 端 **「常用提取口令（点击一键极速填充）」** 与 **「记住的密码管理」**：支持加密存储常用口令本（最多 20 条）、一键填充与红叉删除确认、勾选「记住密码」与「保存至常用密码本」，以及集中查看/显隐明文/新增/复制/单条删除/清空管理。
-            - **100% 对齐 Android 端 10 种压缩格式并彻底修复 GZ 压缩 ClassFactory 报错**：
-              - 完整对齐 Android 端全部 10 种压缩格式：**`ZIP`、`7Z`、`TAR`、`TAR.GZ`、`TAR.BZ2`、`TAR.XZ`、`GZ`、`BZ2`、`XZ`、`WIM`**，并同步 7Z 算法（`LZMA2 / LZMA / PPMd / Copy`）与字典大小配置。
-              - 在原生 7-Zip 动态库（`unrar-jni.dll`）中补齐编译并注册 **`GzHandler.cpp`**，彻底修复选择 GZ 压缩时出现 `无法初始化输出存档对象: ClassFactory ...` 的问题；同步修复中文 Windows 下原生 C++ 异常提示编码乱码问题。
-              - 对齐 Android 端两阶段 TAR 打包与智能命名逻辑：单文件选择 `GZ/BZ2/XZ` 时保留原扩展名（如 `report.txt.gz`），多文件或文件夹选择 `GZ/BZ2/XZ` 时自动打包为 `.tar.gz / .tar.bz2 / .tar.xz`，并支持 `.tar.gz / .tar.bz2 / .tar.xz` 一键两阶段直接解压。
-            - **新增原生 Windows ARM64 (`windows-arm64`) 架构完整支持**：全链路原生 ARM64 运行时、NEON/AES/CRC32 硬件加速压缩解压内核、静态 ARM64 FFmpeg、`Program Files (Arm)` 应用图标扫描兼容与「关于」页架构识别显示。
-            - **图片像素混淆 & 还原 100% 复刻 Android 端原版布局、按钮与交互逻辑**：
-              - 彻底移除多余按钮、额外切换栏与不统一的滚动布局，完全同步 Android 端单卡全屏工作台设计：顶部标题与「控制轨: N张」徽章、中上部「6 种模式下拉选择 + 数学密钥输入」、中央大图预览区（支持鼠标左右拖拽/键盘方向键切换、左下角实时显示文件名与混淆状态、右键或长按弹出「工作流图片操作选项」与「图片物理属性详情」）、底部横向实时缩略图控制轨（带绿色已处理圆点与末尾 `+` 追图按钮）、以及底部严格一致的双行操作按钮（第一行：`当前混淆 / 当前解密 / 批量混淆 / 批量解密`；第二行：`存本图 / 批量保存 / 还原原图 / 批量还原 / 移除本图 / 批量移除`），完整支持多图控制轨实时预览与单张图片独立保存。
-            - **全面修复应用管理中部分 Windows 软件不显示图标的问题**：
-              - 底层 Win32 原生图标提取器（`win_icon_jni.cpp`）新增后台线程 COM 自动初始化（`CoInitializeEx`），修复 `SHGetFileInfoW` 在后台线程静默失效的问题；并扩展支持 `LoadImageW`（现代 PNG 压缩 `.ico` 与无后缀 MSI 图标）、`PrivateExtractIconsW`、`ExtractIconExW` 以及 `SHGetImageList(SHIL_EXTRALARGE)` 高清 48px 外壳与 `.lnk` 快捷方式图标提取。
-              - `WindowsAppManagerEngine` 升级为 **7 层级联图标探测引擎**：依次解析注册表 `DisplayIcon`（含相对路径、空格路径、环境变量与 `Program Files` / `Program Files (Arm)` 跨架构匹配）→ MSI 安装器 `ProductIcon` 注册表与 `%WINDIR%\Installer\{GUID}` 缓存图标 → 开始菜单与桌面 `.lnk` 快捷方式图标（覆盖微信/QQ/Chrome/Edge/Electron/Steam/WPS 等）→ 安装目录深度 2 层子目录扫描 → `App Paths` 注册表 → 卸载程序图标，并对所有候选源自动顺延尝试直至成功提取。
-
+            ### v2.0.6 更新重点
+            - **全面修复超 100MB 大文件压缩卡在 96% 的问题（全格式生效）**：
+              - 重构底层 `bit7z-jni.cpp` 进度融合算法，修正 7-Zip `fileCallback` 在刚打开大文件时将进度误锁死在 96% 的缺陷；全格式（7Z / ZIP / TAR / GZ / BZ2 / XZ / WIM）均改为基于真实字节流平滑实时递增，大文件同步展示已处理体积（如 `[128.4 MB / 256.0 MB]`），同时优化 Zip4j 备用引擎实时进度监听。
+            - **完整同步 Android 端「批量压缩」与「批量解压」体验**：
+              - **高级工具页新增「批量压缩」**：与 Android 端布局及选项完全一致（统一输出格式 `ZIP 归档` / `7Z 归档`、打包模式 `合并打包` / `分别打包`、密码与记住密码、实时进度与一键打开目录）。
+              - **文件管理右键菜单 & 底部多选悬浮栏新增「批量压缩」与「批量解压」**：智能批量解压完整复刻 Android 端流程，自动过滤后续分卷、支持解压到各自独立文件夹或同一个今日文件夹（`yyyy-MM-dd`）、常用口令一键填充、圆形进度与剩余时间预估，遇到密码错误或损坏时弹出交互式处理窗口（支持「重新输入密码继续解压」并勾选「将此密码同时应用至后续压缩包」、「跳过继续解压」自动将失败存档及分卷移入「批量解压失败存档」、以及「终止批量解压」）。
+            - **压缩包命名方式与 Android 端完全一致**：单文件/文件夹默认取原文件名或目录名，多文件合并打包默认按当日日期命名（如 `20261216`）。
+            - **修复文件管理器过滤输入框与右键菜单遮挡**：
+              - 修复当前目录过滤输入框内文字垂直被遮挡的问题，文本居中清晰完整显示。
+              - 精简文件右键菜单（移除「解压到独立同名文件夹」「解压到当前文件夹」「高级解压与预览...」「发送到：文件伪装」），并为菜单增加紧凑排版与最大高度约束，彻底解决多选文件后右键弹窗上端或下端内容显示不全的问题。
+            - **新增桌面端原生操作逻辑习惯**：
+              - 支持 **鼠标拖拽框选文件**（列表与网格双视图均可单选/多选，按住 `Ctrl` 拖拽可累加选择，单击空白处取消选择）。
+              - 支持 **空白处右键菜单**：快速新建文件夹（亦支持快捷键 `Ctrl+Shift+N`）、粘贴（`Ctrl+V`）、刷新（`F5`）、全选（`Ctrl+A`）、切换列表/网格视图、显隐隐藏文件与在资源管理器中打开。
             ### 核心特性回顾
             - 同步 Android 端图标与 LiquidGlass 视觉体系；内置 **UnRAR 7.30 正式版 + 7-Zip 26.06 + bit7z 4.1.0 + Zip4j 2.12.0 + 静态 FFmpeg**，开箱即用。
             - 高速原生 7-Zip 优先引擎、平滑准确进度条与 ETA、系统回收站集成、多文件勾选、复制/解压冲突处理弹窗（重命名/覆盖/跳过）、7z / ZIP（数字分卷 `.zip.001` & 传统 PKWare 分卷 `.z01/.zip`）/ TAR / WIM / GZ / BZ2 / XZ 及小数自定义分卷大小。

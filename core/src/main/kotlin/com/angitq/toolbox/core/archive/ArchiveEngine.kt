@@ -20,6 +20,8 @@ import java.io.RandomAccessFile
 import java.nio.charset.Charset
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 data class ZipDiskInfo(
@@ -105,6 +107,107 @@ object ArchiveEngine {
      * - Multiple files or directory with gz/bz2/xz automatically upgrades to ".tar.gz" / ".tar.bz2" / ".tar.xz".
      * - All other formats append ".$format" without duplicating an already-present extension.
      */
+    /**
+     * Resolves the default archive base name (without extension), 100% synced with Android:
+     * - Single directory: directory name as-is (e.g. "Photos")
+     * - Single file: file name without last extension (e.g. "report.pdf" -> "report")
+     * - Multiple files/folders: today's compact date "yyyyMMdd" (e.g. "20261216")
+     */
+    fun resolveDefaultArchiveBaseName(sourceFiles: List<File>, date: Date = Date()): String {
+        if (sourceFiles.size == 1) {
+            val f = sourceFiles.first()
+            return if (f.isDirectory) f.name else f.nameWithoutExtension.ifBlank { f.name }
+        }
+        return SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(date)
+    }
+
+    /**
+     * Returns true if [file] is a secondary (non-first) split volume part such as .002, .part2.rar, .z01, .r00,
+     * so batch decompression automatically skips duplicate split parts just like Android FileUtils.isSecondarySplitPart.
+     */
+    fun isSecondarySplitPart(file: File): Boolean {
+        if (!file.isFile) return false
+        val parts = findSplitParts(file)
+        if (parts.size <= 1) return false
+        val first = parts.firstOrNull() ?: return false
+        return !first.absolutePath.equals(file.absolutePath, ignoreCase = true)
+    }
+
+    /**
+     * Detects password-related extraction errors across 7-Zip / bit7z / Zip4j / UnRAR engines.
+     */
+    fun isPasswordRelatedError(err: Throwable?): Boolean {
+        if (err == null) return false
+        var cur: Throwable? = err
+        val sb = StringBuilder()
+        var depth = 0
+        while (cur != null && depth++ < 6) {
+            cur.message?.let { sb.append(' ').append(it) }
+            cur = cur.cause
+        }
+        val msg = sb.toString().lowercase(Locale.ROOT)
+        return msg.contains("wrong password") ||
+            msg.contains("password") ||
+            msg.contains("encrypted") ||
+            msg.contains("密码") ||
+            msg.contains("口令") ||
+            msg.contains("crc failed") ||
+            msg.contains("data error") ||
+            msg.contains("wrong_password") ||
+            msg.contains("checksum")
+    }
+
+    /**
+     * Moves a skipped/failed archive (and all of its associated split volume parts) into [targetDir]
+     * (e.g. "批量解压失败存档"), avoiding filename collisions and supporting cross-drive fallback.
+     */
+    fun moveArchiveToDirectory(archiveFile: File, targetDir: File): List<File> {
+        if (!targetDir.exists()) targetDir.mkdirs()
+        val parts = findSplitParts(archiveFile).ifEmpty { listOf(archiveFile) }.filter { it.exists() }
+        val moved = mutableListOf<File>()
+        for (part in parts) {
+            var dest = File(targetDir, part.name)
+            if (dest.exists()) {
+                val stem = part.nameWithoutExtension.ifBlank { part.name }
+                val ext = part.extension
+                var idx = 1
+                while (dest.exists()) {
+                    dest = File(targetDir, if (ext.isNotEmpty()) "${stem}_$idx.$ext" else "${stem}_$idx")
+                    idx++
+                }
+            }
+            val ok = part.renameTo(dest) || runCatching {
+                part.copyTo(dest, overwrite = false)
+                part.delete()
+            }.getOrDefault(false)
+            if (ok && dest.exists()) {
+                moved.add(dest)
+            }
+        }
+        return moved
+    }
+
+    /**
+     * Cleans up partially extracted files after a failed/skipped extraction attempt.
+     */
+    fun cleanupFailedExtraction(destDir: File, existedInitially: Boolean, initialSnapshot: Set<String>) {
+        runCatching {
+            if (!existedInitially) {
+                if (destDir.exists()) destDir.deleteRecursively()
+            } else if (destDir.exists() && destDir.isDirectory) {
+                destDir.walkBottomUp().forEach { f ->
+                    if (f != destDir && f.absolutePath !in initialSnapshot) {
+                        if (f.isFile) {
+                            f.delete()
+                        } else if (f.isDirectory && f.listFiles().isNullOrEmpty()) {
+                            f.delete()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fun resolveCompressOutputFile(
         targetDir: File,
         baseName: String,
@@ -1324,9 +1427,27 @@ object ArchiveEngine {
                 return
             }
 
+            val totalBytes = sourceFiles.sumOf { f ->
+                if (f.isFile) f.length().coerceAtLeast(1L)
+                else f.walkTopDown().filter { it.isFile }.sumOf { it.length() }.coerceAtLeast(1L)
+            }.coerceAtLeast(1L)
+            var doneBytes = 0L
+            zf.isRunInThread = true
             sourceFiles.forEachIndexed { idx, src ->
-                onProgress?.invoke(idx.toFloat() / sourceFiles.size, "正在压缩: ${src.name}")
+                val srcBytes = if (src.isFile) src.length().coerceAtLeast(1L)
+                else src.walkTopDown().filter { it.isFile }.sumOf { it.length() }.coerceAtLeast(1L)
                 if (src.isDirectory) zf.addFolder(src, params) else zf.addFile(src, params)
+                val pm = zf.progressMonitor
+                while (pm.state == net.lingala.zip4j.progress.ProgressMonitor.State.BUSY) {
+                    val itemFrac = (pm.percentDone.coerceIn(0, 100) / 100f)
+                    val overall = ((doneBytes + srcBytes * itemFrac) / totalBytes.toFloat()).coerceIn(0.01f, 0.99f)
+                    onProgress?.invoke(overall, "正在压缩 (${idx + 1}/${sourceFiles.size}): ${src.name}")
+                    Thread.sleep(60)
+                }
+                if (pm.result == net.lingala.zip4j.progress.ProgressMonitor.Result.ERROR) {
+                    throw pm.exception ?: IllegalStateException("Zip4j 压缩失败: ${src.name}")
+                }
+                doneBytes += srcBytes
             }
             onProgress?.invoke(1f, "ZIP 压缩完成")
             return

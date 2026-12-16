@@ -2,6 +2,7 @@ package com.angitq.toolbox.desktop.ui
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -25,14 +26,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.*
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.angitq.toolbox.core.archive.*
@@ -137,7 +147,24 @@ fun FileManagerTab(
 
     // Dialog states
     var showCompressDialog by remember { mutableStateOf(false) }
+    var showBatchCompressDialog by remember { mutableStateOf(false) }
+    var batchDecompressTargets by remember { mutableStateOf<List<File>?>(null) }
     var extractTargetFile by remember { mutableStateOf<File?>(null) }
+
+    // Desktop marquee box-selection & empty-space context menu states
+    val density = LocalDensity.current
+    var viewportCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val itemBounds = remember { mutableStateMapOf<String, Rect>() }
+    var marqueeStart by remember { mutableStateOf<Offset?>(null) }
+    var marqueeCurrent by remember { mutableStateOf<Offset?>(null) }
+    var blankMenuExpanded by remember { mutableStateOf(false) }
+    var blankMenuOffset by remember { mutableStateOf(DpOffset.Zero) }
+    val latestSelectedPaths by rememberUpdatedState(selectedPaths)
+    LaunchedEffect(currentDir, isGridView) {
+        itemBounds.clear()
+        marqueeStart = null
+        marqueeCurrent = null
+    }
     var imageViewerState by remember { mutableStateOf<Pair<List<File>, Int>?>(null) }
     var largeViewerFile by remember { mutableStateOf<File?>(null) }
     var propertiesFile by remember { mutableStateOf<File?>(null) }
@@ -514,6 +541,10 @@ fun FileManagerTab(
                 val ctrl = ev.isCtrlPressed
                 val shift = ev.isShiftPressed
                 when {
+                    ctrl && shift && ev.key == Key.N -> {
+                        showNewFolderDialog = true
+                        true
+                    }
                     ctrl && ev.key == Key.A -> {
                         selectedPaths = files.map { it.absolutePath }.toSet()
                         true
@@ -784,18 +815,62 @@ fun FileManagerTab(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = { Text("过滤当前目录文件...", fontSize = 12.sp) },
-                            leadingIcon = { Icon(Icons.Default.Search, null, modifier = Modifier.size(16.dp)) },
-                            trailingIcon = if (searchQuery.isNotEmpty()) {
-                                { IconButton(onClick = { searchQuery = "" }) { Icon(Icons.Default.Close, "清空", modifier = Modifier.size(14.dp)) } }
-                            } else null,
-                            singleLine = true,
-                            modifier = Modifier.width(240.dp).height(46.dp),
-                            textStyle = LocalTextStyle.current.copy(fontSize = 13.sp)
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (searchQuery.isNotEmpty()) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                                else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier.width(250.dp).height(38.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Default.Search,
+                                    contentDescription = "过滤",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Box(
+                                    modifier = Modifier.weight(1f),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    if (searchQuery.isEmpty()) {
+                                        Text(
+                                            "过滤当前目录文件...",
+                                            fontSize = 13.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = searchQuery,
+                                        onValueChange = { searchQuery = it },
+                                        singleLine = true,
+                                        textStyle = LocalTextStyle.current.copy(
+                                            fontSize = 13.sp,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        ),
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { searchQuery = "" },
+                                        modifier = Modifier.size(24.dp)
+                                    ) {
+                                        Icon(Icons.Default.Close, "清空", modifier = Modifier.size(14.dp))
+                                    }
+                                }
+                            }
+                        }
 
                         if (clipboard != null) {
                             FilledTonalButton(onClick = { initiatePaste() }) {
@@ -921,133 +996,328 @@ fun FileManagerTab(
                         }
                     }
 
-                    // File list or grid
-                    if (files.isEmpty()) {
-                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
-                                Text("当前目录为空（可将 Windows 文件直接拖入此窗口）", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    // File list or grid with Windows desktop marquee box-selection & blank-space right-click menu
+                    val selectedArchives = remember(selectedFiles) {
+                        selectedFiles.filter { !it.isDirectory && ArchiveEngine.isArchiveOrSplitFile(it) }
+                    }
+                    val marqueePrimaryColor = MaterialTheme.colorScheme.primary
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .onGloballyPositioned { viewportCoords = it }
+                            .pointerInput(currentDir, isGridView, files) {
+                                val scrollbarGuardPx = 18.dp.toPx()
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val downEv = awaitPointerEvent(PointerEventPass.Initial)
+                                        if (downEv.type != PointerEventType.Press || !downEv.buttons.isPrimaryPressed) continue
+                                        val firstChange = downEv.changes.firstOrNull() ?: continue
+                                        if (firstChange.isConsumed) continue
+                                        val downPos = firstChange.position
+                                        if (downPos.x >= size.width - scrollbarGuardPx) continue
+
+                                        val ctrlHeld = downEv.keyboardModifiers.isCtrlPressed
+                                        val initialSel = latestSelectedPaths
+                                        val startedOnItem = itemBounds.values.any { it.contains(downPos) }
+                                        var dragging = false
+
+                                        while (true) {
+                                            val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                            val ch = ev.changes.firstOrNull() ?: break
+                                            if (ev.type == PointerEventType.Move && ev.buttons.isPrimaryPressed) {
+                                                val pos = ch.position
+                                                if (!dragging) {
+                                                    val dx = pos.x - downPos.x
+                                                    val dy = pos.y - downPos.y
+                                                    if (dx * dx + dy * dy >= 49f) { // 7px drag threshold
+                                                        dragging = true
+                                                    }
+                                                }
+                                                if (dragging) {
+                                                    ch.consume()
+                                                    marqueeStart = downPos
+                                                    marqueeCurrent = pos
+                                                    val selRect = Rect(
+                                                        left = minOf(downPos.x, pos.x),
+                                                        top = minOf(downPos.y, pos.y),
+                                                        right = maxOf(downPos.x, pos.x),
+                                                        bottom = maxOf(downPos.y, pos.y)
+                                                    )
+                                                    val hits = itemBounds.entries
+                                                        .asSequence()
+                                                        .filter { it.value.overlaps(selRect) }
+                                                        .map { it.key }
+                                                        .toSet()
+                                                    selectedPaths = if (ctrlHeld) (initialSel + hits) else hits
+                                                }
+                                            } else if (ev.type == PointerEventType.Release || !ev.buttons.isPrimaryPressed) {
+                                                if (dragging) {
+                                                    ch.consume()
+                                                    marqueeStart = null
+                                                    marqueeCurrent = null
+                                                } else if (!startedOnItem && !ctrlHeld) {
+                                                    selectedPaths = emptySet()
+                                                    runCatching { focusRequester.requestFocus() }
+                                                }
+                                                break
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            .onPointerEvent(PointerEventType.Press, PointerEventPass.Main) { ev ->
+                                if (ev.changes.any { it.isConsumed }) return@onPointerEvent
+                                if (ev.buttons.isSecondaryPressed) {
+                                    ev.changes.forEach { it.consume() }
+                                    val pos = ev.changes.first().position
+                                    blankMenuOffset = with(density) { DpOffset(pos.x.toDp(), pos.y.toDp()) }
+                                    blankMenuExpanded = true
+                                }
+                            }
+                    ) {
+                        if (files.isEmpty()) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
+                                    Text("当前目录为空（右键空白处可新建文件夹，或直接拖入文件）", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        } else if (isGridView) {
+                            LazyVerticalGrid(
+                                state = gridState,
+                                columns = GridCells.Adaptive(minSize = 148.dp),
+                                modifier = Modifier.fillMaxSize().padding(end = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                contentPadding = PaddingValues(bottom = if (selectedFiles.isNotEmpty()) 72.dp else 24.dp)
+                            ) {
+                                itemsIndexed(files, key = { _, f -> f.absolutePath }) { idx, file ->
+                                    val effectiveTargets = if (file.absolutePath in selectedPaths) selectedFiles else listOf(file)
+                                    val effectiveArchives = effectiveTargets.filter { !it.isDirectory && ArchiveEngine.isArchiveOrSplitFile(it) }
+                                    DisposableEffect(file.absolutePath) {
+                                        onDispose { itemBounds.remove(file.absolutePath) }
+                                    }
+                                    FileItemContainer(
+                                        file = file,
+                                        isSelected = file.absolutePath in selectedPaths,
+                                        isRecentViewed = file.absolutePath in highlightsByPath,
+                                        isGrid = true,
+                                        hasBatchArchives = effectiveArchives.isNotEmpty(),
+                                        batchArchiveCount = effectiveArchives.size,
+                                        onReportBounds = { coords ->
+                                            val vc = viewportCoords
+                                            if (vc != null && vc.isAttached && coords.isAttached) {
+                                                itemBounds[file.absolutePath] = vc.localBoundingBoxOf(coords, clipBounds = false)
+                                            }
+                                        },
+                                        onToggleCheck = {
+                                            focusRequester.requestFocus()
+                                            val p = file.absolutePath
+                                            selectedPaths = if (p in selectedPaths) selectedPaths - p else selectedPaths + p
+                                            lastClickedIndex = idx
+                                        },
+                                        onSelect = { ctrl, shift ->
+                                            focusRequester.requestFocus()
+                                            selectedPaths = computeNextSelection(files, selectedPaths, idx, lastClickedIndex, ctrl, shift)
+                                            lastClickedIndex = idx
+                                        },
+                                        onDoubleClick = { openFileItem(file) },
+                                        onCompress = {
+                                            if (file.absolutePath !in selectedPaths) selectedPaths = setOf(file.absolutePath)
+                                            showCompressDialog = true
+                                        },
+                                        onBatchCompress = {
+                                            if (file.absolutePath !in selectedPaths) selectedPaths = setOf(file.absolutePath)
+                                            showBatchCompressDialog = true
+                                        },
+                                        onBatchDecompress = {
+                                            if (effectiveArchives.isNotEmpty()) {
+                                                batchDecompressTargets = effectiveArchives
+                                            }
+                                        },
+                                        onRename = { renameTargetFile = file },
+                                        onCopy = {
+                                            clipboard = FileClipboard(effectiveTargets, isCut = false)
+                                            onShowMessage("已复制 ${effectiveTargets.size} 项")
+                                        },
+                                        onCut = {
+                                            clipboard = FileClipboard(effectiveTargets, isCut = true)
+                                            onShowMessage("已剪切 ${effectiveTargets.size} 项")
+                                        },
+                                        onDelete = {
+                                            if (file.absolutePath !in selectedPaths) selectedPaths = setOf(file.absolutePath)
+                                            deleteSelected(permanent = false)
+                                        },
+                                        onSendToTool = { tool ->
+                                            onSendToTool(tool, effectiveTargets)
+                                        },
+                                        onProperties = { propertiesFile = file },
+                                        onHexView = { largeViewerFile = file }
+                                    )
+                                }
+                            }
+                            LiquidVerticalScrollbar(gridState)
+                        } else {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxSize().padding(end = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                contentPadding = PaddingValues(bottom = if (selectedFiles.isNotEmpty()) 72.dp else 24.dp)
+                            ) {
+                                itemsIndexed(files, key = { _, f -> f.absolutePath }) { idx, file ->
+                                    val effectiveTargets = if (file.absolutePath in selectedPaths) selectedFiles else listOf(file)
+                                    val effectiveArchives = effectiveTargets.filter { !it.isDirectory && ArchiveEngine.isArchiveOrSplitFile(it) }
+                                    DisposableEffect(file.absolutePath) {
+                                        onDispose { itemBounds.remove(file.absolutePath) }
+                                    }
+                                    FileItemContainer(
+                                        file = file,
+                                        isSelected = file.absolutePath in selectedPaths,
+                                        isRecentViewed = file.absolutePath in highlightsByPath,
+                                        isGrid = false,
+                                        hasBatchArchives = effectiveArchives.isNotEmpty(),
+                                        batchArchiveCount = effectiveArchives.size,
+                                        onReportBounds = { coords ->
+                                            val vc = viewportCoords
+                                            if (vc != null && vc.isAttached && coords.isAttached) {
+                                                itemBounds[file.absolutePath] = vc.localBoundingBoxOf(coords, clipBounds = false)
+                                            }
+                                        },
+                                        onToggleCheck = {
+                                            focusRequester.requestFocus()
+                                            val p = file.absolutePath
+                                            selectedPaths = if (p in selectedPaths) selectedPaths - p else selectedPaths + p
+                                            lastClickedIndex = idx
+                                        },
+                                        onSelect = { ctrl, shift ->
+                                            focusRequester.requestFocus()
+                                            selectedPaths = computeNextSelection(files, selectedPaths, idx, lastClickedIndex, ctrl, shift)
+                                            lastClickedIndex = idx
+                                        },
+                                        onDoubleClick = { openFileItem(file) },
+                                        onCompress = {
+                                            if (file.absolutePath !in selectedPaths) selectedPaths = setOf(file.absolutePath)
+                                            showCompressDialog = true
+                                        },
+                                        onBatchCompress = {
+                                            if (file.absolutePath !in selectedPaths) selectedPaths = setOf(file.absolutePath)
+                                            showBatchCompressDialog = true
+                                        },
+                                        onBatchDecompress = {
+                                            if (effectiveArchives.isNotEmpty()) {
+                                                batchDecompressTargets = effectiveArchives
+                                            }
+                                        },
+                                        onRename = { renameTargetFile = file },
+                                        onCopy = {
+                                            clipboard = FileClipboard(effectiveTargets, isCut = false)
+                                            onShowMessage("已复制 ${effectiveTargets.size} 项")
+                                        },
+                                        onCut = {
+                                            clipboard = FileClipboard(effectiveTargets, isCut = true)
+                                            onShowMessage("已剪切 ${effectiveTargets.size} 项")
+                                        },
+                                        onDelete = {
+                                            if (file.absolutePath !in selectedPaths) selectedPaths = setOf(file.absolutePath)
+                                            deleteSelected(permanent = false)
+                                        },
+                                        onSendToTool = { tool ->
+                                            onSendToTool(tool, effectiveTargets)
+                                        },
+                                        onProperties = { propertiesFile = file },
+                                        onHexView = { largeViewerFile = file }
+                                    )
+                                }
+                            }
+                            LiquidVerticalScrollbar(listState)
+                        }
+
+                        // Translucent Windows-style Marquee Rubber-Band Selection Overlay
+                        val mStart = marqueeStart
+                        val mCurr = marqueeCurrent
+                        if (mStart != null && mCurr != null) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val left = minOf(mStart.x, mCurr.x)
+                                val top = minOf(mStart.y, mCurr.y)
+                                val w = kotlin.math.abs(mCurr.x - mStart.x)
+                                val h = kotlin.math.abs(mCurr.y - mStart.y)
+                                if (w > 1f || h > 1f) {
+                                    drawRect(
+                                        color = marqueePrimaryColor.copy(alpha = 0.16f),
+                                        topLeft = Offset(left, top),
+                                        size = Size(w, h)
+                                    )
+                                    drawRect(
+                                        color = marqueePrimaryColor.copy(alpha = 0.85f),
+                                        topLeft = Offset(left, top),
+                                        size = Size(w, h),
+                                        style = Stroke(width = 1.4.dp.toPx())
+                                    )
+                                }
                             }
                         }
-                    } else if (isGridView) {
-                        Box(Modifier.weight(1f).fillMaxWidth()) {
-                        LazyVerticalGrid(
-                            state = gridState,
-                            columns = GridCells.Adaptive(minSize = 148.dp),
-                            modifier = Modifier.fillMaxSize().padding(end = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            contentPadding = PaddingValues(bottom = if (selectedFiles.isNotEmpty()) 72.dp else 8.dp)
+
+                        // Empty-Space Right-Click Context Menu (Windows Explorer ergonomics)
+                        DropdownMenu(
+                            expanded = blankMenuExpanded,
+                            onDismissRequest = { blankMenuExpanded = false },
+                            offset = blankMenuOffset,
+                            modifier = Modifier.widthIn(min = 200.dp, max = 260.dp)
                         ) {
-                            itemsIndexed(files, key = { _, f -> f.absolutePath }) { idx, file ->
-                                FileItemContainer(
-                                    file = file,
-                                    isSelected = file.absolutePath in selectedPaths,
-                                    isRecentViewed = file.absolutePath in highlightsByPath,
-                                    isGrid = true,
-                                    onToggleCheck = {
-                                        focusRequester.requestFocus()
-                                        val p = file.absolutePath
-                                        selectedPaths = if (p in selectedPaths) selectedPaths - p else selectedPaths + p
-                                        lastClickedIndex = idx
-                                    },
-                                    onSelect = { ctrl, shift ->
-                                        focusRequester.requestFocus()
-                                        selectedPaths = computeNextSelection(files, selectedPaths, idx, lastClickedIndex, ctrl, shift)
-                                        lastClickedIndex = idx
-                                    },
-                                    onDoubleClick = { openFileItem(file) },
-                                    onExtractCurrent = { runQuickExtract(file, toSubfolder = false) },
-                                    onExtractSubfolder = { runQuickExtract(file, toSubfolder = true) },
-                                    onOpenExtractDialog = { extractTargetFile = file },
-                                    onCompress = {
-                                        if (file.absolutePath !in selectedPaths) selectedPaths = setOf(file.absolutePath)
-                                        showCompressDialog = true
-                                    },
-                                    onRename = { renameTargetFile = file },
-                                    onCopy = {
-                                        val targets = if (file.absolutePath in selectedPaths) selectedFiles else listOf(file)
-                                        clipboard = FileClipboard(targets, isCut = false)
-                                        onShowMessage("已复制 ${targets.size} 项")
-                                    },
-                                    onCut = {
-                                        val targets = if (file.absolutePath in selectedPaths) selectedFiles else listOf(file)
-                                        clipboard = FileClipboard(targets, isCut = true)
-                                        onShowMessage("已剪切 ${targets.size} 项")
-                                    },
-                                    onDelete = {
-                                        if (file.absolutePath !in selectedPaths) selectedPaths = setOf(file.absolutePath)
-                                        deleteSelected(permanent = false)
-                                    },
-                                    onSendToTool = { tool ->
-                                        val targets = if (file.absolutePath in selectedPaths) selectedFiles else listOf(file)
-                                        onSendToTool(tool, targets)
-                                    },
-                                    onProperties = { propertiesFile = file },
-                                    onHexView = { largeViewerFile = file }
+                            CompactContextMenuItem(
+                                text = "新建文件夹 (Ctrl+Shift+N)",
+                                icon = Icons.Default.CreateNewFolder,
+                                onClick = { blankMenuExpanded = false; showNewFolderDialog = true }
+                            )
+                            if (clipboard != null) {
+                                CompactContextMenuItem(
+                                    text = "粘贴 (${clipboard!!.files.size}) (Ctrl+V)",
+                                    icon = Icons.Default.ContentPaste,
+                                    onClick = { blankMenuExpanded = false; initiatePaste() }
                                 )
                             }
-                        }
-                        LiquidVerticalScrollbar(gridState)
-                        }
-                    } else {
-                        Box(Modifier.weight(1f).fillMaxWidth()) {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize().padding(end = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                            contentPadding = PaddingValues(bottom = if (selectedFiles.isNotEmpty()) 72.dp else 8.dp)
-                        ) {
-                            itemsIndexed(files, key = { _, f -> f.absolutePath }) { idx, file ->
-                                FileItemContainer(
-                                    file = file,
-                                    isSelected = file.absolutePath in selectedPaths,
-                                    isRecentViewed = file.absolutePath in highlightsByPath,
-                                    isGrid = false,
-                                    onToggleCheck = {
-                                        focusRequester.requestFocus()
-                                        val p = file.absolutePath
-                                        selectedPaths = if (p in selectedPaths) selectedPaths - p else selectedPaths + p
-                                        lastClickedIndex = idx
-                                    },
-                                    onSelect = { ctrl, shift ->
-                                        focusRequester.requestFocus()
-                                        selectedPaths = computeNextSelection(files, selectedPaths, idx, lastClickedIndex, ctrl, shift)
-                                        lastClickedIndex = idx
-                                    },
-                                    onDoubleClick = { openFileItem(file) },
-                                    onExtractCurrent = { runQuickExtract(file, toSubfolder = false) },
-                                    onExtractSubfolder = { runQuickExtract(file, toSubfolder = true) },
-                                    onOpenExtractDialog = { extractTargetFile = file },
-                                    onCompress = {
-                                        if (file.absolutePath !in selectedPaths) selectedPaths = setOf(file.absolutePath)
-                                        showCompressDialog = true
-                                    },
-                                    onRename = { renameTargetFile = file },
-                                    onCopy = {
-                                        val targets = if (file.absolutePath in selectedPaths) selectedFiles else listOf(file)
-                                        clipboard = FileClipboard(targets, isCut = false)
-                                        onShowMessage("已复制 ${targets.size} 项")
-                                    },
-                                    onCut = {
-                                        val targets = if (file.absolutePath in selectedPaths) selectedFiles else listOf(file)
-                                        clipboard = FileClipboard(targets, isCut = true)
-                                        onShowMessage("已剪切 ${targets.size} 项")
-                                    },
-                                    onDelete = {
-                                        if (file.absolutePath !in selectedPaths) selectedPaths = setOf(file.absolutePath)
-                                        deleteSelected(permanent = false)
-                                    },
-                                    onSendToTool = { tool ->
-                                        val targets = if (file.absolutePath in selectedPaths) selectedFiles else listOf(file)
-                                        onSendToTool(tool, targets)
-                                    },
-                                    onProperties = { propertiesFile = file },
-                                    onHexView = { largeViewerFile = file }
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                            CompactContextMenuItem(
+                                text = "刷新 (F5)",
+                                icon = Icons.Default.Refresh,
+                                onClick = { blankMenuExpanded = false; refreshNonce++ }
+                            )
+                            if (files.isNotEmpty()) {
+                                CompactContextMenuItem(
+                                    text = "全选 (Ctrl+A)",
+                                    icon = Icons.Default.SelectAll,
+                                    onClick = {
+                                        blankMenuExpanded = false
+                                        selectedPaths = files.map { it.absolutePath }.toSet()
+                                    }
                                 )
                             }
-                        }
-                        LiquidVerticalScrollbar(listState)
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                            CompactContextMenuItem(
+                                text = if (isGridView) "切换为列表视图" else "切换为网格视图",
+                                icon = if (isGridView) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView,
+                                onClick = {
+                                    blankMenuExpanded = false
+                                    isGridView = !isGridView
+                                    AppSettingsStore.setGridView(isGridView)
+                                }
+                            )
+                            CompactContextMenuItem(
+                                text = if (showHidden) "隐藏系统/隐藏文件" else "显示隐藏文件",
+                                icon = if (showHidden) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                onClick = {
+                                    blankMenuExpanded = false
+                                    showHidden = !showHidden
+                                    AppSettingsStore.setShowHidden(showHidden)
+                                }
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                            CompactContextMenuItem(
+                                text = "在资源管理器中打开",
+                                icon = Icons.Default.FolderOpen,
+                                onClick = { blankMenuExpanded = false; DesktopHelpers.revealInExplorer(currentDir) }
+                            )
                         }
                     }
 
@@ -1063,7 +1333,7 @@ fun FileManagerTab(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            "勾选复选框单选/多选/全选 · ↑/↓ 键盘浏览 · Enter 打开 · 右键菜单 · 支持拖拽",
+                            "鼠标拖拽框选 · 空白右键新建文件夹 · 勾选多选 · Ctrl+Shift+N 新建 · 支持拖入",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
                         )
@@ -1073,6 +1343,9 @@ fun FileManagerTab(
 
             // Floating Android-style LiquidGlass Batch Selection Toolbar
             if (selectedFiles.isNotEmpty()) {
+                val selectedArchives = remember(selectedFiles) {
+                    selectedFiles.filter { !it.isDirectory && ArchiveEngine.isArchiveOrSplitFile(it) }
+                }
                 LiquidGlassCapsule(
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 26.dp),
                     cornerRadius = 24.dp
@@ -1089,6 +1362,18 @@ fun FileManagerTab(
                             Icon(Icons.Default.FolderZip, null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("压缩/分卷", fontSize = 12.sp)
+                        }
+                        TextButton(onClick = { showBatchCompressDialog = true }) {
+                            Icon(Icons.Default.Archive, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("批量压缩", fontSize = 12.sp)
+                        }
+                        if (selectedArchives.isNotEmpty()) {
+                            TextButton(onClick = { batchDecompressTargets = selectedArchives }) {
+                                Icon(Icons.Default.Unarchive, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("批量解压 (${selectedArchives.size})", fontSize = 12.sp)
+                            }
                         }
                         TextButton(onClick = {
                             clipboard = FileClipboard(selectedFiles, isCut = false)
@@ -1148,6 +1433,30 @@ fun FileManagerTab(
                         onProgress = onProgress
                     )
                 }
+            }
+        )
+    }
+
+    if (showBatchCompressDialog && selectedFiles.isNotEmpty()) {
+        BatchCompressDialog(
+            sourceFiles = selectedFiles,
+            defaultDir = currentDir,
+            onDismiss = { showBatchCompressDialog = false },
+            onCompleted = {
+                selectedPaths = emptySet()
+                refreshNonce++
+            }
+        )
+    }
+
+    batchDecompressTargets?.let { targets ->
+        BatchDecompressDialog(
+            archiveFiles = targets,
+            targetDir = currentDir,
+            onDismiss = { batchDecompressTargets = null },
+            onFinished = {
+                selectedPaths = emptySet()
+                refreshNonce++
             }
         )
     }
@@ -1411,6 +1720,22 @@ private fun BasicTextFieldCompat(
     )
 }
 
+@Composable
+private fun CompactContextMenuItem(
+    text: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+    onClick: () -> Unit
+) {
+    DropdownMenuItem(
+        text = { Text(text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        leadingIcon = { Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp)) },
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+        modifier = Modifier.height(34.dp)
+    )
+}
+
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun FileItemContainer(
@@ -1418,13 +1743,15 @@ private fun FileItemContainer(
     isSelected: Boolean,
     isRecentViewed: Boolean,
     isGrid: Boolean,
+    hasBatchArchives: Boolean,
+    batchArchiveCount: Int,
+    onReportBounds: (LayoutCoordinates) -> Unit,
     onToggleCheck: () -> Unit,
     onSelect: (ctrl: Boolean, shift: Boolean) -> Unit,
     onDoubleClick: () -> Unit,
-    onExtractCurrent: () -> Unit,
-    onExtractSubfolder: () -> Unit,
-    onOpenExtractDialog: () -> Unit,
     onCompress: () -> Unit,
+    onBatchCompress: () -> Unit,
+    onBatchDecompress: () -> Unit,
     onRename: () -> Unit,
     onCopy: () -> Unit,
     onCut: () -> Unit,
@@ -1481,7 +1808,7 @@ private fun FileItemContainer(
         else -> BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
     }
 
-    Box {
+    Box(modifier = Modifier.onGloballyPositioned { onReportBounds(it) }) {
         Surface(
             shape = RoundedCornerShape(12.dp),
             color = bg,
@@ -1493,6 +1820,7 @@ private fun FileItemContainer(
                 .onPointerEvent(PointerEventType.Press) { ev ->
                     if (ev.changes.any { it.isConsumed }) return@onPointerEvent
                     if (ev.buttons.isSecondaryPressed) {
+                        ev.changes.forEach { it.consume() }
                         menuExpanded = true
                     } else if (ev.buttons.isPrimaryPressed) {
                         onSelect(ev.keyboardModifiers.isCtrlPressed, ev.keyboardModifiers.isShiftPressed)
@@ -1707,40 +2035,53 @@ private fun FileItemContainer(
             }
         }
 
-        // Full Windows Desktop Context Menu
-        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-            DropdownMenuItem(text = { Text("打开") }, leadingIcon = { Icon(Icons.Default.OpenInNew, null) }, onClick = { menuExpanded = false; onDoubleClick() })
+        // Streamlined, height-constrained Windows Desktop Context Menu (never clips top or bottom)
+        DropdownMenu(
+            expanded = menuExpanded,
+            onDismissRequest = { menuExpanded = false },
+            modifier = Modifier.widthIn(min = 210.dp, max = 270.dp).heightIn(max = 440.dp)
+        ) {
+            CompactContextMenuItem(text = "打开", icon = Icons.Default.OpenInNew, onClick = { menuExpanded = false; onDoubleClick() })
             if (file.isFile) {
-                DropdownMenuItem(text = { Text("用系统默认程序打开") }, leadingIcon = { Icon(Icons.Default.Launch, null) }, onClick = { menuExpanded = false; DesktopHelpers.openWithSystemDefault(file) })
+                CompactContextMenuItem(text = "用系统默认程序打开", icon = Icons.Default.Launch, onClick = { menuExpanded = false; DesktopHelpers.openWithSystemDefault(file) })
             }
-            if (isArchive) {
-                HorizontalDivider()
-                DropdownMenuItem(text = { Text("解压到独立同名文件夹") }, leadingIcon = { Icon(Icons.Default.Unarchive, null) }, onClick = { menuExpanded = false; onExtractSubfolder() })
-                DropdownMenuItem(text = { Text("解压到当前文件夹") }, leadingIcon = { Icon(Icons.Default.Unarchive, null) }, onClick = { menuExpanded = false; onExtractCurrent() })
-                DropdownMenuItem(text = { Text("高级解压与预览...") }, leadingIcon = { Icon(Icons.Default.Preview, null) }, onClick = { menuExpanded = false; onOpenExtractDialog() })
+            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+            CompactContextMenuItem(text = "压缩 / 自定义分卷打包...", icon = Icons.Default.FolderZip, onClick = { menuExpanded = false; onCompress() })
+            CompactContextMenuItem(text = "批量压缩...", icon = Icons.Default.Archive, onClick = { menuExpanded = false; onBatchCompress() })
+            if (hasBatchArchives) {
+                CompactContextMenuItem(
+                    text = if (batchArchiveCount > 1) "批量解压 ($batchArchiveCount 个)..." else "批量解压...",
+                    icon = Icons.Default.Unarchive,
+                    onClick = { menuExpanded = false; onBatchDecompress() }
+                )
             }
-            HorizontalDivider()
-            DropdownMenuItem(text = { Text("压缩 / 自定义分卷打包...") }, leadingIcon = { Icon(Icons.Default.FolderZip, null) }, onClick = { menuExpanded = false; onCompress() })
-            DropdownMenuItem(text = { Text("复制 (Ctrl+C)") }, leadingIcon = { Icon(Icons.Default.ContentCopy, null) }, onClick = { menuExpanded = false; onCopy() })
-            DropdownMenuItem(text = { Text("剪切 (Ctrl+X)") }, leadingIcon = { Icon(Icons.Default.ContentCut, null) }, onClick = { menuExpanded = false; onCut() })
-            DropdownMenuItem(text = { Text("重命名 (F2)") }, leadingIcon = { Icon(Icons.Default.DriveFileRenameOutline, null) }, onClick = { menuExpanded = false; onRename() })
-            DropdownMenuItem(text = { Text("删除 / 系统回收站 (Delete)") }, leadingIcon = { Icon(Icons.Default.DeleteOutline, null, tint = MaterialTheme.colorScheme.error) }, onClick = { menuExpanded = false; onDelete() })
-            if (file.isFile) {
-                HorizontalDivider()
-                DropdownMenuItem(text = { Text("发送到：文件伪装") }, leadingIcon = { Icon(Icons.Default.EnhancedEncryption, null) }, onClick = { menuExpanded = false; onSendToTool("camouflage") })
+            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+            CompactContextMenuItem(text = "复制 (Ctrl+C)", icon = Icons.Default.ContentCopy, onClick = { menuExpanded = false; onCopy() })
+            CompactContextMenuItem(text = "剪切 (Ctrl+X)", icon = Icons.Default.ContentCut, onClick = { menuExpanded = false; onCut() })
+            CompactContextMenuItem(text = "重命名 (F2)", icon = Icons.Default.DriveFileRenameOutline, onClick = { menuExpanded = false; onRename() })
+            CompactContextMenuItem(
+                text = "删除 / 系统回收站 (Delete)",
+                icon = Icons.Default.DeleteOutline,
+                tint = MaterialTheme.colorScheme.error,
+                onClick = { menuExpanded = false; onDelete() }
+            )
+            if (file.isFile && (isImage || isVideo || isAudio)) {
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
                 if (isImage) {
-                    DropdownMenuItem(text = { Text("发送到：图片混淆") }, leadingIcon = { Icon(Icons.Default.GridOn, null) }, onClick = { menuExpanded = false; onSendToTool("confusion") })
-                    DropdownMenuItem(text = { Text("发送到：EXIF 元数据编辑") }, leadingIcon = { Icon(Icons.Default.CameraAlt, null) }, onClick = { menuExpanded = false; onSendToTool("exif") })
+                    CompactContextMenuItem(text = "发送到：图片混淆", icon = Icons.Default.GridOn, onClick = { menuExpanded = false; onSendToTool("confusion") })
+                    CompactContextMenuItem(text = "发送到：EXIF 元数据编辑", icon = Icons.Default.CameraAlt, onClick = { menuExpanded = false; onSendToTool("exif") })
                 }
                 if (isVideo || isAudio) {
-                    DropdownMenuItem(text = { Text("发送到：音视频转换") }, leadingIcon = { Icon(Icons.Default.MovieFilter, null) }, onClick = { menuExpanded = false; onSendToTool("ezconvert") })
+                    CompactContextMenuItem(text = "发送到：音视频转换", icon = Icons.Default.MovieFilter, onClick = { menuExpanded = false; onSendToTool("ezconvert") })
                 }
-                DropdownMenuItem(text = { Text("文本 / Hex 十六进制查看") }, leadingIcon = { Icon(Icons.Default.Code, null) }, onClick = { menuExpanded = false; onHexView() })
             }
-            HorizontalDivider()
-            DropdownMenuItem(text = { Text("复制完整路径") }, leadingIcon = { Icon(Icons.Default.Link, null) }, onClick = { menuExpanded = false; DesktopHelpers.copyToClipboard(file.absolutePath) })
-            DropdownMenuItem(text = { Text("在资源管理器中显示") }, leadingIcon = { Icon(Icons.Default.FolderOpen, null) }, onClick = { menuExpanded = false; DesktopHelpers.revealInExplorer(file) })
-            DropdownMenuItem(text = { Text("属性与 SHA-256") }, leadingIcon = { Icon(Icons.Default.Info, null) }, onClick = { menuExpanded = false; onProperties() })
+            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+            if (file.isFile) {
+                CompactContextMenuItem(text = "文本 / Hex 十六进制查看", icon = Icons.Default.Code, onClick = { menuExpanded = false; onHexView() })
+            }
+            CompactContextMenuItem(text = "复制完整路径", icon = Icons.Default.Link, onClick = { menuExpanded = false; DesktopHelpers.copyToClipboard(file.absolutePath) })
+            CompactContextMenuItem(text = "在资源管理器中显示", icon = Icons.Default.FolderOpen, onClick = { menuExpanded = false; DesktopHelpers.revealInExplorer(file) })
+            CompactContextMenuItem(text = "属性与 SHA-256", icon = Icons.Default.Info, onClick = { menuExpanded = false; onProperties() })
         }
     }
 }
