@@ -1455,7 +1455,7 @@ fun ConflictStrategyDialog(
             Text(
                 text = "提示：检测到源与目标为同一目录同名文件；选择「重命名」将创建编号副本，选择「覆盖」或「跳过」将保留原文件不覆盖以防丢失。",
                 fontSize = 11.sp,
-                color = Color(0xFFD97706)
+                color = if (LocalDarkTheme.current) Color(0xFFFBBF24) else Color(0xFFD97706)
             )
         }
 

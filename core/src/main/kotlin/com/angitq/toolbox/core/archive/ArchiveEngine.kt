@@ -492,8 +492,30 @@ object ArchiveEngine {
         return File(parentDir, "${base}_${System.currentTimeMillis()}")
     }
 
+    private val STANDALONE_NON_SPLIT_FORMATS = setOf(
+        "tar", "gz", "gzip", "tgz", "bz2", "bzip2", "tbz", "tbz2",
+        "xz", "txz", "wim", "swm", "esd", "zst", "zstd", "tzst",
+        "cab", "iso", "cpio", "rpm", "deb"
+    )
+
+    private fun isStandaloneNonSplitArchive(file: File): Boolean {
+        if (!file.exists() || !file.isFile) return false
+        if (SplitArchiveNameUtils.isSplitArchiveFileName(file.name)) return false
+        val magic = FileDetector.detectExtension(file)?.lowercase(Locale.ROOT)
+        if (magic != null && magic in STANDALONE_NON_SPLIT_FORMATS) return true
+        val lower = file.name.lowercase(Locale.ROOT)
+        if (lower.endsWith(".tar.gz") || lower.endsWith(".tar.bz2") || lower.endsWith(".tar.xz") || lower.endsWith(".tar.zst")) {
+            return true
+        }
+        val ext = file.extension.lowercase(Locale.ROOT)
+        return ext in STANDALONE_NON_SPLIT_FORMATS
+    }
+
     fun findSplitParts(file: File): List<File> {
         if (file.exists() && file.isFile) {
+            if (isStandaloneNonSplitArchive(file)) {
+                return listOf(file)
+            }
             val binaryCheck = SplitArchiveBinaryInspector.inspectSingleFile(file)
             if (binaryCheck.verdict == SplitArchiveBinaryInspector.BinarySplitVerdict.STANDALONE_COMPLETE) {
                 return listOf(file)
@@ -899,15 +921,13 @@ object ArchiveEngine {
         conflictStrategy: ConflictStrategy = ConflictStrategy.OVERWRITE,
         onProgress: ((Float, String) -> Unit)? = null
     ): MergeStats {
-        if (conflictStrategy == ConflictStrategy.OVERWRITE || conflictStrategy == ConflictStrategy.ASK) {
-            extractArchive(archiveFile, destDir, password, codePage, onProgress)
-            return MergeStats(movedCount = -1, skippedCount = 0, renamedCount = 0)
-        }
         if (destDir.exists() && destDir.isFile) {
             throw IllegalStateException("解压目标路径与已有文件同名冲突，无法创建文件夹: ${destDir.absolutePath}")
         }
-        if (!destDir.exists() && !destDir.mkdirs() && !destDir.isDirectory) {
-            throw IllegalStateException("无法创建解压目标文件夹: ${destDir.absolutePath}")
+        val destHasExistingFiles = destDir.exists() && destDir.isDirectory && !destDir.listFiles().isNullOrEmpty()
+        if (conflictStrategy == ConflictStrategy.OVERWRITE || conflictStrategy == ConflictStrategy.ASK || !destHasExistingFiles) {
+            extractArchive(archiveFile, destDir, password, codePage, onProgress)
+            return MergeStats(movedCount = -1, skippedCount = 0, renamedCount = 0)
         }
         val stageParent = destDir.parentFile?.takeIf { it.exists() && it.canWrite() } ?: destDir
         val stageDir = File(stageParent, ".angitq_extract_stage_${System.currentTimeMillis()}_${System.nanoTime() and 0xFFFF}")
@@ -985,7 +1005,15 @@ object ArchiveEngine {
         }
 
         // 4. Check for disguised/polyglot embedded archive (e.g., MP4/PNG/JPG + appended ZIP/7z/RAR)
-        val embedded = DisguisedArchiveDetector.detectEmbeddedArchive(archiveFile)
+        //    NEVER scan genuine offset-0 archives (TAR/TAR.GZ/TAR.BZ2/TAR.XZ/GZ/BZ2/XZ/WIM/7Z/ZIP/ZST/CAB)
+        val offset0Magic = FileDetector.detectExtension(archiveFile)?.lowercase(Locale.ROOT)
+        val isAlreadyGenuineArchive = (offset0Magic != null && FileDetector.isDetectedArchiveExtension(offset0Magic)) ||
+            isStandaloneNonSplitArchive(archiveFile)
+        val embedded = if (!isAlreadyGenuineArchive) {
+            DisguisedArchiveDetector.detectEmbeddedArchive(archiveFile)
+        } else {
+            null
+        }
         if (embedded != null && embedded.offset > 0L) {
             if (embedded.format == "rar") {
                 extractRarDirect(archiveFile, destDir, password, embedded.offset, onProgress)
@@ -1112,7 +1140,9 @@ object ArchiveEngine {
                 val innerTar = stageDir.walkTopDown().firstOrNull { it.isFile && it.length() > 0L }
                     ?: throw IllegalStateException("外层 ${compoundOuter.uppercase()} 解压后未找到内部 TAR 归档")
                 val innerMagic = FileDetector.detectExtension(innerTar)
-                val looksLikeTar = innerMagic == "tar" || innerTar.name.lowercase(Locale.ROOT).endsWith(".tar")
+                val looksLikeTar = innerMagic == "tar" ||
+                    innerTar.name.lowercase(Locale.ROOT).endsWith(".tar") ||
+                    FileDetector.isLikelyTarFile(innerTar)
                 if (looksLikeTar && NativeArchiveBridge.isNativeLoaded) {
                     onProgress?.invoke(0.46f, "阶段 2/2：正在解包内部 TAR 归档...")
                     val ok = NativeArchiveBridge.decompressNativeWithCodePage(
@@ -1253,6 +1283,17 @@ object ArchiveEngine {
         codePage: Int,
         onProgress: ((Float, String) -> Unit)?
     ) {
+        // Safety guard: never allow Zip4j to open a non-ZIP archive (TAR/GZ/BZ2/XZ/WIM/7Z/RAR)
+        val realMagic = FileDetector.detectExtension(zipFile)?.lowercase(Locale.ROOT)
+        if (realMagic != null && realMagic != "zip" && FileDetector.isDetectedArchiveExtension(realMagic)) {
+            if (realMagic == "rar") {
+                extractRarDirect(zipFile, destDir, password, 0L, onProgress)
+            } else {
+                extractSingleArchiveFile(zipFile, realMagic, destDir, password, codePage, 0L, onProgress)
+            }
+            return
+        }
+
         // Priority #1: High-speed Native 7-Zip 26.06 / bit7z C++ engine (optimized for Windows throughput & many small files)
         if (NativeArchiveBridge.isNativeLoaded) {
             try {
@@ -1745,9 +1786,32 @@ object ArchiveEngine {
         }
     }
 
-    private fun detectEffectiveArchiveFormat(firstPart: File, parts: List<File>): String {
+    internal fun detectEffectiveArchiveFormat(firstPart: File, parts: List<File>): String {
         val magic = FileDetector.detectExtension(firstPart)
         if (magic != null && FileDetector.isDetectedArchiveExtension(magic)) return magic
+        val rawLower = firstPart.name.lowercase(Locale.ROOT)
+        // Always honor clean compound TAR & outer single-archive extensions BEFORE split substring checks
+        // so archives like "backup.zip.tar.gz" or "data.zip.wim" are never misclassified as "zip".
+        when {
+            rawLower.endsWith(".tar.gz") || rawLower.endsWith(".tgz") -> return "gz"
+            rawLower.endsWith(".tar.bz2") || rawLower.endsWith(".tbz2") || rawLower.endsWith(".tbz") -> return "bz2"
+            rawLower.endsWith(".tar.xz") || rawLower.endsWith(".txz") -> return "xz"
+            rawLower.endsWith(".tar.zst") || rawLower.endsWith(".tzst") -> return "zst"
+        }
+        val rawExt = firstPart.extension.lowercase(Locale.ROOT)
+        when (rawExt) {
+            "tar" -> return "tar"
+            "gz", "gzip" -> return "gz"
+            "bz2", "bzip2" -> return "bz2"
+            "xz" -> return "xz"
+            "wim", "swm", "esd" -> return "wim"
+            "zst", "zstd" -> return "zst"
+            "cab" -> return "cab"
+            "iso" -> return "iso"
+            "cpio" -> return "cpio"
+            "rpm" -> return "rpm"
+            "deb" -> return "deb"
+        }
         if (parts.size > 1) {
             // Check last part for PKWare ZIP EOCD
             val last = parts.last()
@@ -1755,12 +1819,17 @@ object ArchiveEngine {
         }
         val norm = SplitArchiveNameUtils.normalizeArchiveFileName(firstPart.name).lowercase(Locale.ROOT)
         return when {
-            norm.contains(".7z") -> "7z"
-            norm.contains(".rar") || norm.matches(Regex(".*\\.r\\d+$")) -> "rar"
-            norm.contains(".zip") || norm.matches(Regex(".*\\.z\\d+$")) -> "zip"
             norm.endsWith(".tar.gz") || norm.endsWith(".tgz") -> "gz"
-            norm.endsWith(".tar.bz2") || norm.endsWith(".tbz2") -> "bz2"
+            norm.endsWith(".tar.bz2") || norm.endsWith(".tbz2") || norm.endsWith(".tbz") -> "bz2"
             norm.endsWith(".tar.xz") || norm.endsWith(".txz") -> "xz"
+            norm.endsWith(".tar") -> "tar"
+            norm.endsWith(".gz") || norm.endsWith(".gzip") -> "gz"
+            norm.endsWith(".bz2") || norm.endsWith(".bzip2") -> "bz2"
+            norm.endsWith(".xz") -> "xz"
+            norm.endsWith(".wim") || norm.endsWith(".swm") || norm.endsWith(".esd") -> "wim"
+            norm.endsWith(".7z") || norm.endsWith(".7zip") || SplitArchiveNameUtils.is7zNumericSplitName(firstPart.name) -> "7z"
+            norm.endsWith(".rar") || norm.endsWith(".rar5") || norm.matches(Regex(".*\\.r\\d+$")) || SplitArchiveNameUtils.isRarNumericSplitName(firstPart.name) -> "rar"
+            norm.endsWith(".zip") || norm.endsWith(".zipx") || norm.matches(Regex(".*\\.z\\d+$")) || SplitArchiveNameUtils.isZipNumericSplitName(firstPart.name) -> "zip"
             else -> SplitArchiveNameUtils.getNormalizedExtension(norm).ifEmpty { "7z" }
         }
     }

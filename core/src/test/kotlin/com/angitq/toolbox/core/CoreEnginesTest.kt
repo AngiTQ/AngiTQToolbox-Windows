@@ -1,6 +1,9 @@
 package com.angitq.toolbox.core
 
 import com.angitq.toolbox.core.archive.ArchiveEngine
+import com.angitq.toolbox.core.archive.DisguisedArchiveDetector
+import com.angitq.toolbox.core.archive.SplitArchiveNameUtils
+import com.angitq.toolbox.core.archive.ZipEnginePreference
 import com.angitq.toolbox.core.archive.NativeArchiveBridge
 import com.angitq.toolbox.core.archive.FileDetector
 import com.angitq.toolbox.core.archive.SplitSizeUnit
@@ -818,6 +821,113 @@ class CoreEnginesTest {
             File(partialDir, "half_written.bin").writeText("partial")
             ArchiveEngine.cleanupFailedExtraction(partialDir, existedInitially = false, initialSnapshot = emptySet())
             assertFalse(partialDir.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun testNonZipFormatsNeverHijackedIntoZip4jDuringBatchDecompress() {
+        val dir = java.nio.file.Files.createTempDirectory("angitq_nonzip_batch").toFile()
+        try {
+            // Create a genuine inner ZIP payload to simulate archiving a .zip/.apk inside TAR/WIM/GZ/BZ2/XZ
+            val innerZip = File(dir, "inner.zip")
+            val sampleTxt = File(dir, "hello.txt").apply { writeText("hello angitq batch extract") }
+            ArchiveEngine.compressArchive(
+                sourceFiles = listOf(sampleTxt),
+                destFile = innerZip,
+                format = "zip",
+                zipEnginePreference = ZipEnginePreference.ZIP4J
+            )
+            val innerZipBytes = innerZip.readBytes()
+
+            // Helper to build a valid 512-byte TAR header (both POSIX ustar and V7 checksum-only)
+            fun makeTarBytes(entryName: String, payload: ByteArray, withUstar: Boolean): ByteArray {
+                val hdr = ByteArray(512)
+                val nameBytes = entryName.toByteArray(Charsets.UTF_8)
+                System.arraycopy(nameBytes, 0, hdr, 0, minOf(nameBytes.size, 100))
+                "0000644\u0000".toByteArray().copyInto(hdr, 100)
+                "0000000\u0000".toByteArray().copyInto(hdr, 108)
+                "0000000\u0000".toByteArray().copyInto(hdr, 116)
+                String.format(java.util.Locale.ROOT, "%011o\u0000", payload.size).toByteArray().copyInto(hdr, 124)
+                "00000000000\u0000".toByteArray().copyInto(hdr, 136)
+                for (i in 148..155) hdr[i] = ' '.code.toByte()
+                hdr[156] = '0'.code.toByte()
+                if (withUstar) {
+                    "ustar\u000000".toByteArray().copyInto(hdr, 257)
+                }
+                val sum = hdr.sumOf { (it.toInt() and 0xFF).toLong() }
+                String.format(java.util.Locale.ROOT, "%06o\u0000 ", sum).toByteArray().copyInto(hdr, 148)
+                val paddedLen = ((payload.size + 511) / 512) * 512
+                val out = ByteArray(512 + paddedLen + 1024)
+                System.arraycopy(hdr, 0, out, 0, 512)
+                System.arraycopy(payload, 0, out, 512, payload.size)
+                return out
+            }
+
+            // 1. TAR (POSIX ustar AND V7 checksum-only) containing an embedded ZIP verbatim:
+            val tarUstar = File(dir, "demo.tar").apply { writeBytes(makeTarBytes("inner.zip", innerZipBytes, true)) }
+            val tarV7 = File(dir, "backup.zip.tar").apply { writeBytes(makeTarBytes("inner.zip", innerZipBytes, false)) }
+            assertEquals("tar", FileDetector.detectExtension(tarUstar))
+            assertEquals("tar", FileDetector.detectExtension(tarV7))
+            assertNull("POSIX TAR containing ZIP must NOT be detected as disguised ZIP", DisguisedArchiveDetector.detectEmbeddedArchive(tarUstar))
+            assertNull("V7 TAR containing ZIP must NOT be detected as disguised ZIP", DisguisedArchiveDetector.detectEmbeddedArchive(tarV7))
+
+            // 2. WIM containing embedded ZIP bytes & named backup.zip.wim:
+            val wimHeader = byteArrayOf(0x4D, 0x53, 0x57, 0x49, 0x4D, 0x00, 0x00, 0x00) + ByteArray(200) + innerZipBytes
+            val wimFile = File(dir, "backup.zip.wim").apply { writeBytes(wimHeader) }
+            assertEquals("wim", FileDetector.detectExtension(wimFile))
+            assertEquals("backup.zip.wim", SplitArchiveNameUtils.normalizeArchiveFileName(wimFile.name))
+            assertNull("WIM containing ZIP must NOT be detected as disguised ZIP", DisguisedArchiveDetector.detectEmbeddedArchive(wimFile))
+
+            // 3. GZ, BZ2, XZ, TAR.GZ, TAR.BZ2, TAR.XZ with ".zip." in their stem & alongside a sibling .zip:
+            val gzFile = File(dir, "backup.zip.gz")
+            java.util.zip.GZIPOutputStream(gzFile.outputStream()).use { it.write(innerZipBytes) }
+            val tarGzFile = File(dir, "backup.zip.tar.gz")
+            java.util.zip.GZIPOutputStream(tarGzFile.outputStream()).use { it.write(makeTarBytes("hello.txt", "abc".toByteArray(), true)) }
+            val bz2File = File(dir, "backup.zip.bz2").apply {
+                writeBytes(byteArrayOf(0x42, 0x5A, 0x68, 0x39, 0x31, 0x41, 0x59, 0x26) + ByteArray(64) + innerZipBytes)
+            }
+            val tarBz2File = File(dir, "backup.zip.tar.bz2").apply { writeBytes(bz2File.readBytes()) }
+            val xzFile = File(dir, "backup.zip.xz").apply {
+                writeBytes(byteArrayOf(0xFD.toByte(), 0x37, 0x7A, 0x58, 0x5A, 0x00) + ByteArray(64) + innerZipBytes)
+            }
+            val tarXzFile = File(dir, "backup.zip.tar.xz").apply { writeBytes(xzFile.readBytes()) }
+            File(dir, "backup.zip").apply { writeBytes(innerZipBytes) }
+
+            val expectedFormats = listOf(
+                tarUstar to "tar",
+                tarV7 to "tar",
+                tarGzFile to "gz",
+                tarBz2File to "bz2",
+                tarXzFile to "xz",
+                gzFile to "gz",
+                bz2File to "bz2",
+                xzFile to "xz",
+                wimFile to "wim"
+            )
+            for ((f, expectedFmt) in expectedFormats) {
+                assertNull("Genuine ${f.name} must not trigger DisguisedArchiveDetector", DisguisedArchiveDetector.detectEmbeddedArchive(f))
+                val parts = ArchiveEngine.findSplitParts(f)
+                assertEquals("Standalone ${f.name} must have exactly 1 split part", 1, parts.size)
+                assertEquals(f.absolutePath, parts.first().absolutePath)
+                assertFalse("Standalone ${f.name} must never be flagged as secondary split part", ArchiveEngine.isSecondarySplitPart(f))
+                assertEquals("Format mismatch for ${f.name}", expectedFmt, ArchiveEngine.detectEffectiveArchiveFormat(f, parts))
+            }
+
+            // 4. End-to-end batch extraction of .gz (containing inner.zip!) into both independent subfolder and shared existing folder:
+            val subDest = ArchiveEngine.resolveExtractSubfolderDir(gzFile, dir)
+            ArchiveEngine.extractArchiveWithStrategy(gzFile, subDest, conflictStrategy = ConflictStrategy.RENAME)
+            val extractedInSub = subDest.listFiles()?.firstOrNull { it.isFile }
+            assertNotNull("GZ extracted into independent subfolder should produce output file", extractedInSub)
+            assertArrayEquals(innerZipBytes, extractedInSub!!.readBytes())
+
+            val sharedDest = File(dir, "2026-12-16").apply { mkdirs() }
+            File(sharedDest, "existing.txt").writeText("keep")
+            ArchiveEngine.extractArchiveWithStrategy(gzFile, sharedDest, conflictStrategy = ConflictStrategy.RENAME)
+            val extractedInShared = sharedDest.listFiles()?.firstOrNull { it.name == "backup.zip" }
+            assertNotNull("GZ extracted into shared existing folder should produce backup.zip", extractedInShared)
+            assertArrayEquals(innerZipBytes, extractedInShared!!.readBytes())
         } finally {
             dir.deleteRecursively()
         }

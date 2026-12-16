@@ -50,7 +50,8 @@ object SplitArchiveNameUtils {
     )
     private val CLEAN_STANDARD_ARCHIVE_EXTS = setOf(
         "zip", "zipx", "rar", "rar5", "7z", "7zip",
-        "tar", "tgz", "gz", "tbz", "tbz2", "bz2", "txz", "xz", "tzst", "zstd", "zst"
+        "tar", "tgz", "gz", "gzip", "tbz", "tbz2", "bz2", "bzip2", "txz", "xz",
+        "tzst", "zstd", "zst", "wim", "swm", "esd", "cab", "iso", "cpio", "rpm", "deb"
     )
 
     private val NUMBERED_VIDEO_EXT_REGEX = Regex(

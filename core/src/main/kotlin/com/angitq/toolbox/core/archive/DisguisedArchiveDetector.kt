@@ -35,21 +35,52 @@ object DisguisedArchiveDetector {
 
         return try {
             RandomAccessFile(file, "r").use { raf ->
-                // Step 0: Check offset 0 directly
-                val headBuf = ByteArray(minOf(64L, fileLen).toInt())
+                // Step 0: Check offset 0 directly (including genuine TAR/GZ/BZ2/XZ/WIM/ZST/CAB archives
+                // so real archives are NEVER mis-scanned for inner ZIP/APK payloads or random byte matches)
+                val headBuf = ByteArray(minOf(512L, fileLen).toInt())
                 raf.seek(0L)
-                val headRead = raf.read(headBuf)
+                var headRead = 0
+                while (headRead < headBuf.size) {
+                    val r = raf.read(headBuf, headRead, headBuf.size - headRead)
+                    if (r <= 0) break
+                    headRead += r
+                }
                 if (headRead >= 4) {
                     checkStrictArchiveAt(headBuf, 0, headRead, 0L, fileLen)?.let { return it }
+                    val b0 = headBuf[0].toInt() and 0xFF
+                    val b1 = headBuf[1].toInt() and 0xFF
+                    val b2 = headBuf[2].toInt() and 0xFF
+                    val b3 = headBuf[3].toInt() and 0xFF
                     // Standard ZIP at offset 0 (including spanned/empty ZIP markers)
-                    if (headBuf[0] == 0x50.toByte() && headBuf[1] == 0x4B.toByte() && (
-                            (headBuf[2] == 0x03.toByte() && headBuf[3] == 0x04.toByte()) ||
-                            (headBuf[2] == 0x05.toByte() && headBuf[3] == 0x06.toByte()) ||
-                            (headBuf[2] == 0x07.toByte() && headBuf[3] == 0x08.toByte()) ||
-                            (headBuf[2] == 0x30.toByte() && headBuf[3] == 0x30.toByte())
+                    if (b0 == 0x50 && b1 == 0x4B && (
+                            (b2 == 0x03 && b3 == 0x04) ||
+                            (b2 == 0x05 && b3 == 0x06) ||
+                            (b2 == 0x07 && b3 == 0x08) ||
+                            (b2 == 0x30 && b3 == 0x30)
                         )
                     ) {
                         return EmbeddedArchiveMatch("zip", 0L)
+                    }
+                    // Genuine GZ / BZ2 / XZ / WIM / ZST / CAB / TAR at offset 0 -> NOT a disguised polyglot!
+                    val isGenuineOtherArchive =
+                        (b0 == 0x1F && b1 == 0x8B && b2 == 0x08) || // GZIP (.gz / .tar.gz)
+                        (b0 == 0x42 && b1 == 0x5A && b2 == 0x68 && b3 in 0x31..0x39) || // BZIP2 (.bz2 / .tar.bz2)
+                        (headRead >= 6 && b0 == 0xFD && b1 == 0x37 && b2 == 0x7A && b3 == 0x58 &&
+                            (headBuf[4].toInt() and 0xFF) == 0x5A && (headBuf[5].toInt() and 0xFF) == 0x00) || // XZ (.xz / .tar.xz)
+                        (headRead >= 8 && b0 == 0x4D && b1 == 0x53 && b2 == 0x57 && b3 == 0x49 &&
+                            (headBuf[4].toInt() and 0xFF) == 0x4D && (headBuf[5].toInt() and 0xFF) == 0x00 &&
+                            (headBuf[6].toInt() and 0xFF) == 0x00 && (headBuf[7].toInt() and 0xFF) == 0x00) || // WIM
+                        (b0 == 0x28 && b1 == 0xB5 && b2 == 0x2F && b3 == 0xFD) || // ZSTD
+                        (headRead >= 8 && b0 == 0x4D && b1 == 0x53 && b2 == 0x43 && b3 == 0x46 &&
+                            (headBuf[4].toInt() and 0xFF) == 0x00 && (headBuf[5].toInt() and 0xFF) == 0x00 &&
+                            (headBuf[6].toInt() and 0xFF) == 0x00 && (headBuf[7].toInt() and 0xFF) == 0x00) || // CAB
+                        (headRead >= 263 &&
+                            headBuf[257] == 'u'.code.toByte() && headBuf[258] == 's'.code.toByte() &&
+                            headBuf[259] == 't'.code.toByte() && headBuf[260] == 'a'.code.toByte() &&
+                            headBuf[261] == 'r'.code.toByte()) || // POSIX/GNU TAR
+                        FileDetector.isValidTarHeaderBlock(headBuf, headRead) // V7/7-Zip TAR
+                    if (isGenuineOtherArchive) {
+                        return null
                     }
                 }
 

@@ -816,7 +816,7 @@ fun ImageConfusionTab(
                         }
                         Button(
                             onClick = { applyAlgorithm(true) },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444), contentColor = Color.White),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.weight(1f).height(38.dp),
                             contentPadding = PaddingValues(0.dp)
@@ -834,7 +834,7 @@ fun ImageConfusionTab(
                         }
                         Button(
                             onClick = { applyBatchAlgorithm(true) },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626), contentColor = Color.White),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.weight(1.1f).height(38.dp),
                             contentPadding = PaddingValues(0.dp)
@@ -891,8 +891,8 @@ fun ImageConfusionTab(
                             modifier = Modifier.weight(0.95f).height(34.dp),
                             contentPadding = PaddingValues(0.dp),
                             colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = Color(0xFFFEE2E2),
-                                contentColor = Color(0xFFB91C1C)
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer
                             )
                         ) {
                             Text("移除本图", fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -903,8 +903,8 @@ fun ImageConfusionTab(
                             modifier = Modifier.weight(1f).height(34.dp),
                             contentPadding = PaddingValues(0.dp),
                             colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = Color(0xFFFEE2E2),
-                                contentColor = Color(0xFFB91C1C)
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer
                             )
                         ) {
                             Text("批量移除", fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -982,9 +982,9 @@ fun ImageConfusionTab(
                             onShowMessage("已移出该图片")
                         }
                     },
-                    containerColor = Color(0xFFFFECEF),
-                    textColor = Color.Red,
-                    iconTint = Color.Red
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    textColor = MaterialTheme.colorScheme.onErrorContainer,
+                    iconTint = MaterialTheme.colorScheme.onErrorContainer
                 )
             }
             Spacer(Modifier.height(10.dp))

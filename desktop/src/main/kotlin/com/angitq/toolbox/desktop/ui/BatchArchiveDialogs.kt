@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -14,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -23,11 +25,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.angitq.toolbox.core.archive.ArchiveEngine
+import com.angitq.toolbox.core.archive.NativeArchiveBridge
+import com.angitq.toolbox.core.archive.ZipEncryptionMode
+import com.angitq.toolbox.core.archive.ZipEnginePreference
 import com.angitq.toolbox.core.tools.AppSettingsStore
 import com.angitq.toolbox.core.tools.ConflictStrategy
 import com.angitq.toolbox.desktop.theme.BouncyGlassDialog
 import com.angitq.toolbox.desktop.theme.LiquidGlassCard
 import com.angitq.toolbox.desktop.theme.LiquidVerticalScrollbar
+import com.angitq.toolbox.desktop.theme.LocalDarkTheme
+import com.angitq.toolbox.desktop.theme.keyboardColumnScroll
+import com.angitq.toolbox.desktop.theme.keyboardListScroll
 import kotlinx.coroutines.*
 import java.io.File
 import java.text.SimpleDateFormat
@@ -73,6 +81,8 @@ private suspend fun executeBatchCompress(
             level = 5,
             solid = (format == "7z"),
             methodAlgo = if (format == "7z") "LZMA2" else "Deflate",
+            zipEnginePreference = ZipEnginePreference.NATIVE,
+            zipEncryptionMode = ZipEncryptionMode.AES_256,
             onProgress = { p, msg ->
                 onProgress(p.coerceIn(0.01f, 0.99f), msg)
             }
@@ -97,6 +107,8 @@ private suspend fun executeBatchCompress(
                 level = 5,
                 solid = (format == "7z"),
                 methodAlgo = if (format == "7z") "LZMA2" else "Deflate",
+                zipEnginePreference = ZipEnginePreference.NATIVE,
+                zipEncryptionMode = ZipEncryptionMode.AES_256,
                 onProgress = { p, msg ->
                     val overall = ((idx.toFloat() + p.coerceIn(0f, 1f)) / total.toFloat()).coerceIn(0.01f, 0.99f)
                     onProgress(overall, "正在分别压缩 (${idx + 1}/$total): ${item.name} · $msg")
@@ -251,11 +263,15 @@ fun BatchCompressTab(
                         }
                     }
                 } else {
-                    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+                    val listState = rememberLazyListState()
+                    val leftFocusRequester = remember { FocusRequester() }
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         LazyColumn(
                             state = listState,
-                            modifier = Modifier.fillMaxSize().padding(end = 10.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .keyboardListScroll(listState, scope, selectedFiles.size, leftFocusRequester)
+                                .padding(end = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             items(selectedFiles, key = { it.absolutePath }) { item ->
@@ -314,14 +330,36 @@ fun BatchCompressTab(
             cornerRadius = 20.dp
         ) {
             val optScroll = rememberScrollState()
+            val optFocusRequester = remember { FocusRequester() }
+            val isDarkTab = LocalDarkTheme.current
+            val nativeLoaded = remember { NativeArchiveBridge.isNativeLoaded }
+            Box(Modifier.fillMaxSize()) {
             Column(
-                modifier = Modifier.fillMaxSize().verticalScroll(optScroll).padding(18.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .keyboardColumnScroll(optScroll, scope, optFocusRequester, allowHomeEnd = false)
+                    .verticalScroll(optScroll)
+                    .padding(start = 18.dp, top = 18.dp, bottom = 18.dp, end = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.Archive, null, tint = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.width(8.dp))
-                    Text("批量打包配置（与 Android 端一致）", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text("批量打包配置（与 Android 端一致）", fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    if (nativeLoaded) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = (if (isDarkTab) Color(0xFF34D399) else Color(0xFF10B981)).copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                "原生 7-Zip 多线程优先",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isDarkTab) Color(0xFF34D399) else Color(0xFF047857),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
                 }
 
                 // Output Directory
@@ -493,7 +531,7 @@ fun BatchCompressTab(
                             Icon(Icons.Default.CheckCircle, null, tint = Color(0xFF10B981))
                             Spacer(Modifier.width(8.dp))
                             Column(Modifier.weight(1f)) {
-                                Text("批量压缩完成（共生成 ${lastOutputs.size} 个压缩包）", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF059669))
+                                Text("批量压缩完成（共生成 ${lastOutputs.size} 个压缩包）", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = if (isDarkTab) Color(0xFF34D399) else Color(0xFF059669))
                                 Text(lastOutputs.first().name + if (lastOutputs.size > 1) " 等" else "", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             TextButton(onClick = { DesktopHelpers.revealInExplorer(lastOutputs.first()) }) {
@@ -575,6 +613,8 @@ fun BatchCompressTab(
                     }
                 }
             }
+            LiquidVerticalScrollbar(optScroll)
+            }
         }
     }
 }
@@ -590,6 +630,9 @@ fun BatchCompressDialog(
     onDismiss: () -> Unit,
     onCompleted: (List<File>) -> Unit
 ) {
+    val scope = rememberCoroutineScope()
+    val isDark = LocalDarkTheme.current
+    val nativeLoaded = remember { NativeArchiveBridge.isNativeLoaded }
     val defaultBase = remember(sourceFiles) { ArchiveEngine.resolveDefaultArchiveBaseName(sourceFiles) }
     var format by remember { mutableStateOf("zip") }
     var mode by remember { mutableStateOf(if (sourceFiles.size > 1) BatchCompressMode.SEPARATE else BatchCompressMode.SINGLE) }
@@ -598,13 +641,31 @@ fun BatchCompressDialog(
     var password by remember { mutableStateOf(if (rememberPwd) AppSettingsStore.getSavedPassword() else "") }
     var showPwd by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
+    val scrollFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { scrollFocusRequester.requestFocus() } }
 
-    BouncyGlassDialog(onDismissRequest = onDismiss, width = 560.dp, maxHeight = 720.dp) {
+    BouncyGlassDialog(onDismissRequest = onDismiss, width = 580.dp, maxHeight = 720.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.FolderZip, null, tint = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text("批量压缩 (${sourceFiles.size} 项)", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("批量压缩 (${sourceFiles.size} 项)", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    if (nativeLoaded) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = (if (isDark) Color(0xFF34D399) else Color(0xFF10B981)).copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                "原生 7-Zip 多线程优先",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isDark) Color(0xFF34D399) else Color(0xFF047857),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
                 Text(
                     "输出目录：${defaultDir.absolutePath}",
                     style = MaterialTheme.typography.bodySmall,
@@ -618,8 +679,13 @@ fun BatchCompressDialog(
         Spacer(Modifier.height(12.dp))
 
         val scroll = rememberScrollState()
+        Box(modifier = Modifier.weight(1f, fill = false).fillMaxWidth()) {
         Column(
-            modifier = Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(scroll),
+            modifier = Modifier
+                .fillMaxWidth()
+                .keyboardColumnScroll(scroll, scope, scrollFocusRequester, allowHomeEnd = false)
+                .verticalScroll(scroll)
+                .padding(end = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Selected preview pill strip
@@ -717,6 +783,8 @@ fun BatchCompressDialog(
             validationError?.let { err ->
                 Text(err, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
             }
+        }
+        LiquidVerticalScrollbar(scroll)
         }
 
         Spacer(Modifier.height(14.dp))
@@ -817,6 +885,8 @@ fun BatchDecompressDialog(
     onFinished: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val isDark = LocalDarkTheme.current
+    val nativeLoaded = remember { NativeArchiveBridge.isNativeLoaded }
     val filteredArchives = remember(archiveFiles) {
         archiveFiles.filter { it.isFile && !ArchiveEngine.isSecondarySplitPart(it) }
     }
@@ -1038,11 +1108,27 @@ fun BatchDecompressDialog(
             Icon(Icons.Default.Unarchive, null, tint = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text(
-                    "智能批量解压 (${filteredArchives.size} 个压缩包)",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "智能批量解压 (${filteredArchives.size} 个压缩包)",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (nativeLoaded) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = (if (isDark) Color(0xFF34D399) else Color(0xFF10B981)).copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                "原生 7-Zip / UnRAR 优先",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isDark) Color(0xFF34D399) else Color(0xFF047857),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
                 Text(
                     "目标目录：${targetDir.absolutePath}",
                     style = MaterialTheme.typography.bodySmall,
@@ -1084,12 +1170,17 @@ fun BatchDecompressDialog(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("成功解压：${res.successCount} 个压缩包", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF059669))
+                            Text(
+                                "成功解压：${res.successCount} 个压缩包",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isDark) Color(0xFF34D399) else Color(0xFF059669)
+                            )
                             if (res.skippedCount > 0) {
                                 Text(
                                     "跳过失败：${res.skippedCount} 个（已自动移入原目录「批量解压失败存档」文件夹）",
                                     fontSize = 12.sp,
-                                    color = Color(0xFFD97706)
+                                    color = if (isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
                                 )
                             }
                             if (res.autoSkippedParts > 0) {
@@ -1165,8 +1256,15 @@ fun BatchDecompressDialog(
 
             else -> {
                 val scroll = rememberScrollState()
+                val setupFocusRequester = remember { FocusRequester() }
+                LaunchedEffect(Unit) { runCatching { setupFocusRequester.requestFocus() } }
+                Box(modifier = Modifier.weight(1f, fill = false).fillMaxWidth()) {
                 Column(
-                    modifier = Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(scroll),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .keyboardColumnScroll(scroll, scope, setupFocusRequester, allowHomeEnd = false)
+                        .verticalScroll(scroll)
+                        .padding(end = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     // Detected archives preview list
@@ -1190,27 +1288,36 @@ fun BatchDecompressDialog(
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
                         modifier = Modifier.fillMaxWidth().heightIn(max = 165.dp)
                     ) {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxWidth().padding(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            items(filteredArchives, key = { it.absolutePath }) { f ->
-                                val design = remember(f.name) { ArchiveDesignUtils.getArchiveTypeDesign(f) }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp, horizontal = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    ArchiveTypeFileIcon(file = f, modifier = Modifier.size(28.dp), iconSize = 16.dp)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(f.name, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                    Spacer(Modifier.width(8.dp))
-                                    Surface(shape = RoundedCornerShape(5.dp), color = design.containerBgColor) {
-                                        Text(design.badgeLabel, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = design.tintColor, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
+                        val archiveListState = rememberLazyListState()
+                        val listFocusRequester = remember { FocusRequester() }
+                        Box(Modifier.fillMaxWidth()) {
+                            LazyColumn(
+                                state = archiveListState,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .keyboardListScroll(archiveListState, scope, filteredArchives.size, listFocusRequester)
+                                    .padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                items(filteredArchives, key = { it.absolutePath }) { f ->
+                                    val design = remember(f.name) { ArchiveDesignUtils.getArchiveTypeDesign(f) }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp, horizontal = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        ArchiveTypeFileIcon(file = f, modifier = Modifier.size(28.dp), iconSize = 16.dp)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(f.name, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                        Spacer(Modifier.width(8.dp))
+                                        Surface(shape = RoundedCornerShape(5.dp), color = design.containerBgColor) {
+                                            Text(design.badgeLabel, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = design.tintColor, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
+                                        }
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(ArchiveEngine.formatFileSize(f.length()), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(ArchiveEngine.formatFileSize(f.length()), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
+                            LiquidVerticalScrollbar(archiveListState)
                         }
                     }
 
@@ -1306,6 +1413,8 @@ fun BatchDecompressDialog(
                         }
                     }
                 }
+                LiquidVerticalScrollbar(scroll)
+                }
 
                 Spacer(Modifier.height(14.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -1330,10 +1439,22 @@ fun BatchDecompressDialog(
         var showRetryPwd by remember(prompt) { mutableStateOf(false) }
         var applyToRemaining by remember(prompt) { mutableStateOf(true) }
 
+        val promptScroll = rememberScrollState()
+        val promptFocusRequester = remember { FocusRequester() }
+        LaunchedEffect(prompt) { runCatching { promptFocusRequester.requestFocus() } }
         BouncyGlassDialog(
             onDismissRequest = { /* Must choose Retry, Skip, or Cancel */ },
-            width = 520.dp
+            width = 540.dp,
+            maxHeight = 640.dp
         ) {
+            Box(modifier = Modifier.weight(1f, fill = false).fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .keyboardColumnScroll(promptScroll, scope, promptFocusRequester, allowHomeEnd = false)
+                    .verticalScroll(promptScroll)
+                    .padding(end = 14.dp)
+            ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     if (prompt.isPasswordError) Icons.Default.Lock else Icons.Default.ErrorOutline,
@@ -1410,6 +1531,9 @@ fun BatchDecompressDialog(
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            }
+            LiquidVerticalScrollbar(promptScroll)
+            }
 
             Spacer(Modifier.height(14.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {

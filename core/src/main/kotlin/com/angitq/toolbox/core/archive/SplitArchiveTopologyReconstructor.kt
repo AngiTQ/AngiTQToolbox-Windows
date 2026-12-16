@@ -35,7 +35,7 @@ import java.util.Locale
 internal object SplitArchiveTopologyReconstructor {
 
     private val ARCHIVE_MAGIC_EXTS = setOf(
-        "7z", "zip", "rar", "tar", "gz", "bz2", "xz", "zst", "lz4", "cab", "iso", "ar"
+        "7z", "zip", "rar"
     )
 
     private val NON_ARCHIVE_TRAILING_MAGIC = setOf(

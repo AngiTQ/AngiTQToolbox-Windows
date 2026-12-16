@@ -23,7 +23,11 @@ object SplitArchiveBinaryCorrector {
     )
 
     private val ARCHIVE_MAGIC_EXTS = setOf(
-        "7z", "zip", "rar", "tar", "gz", "bz2", "xz", "zst", "lz4", "cab", "iso", "ar"
+        "7z", "zip", "rar"
+    )
+
+    private val STANDALONE_NON_SPLIT_MAGIC_EXTS = setOf(
+        "tar", "gz", "bz2", "xz", "wim", "zst", "lz4", "cab", "iso", "ar"
     )
 
     private val STEM_STRIP_PART_REGEX = Regex(
@@ -98,7 +102,10 @@ object SplitArchiveBinaryCorrector {
         if (targetInsp.format == BinaryArchiveFormat.UNKNOWN) {
             val magic = try { magicExtResolver(readableTarget)?.lowercase(Locale.ROOT) } catch (_: Throwable) { null }
             if (magic != null && magic.isNotEmpty() && magic !in ARCHIVE_MAGIC_EXTS) {
-                return null
+                // Genuine standalone non-split TAR/GZ/BZ2/XZ/WIM/ZST/CAB/ISO or media files are never ZIP/7Z/RAR splits
+                if (magic !in STANDALONE_NON_SPLIT_MAGIC_EXTS || !SplitArchiveNameUtils.isSplitArchiveFileName(fileName)) {
+                    return null
+                }
             }
         }
 

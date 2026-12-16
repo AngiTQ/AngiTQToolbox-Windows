@@ -84,30 +84,37 @@ private val LightColorScheme = lightColorScheme(
     onError = Color.White
 )
 
-// Exact Android Theme.kt DarkColorScheme (AMOLED / OLED Pure Black)
+// High-contrast DarkColorScheme (WCAG-readable white text on colored buttons & crisp outlines)
 private val DarkColorScheme = darkColorScheme(
-    primary = Color(0xFF818CF8),          // Indigo light
-    onPrimary = Color(0xFF000000),
-    primaryContainer = Color(0xFF1E1B4B),
-    onPrimaryContainer = Color(0xFFE0E7FF),
-    secondary = Color(0xFF60A5FA),        // Blue light
-    onSecondary = Color(0xFF000000),
-    secondaryContainer = Color(0xFF1E3A8A),
+    primary = Color(0xFF686DF5),          // Vibrant Indigo (high contrast both with White text & on dark cards)
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFF2B2E66),
+    onPrimaryContainer = Color(0xFFEEF2FF),
+    secondary = Color(0xFF3B82F6),        // Crisp Blue
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFF1E3A6E),
     onSecondaryContainer = Color(0xFFDBEAFE),
-    tertiary = Color(0xFFA78BFA),         // Purple light
-    onTertiary = Color(0xFF000000),
-    tertiaryContainer = Color(0xFF581C87),
+    tertiary = Color(0xFF8B5CF6),         // Crisp Purple
+    onTertiary = Color.White,
+    tertiaryContainer = Color(0xFF4C1D95),
     onTertiaryContainer = Color(0xFFF3E8FF),
-    background = Color(0xFF000000),       // OLED Pure Black
+    background = Color(0xFF060811),       // Deep OLED Dark
     onBackground = Color(0xFFF8FAFC),
-    surface = Color(0xF1121212),          // AMOLED Dark Surface
+    surface = Color(0xFF141826),          // Elevated Dark Surface
     onSurface = Color(0xFFF8FAFC),
-    surfaceVariant = Color(0xFF1E1E24),
-    onSurfaceVariant = Color(0xFFCBD5E1),
-    outline = Color(0x4DD1D5DB),
-    outlineVariant = Color(0x339CA3AF),
-    error = Color(0xFFF87171),
-    onError = Color(0xFF000000)
+    surfaceVariant = Color(0xFF23293D),
+    onSurfaceVariant = Color(0xFFD6E0EE),
+    surfaceContainerLowest = Color(0xFF0A0D18),
+    surfaceContainerLow = Color(0xFF111522),
+    surfaceContainer = Color(0xFF191E2F),
+    surfaceContainerHigh = Color(0xFF21273C),
+    surfaceContainerHighest = Color(0xFF2A314A),
+    outline = Color(0xFF64748B),
+    outlineVariant = Color(0xFF3B455E),
+    error = Color(0xFFEF4444),
+    onError = Color.White,
+    errorContainer = Color(0xFF4C1D24),
+    onErrorContainer = Color(0xFFFECDD3)
 )
 
 @Composable
@@ -115,11 +122,14 @@ fun AngiTQToolboxTheme(
     darkTheme: Boolean,
     content: @Composable () -> Unit
 ) {
+    val scheme = if (darkTheme) DarkColorScheme else LightColorScheme
     CompositionLocalProvider(LocalDarkTheme provides darkTheme) {
-        MaterialTheme(
-            colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme,
-            content = content
-        )
+        MaterialTheme(colorScheme = scheme) {
+            // Ensure default Text / Icon inside raw Box / Column / LiquidGlass containers never fall back to Color.Black in Dark Mode
+            CompositionLocalProvider(LocalContentColor provides scheme.onSurface) {
+                content()
+            }
+        }
     }
 }
 
@@ -208,7 +218,9 @@ fun LiquidGlassBackdrop(
             )
         }
     }
-    Box(modifier = modifier.background(bgBrush), content = content)
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+        Box(modifier = modifier.background(bgBrush), content = content)
+    }
 }
 
 /**
@@ -223,28 +235,30 @@ fun LiquidGlassCard(
 ) {
     val isDark = LocalDarkTheme.current
     val shape = RoundedCornerShape(cornerRadius)
-    val baseFill = if (isDark) Color(0xCC161822) else Color(0xE8FFFFFF)
-    val topHighlight = if (isDark) Color(0x28FFFFFF) else Color(0x99FFFFFF)
+    val baseFill = if (isDark) Color(0xEB161A28) else Color(0xEEFFFFFF)
+    val topHighlight = if (isDark) Color(0x36A5B4FC) else Color(0x99FFFFFF)
     val borderBrush = Brush.verticalGradient(
         colors = if (isDark) {
-            listOf(Color(0x40FFFFFF), Color(0x18FFFFFF))
+            listOf(Color(0x55A5B4FC), Color(0x28CBD5E1))
         } else {
-            listOf(Color(0xCCFFFFFF), Color(0x224F46E5))
+            listOf(Color(0xCCFFFFFF), Color(0x284F46E5))
         }
     )
     val surfaceBrush = Brush.verticalGradient(
         colors = listOf(
-            accentTint?.copy(alpha = if (isDark) 0.14f else 0.08f) ?: topHighlight.copy(alpha = if (isDark) 0.06f else 0.96f),
+            accentTint?.copy(alpha = if (isDark) 0.16f else 0.08f) ?: topHighlight.copy(alpha = if (isDark) 0.09f else 0.96f),
             baseFill
         )
     )
-    Column(
-        modifier = modifier
-            .clip(shape)
-            .background(surfaceBrush)
-            .border(BorderStroke(1.dp, borderBrush), shape),
-        content = content
-    )
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+        Column(
+            modifier = modifier
+                .clip(shape)
+                .background(surfaceBrush)
+                .border(BorderStroke(1.dp, borderBrush), shape),
+            content = content
+        )
+    }
 }
 
 /**
@@ -258,12 +272,13 @@ fun LiquidGlassCapsule(
 ) {
     val isDark = LocalDarkTheme.current
     val shape = RoundedCornerShape(cornerRadius)
-    val bg = if (isDark) Color(0xE6141620) else Color(0xF0FFFFFF)
-    val borderColor = if (isDark) Color(0x38A5B4FC) else Color(0x304F46E5)
+    val bg = if (isDark) Color(0xF0181D2E) else Color(0xF0FFFFFF)
+    val borderColor = if (isDark) Color(0x55A5B4FC) else Color(0x304F46E5)
     Surface(
         modifier = modifier,
         shape = shape,
         color = bg,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         shadowElevation = if (isDark) 8.dp else 6.dp,
         border = BorderStroke(1.dp, borderColor)
     ) {
@@ -287,27 +302,30 @@ fun BouncyGlassDialog(
         targetValue = if (visible) 1f else 0.92f,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f)
     )
+    val contentColor = MaterialTheme.colorScheme.onSurface
     Dialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        BoxWithConstraints(
-            modifier = Modifier.fillMaxSize().padding(16.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            val adaptiveMaxW = minOf(width, (this.maxWidth * 0.96f).coerceAtLeast(320.dp))
-            val adaptiveMaxH = minOf(maxHeight, (this.maxHeight * 0.94f).coerceAtLeast(300.dp))
-            LiquidGlassCard(
-                modifier = Modifier
-                    .scale(scale)
-                    .widthIn(min = minOf(360.dp, adaptiveMaxW), max = adaptiveMaxW)
-                    .heightIn(max = adaptiveMaxH),
-                cornerRadius = 24.dp
+        CompositionLocalProvider(LocalContentColor provides contentColor) {
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxSize().padding(16.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    content = content
-                )
+                val adaptiveMaxW = minOf(width, (this.maxWidth * 0.96f).coerceAtLeast(320.dp))
+                val adaptiveMaxH = minOf(maxHeight, (this.maxHeight * 0.94f).coerceAtLeast(300.dp))
+                LiquidGlassCard(
+                    modifier = Modifier
+                        .scale(scale)
+                        .widthIn(min = minOf(360.dp, adaptiveMaxW), max = adaptiveMaxW)
+                        .heightIn(max = adaptiveMaxH),
+                    cornerRadius = 24.dp
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        content = content
+                    )
+                }
             }
         }
     }
@@ -872,7 +890,8 @@ fun Modifier.keyboardColumnScroll(
     scope: CoroutineScope,
     focusRequester: FocusRequester? = null,
     stepPx: Int = 96,
-    pagePx: Int = 420
+    pagePx: Int = 420,
+    allowHomeEnd: Boolean = true
 ): Modifier {
     var mod = this
     if (focusRequester != null) mod = mod.focusRequester(focusRequester)
@@ -885,8 +904,8 @@ fun Modifier.keyboardColumnScroll(
                 Key.DirectionUp -> { scope.launch { state.animateScrollTo((state.value - stepPx).coerceAtLeast(0)) }; true }
                 Key.PageDown -> { scope.launch { state.animateScrollTo((state.value + pagePx).coerceAtMost(state.maxValue)) }; true }
                 Key.PageUp -> { scope.launch { state.animateScrollTo((state.value - pagePx).coerceAtLeast(0)) }; true }
-                Key.MoveHome -> { scope.launch { state.animateScrollTo(0) }; true }
-                Key.MoveEnd -> { scope.launch { state.animateScrollTo(state.maxValue) }; true }
+                Key.MoveHome -> if (allowHomeEnd) { scope.launch { state.animateScrollTo(0) }; true } else false
+                Key.MoveEnd -> if (allowHomeEnd) { scope.launch { state.animateScrollTo(state.maxValue) }; true } else false
                 else -> false
             }
         }

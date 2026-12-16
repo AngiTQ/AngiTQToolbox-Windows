@@ -222,10 +222,64 @@ object FileDetector {
             if (asciiAt(header, totalRead, 0, "SQLite format 3\u0000")) return "db"
             if (bytesMatch(header, totalRead, 0, 0x64, 0x65, 0x78, 0x0A, 0x30, 0x33)) return "dex"
             if (totalRead >= 263 && asciiAt(header, totalRead, 257, "ustar")) return "tar"
+            if (isValidTarHeaderBlock(header, totalRead)) return "tar"
 
             null
         } catch (_: Exception) {
             null
+        }
+    }
+
+    /**
+     * Validates a 512-byte POSIX/GNU/V7 TAR header block by verifying its octal header checksum
+     * at bytes 148..155 (handles 7-Zip/V7 TAR archives that omit the "ustar" magic at offset 257).
+     */
+    fun isValidTarHeaderBlock(header: ByteArray, totalRead: Int): Boolean {
+        if (totalRead < 512) return false
+        // Must have a non-empty printable ASCII/UTF-8 filename in bytes 0..99
+        val firstByte = header[0].toInt() and 0xFF
+        if (firstByte == 0) return false
+        // Parse stored octal checksum at bytes 148..155
+        var storedSum = 0L
+        var sawDigit = false
+        for (i in 148..155) {
+            val c = header[i].toInt() and 0xFF
+            when {
+                c in '0'.code..'7'.code -> {
+                    storedSum = (storedSum shl 3) + (c - '0'.code)
+                    sawDigit = true
+                }
+                c == 0 || c == ' '.code -> if (sawDigit) break
+                else -> return false
+            }
+        }
+        if (!sawDigit || storedSum <= 0L) return false
+        var unsignedSum = 0L
+        var signedSum = 0L
+        for (i in 0 until 512) {
+            val u = if (i in 148..155) 32L else (header[i].toInt() and 0xFF).toLong()
+            val s = if (i in 148..155) 32L else header[i].toLong()
+            unsignedSum += u
+            signedSum += s
+        }
+        return storedSum == unsignedSum || storedSum == signedSum
+    }
+
+    fun isLikelyTarFile(file: File): Boolean {
+        if (!file.exists() || !file.isFile || file.length() < 512L) return false
+        return try {
+            FileInputStream(file).use { ins ->
+                val buf = ByteArray(512)
+                var read = 0
+                while (read < 512) {
+                    val r = ins.read(buf, read, 512 - read)
+                    if (r <= 0) break
+                    read += r
+                }
+                (read >= 263 && asciiAt(buf, read, 257, "ustar")) || isValidTarHeaderBlock(buf, read)
+            }
+        } catch (_: Exception) {
+            false
         }
     }
 
