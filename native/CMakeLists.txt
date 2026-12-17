@@ -526,6 +526,7 @@ if(WIN32)
         ${LZMA_C_DIR}/LzFindMt.c
         ${LZMA_C_DIR}/LzFindOpt.c
         ${LZMA_C_DIR}/MtCoder.c
+        ${LZMA_C_DIR}/MtDec.c
         ${LZMA_C_DIR}/Threads.c
         ${LZMA_C_DIR}/7zStream.c
         ${LZMA_C_DIR}/7zCrc.c
