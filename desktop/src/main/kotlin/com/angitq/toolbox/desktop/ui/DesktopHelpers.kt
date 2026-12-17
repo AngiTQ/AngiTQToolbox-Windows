@@ -20,9 +20,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import javax.imageio.ImageIO
-import javax.swing.JFileChooser
-import javax.swing.SwingUtilities
-import javax.swing.filechooser.FileNameExtensionFilter
 
 object DesktopHelpers {
     /**
@@ -176,83 +173,7 @@ object DesktopHelpers {
         }
     }
 
-    fun pickFiles(
-        title: String = "选择文件",
-        multiSelect: Boolean = true,
-        directoriesOnly: Boolean = false,
-        initialDir: File? = null,
-        filterDesc: String? = null,
-        extensions: List<String> = emptyList()
-    ): List<File> {
-        var result: List<File> = emptyList()
-        val task = Runnable {
-            val chooser = JFileChooser(initialDir ?: File(System.getProperty("user.home", "."))).apply {
-                dialogTitle = title
-                isMultiSelectionEnabled = multiSelect
-                fileSelectionMode = if (directoriesOnly) JFileChooser.DIRECTORIES_ONLY else JFileChooser.FILES_AND_DIRECTORIES
-                if (!directoriesOnly && filterDesc != null && extensions.isNotEmpty()) {
-                    fileFilter = FileNameExtensionFilter(filterDesc, *extensions.toTypedArray())
-                }
-            }
-            if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
-                result = if (multiSelect) chooser.selectedFiles.toList() else listOfNotNull(chooser.selectedFile)
-            }
-        }
-        if (SwingUtilities.isEventDispatchThread()) task.run() else SwingUtilities.invokeAndWait(task)
-        return result
-    }
-
-    fun pickSingleFile(
-        title: String = "选择文件",
-        initialDir: File? = null,
-        filterDesc: String? = null,
-        extensions: List<String> = emptyList()
-    ): File? = pickFiles(title, multiSelect = false, directoriesOnly = false, initialDir, filterDesc, extensions).firstOrNull()
-
-    fun pickMultipleFiles(
-        title: String = "选择文件",
-        initialDir: File? = null,
-        allowDirectories: Boolean = false,
-        filterDesc: String? = null,
-        extensions: List<String> = emptyList()
-    ): List<File> {
-        var result: List<File> = emptyList()
-        val task = Runnable {
-            val chooser = JFileChooser(initialDir ?: File(System.getProperty("user.home", "."))).apply {
-                dialogTitle = title
-                isMultiSelectionEnabled = true
-                fileSelectionMode = if (allowDirectories) JFileChooser.FILES_AND_DIRECTORIES else JFileChooser.FILES_ONLY
-                if (!allowDirectories && filterDesc != null && extensions.isNotEmpty()) {
-                    fileFilter = FileNameExtensionFilter(filterDesc, *extensions.toTypedArray())
-                }
-            }
-            if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
-                result = chooser.selectedFiles.toList()
-            }
-        }
-        if (SwingUtilities.isEventDispatchThread()) task.run() else SwingUtilities.invokeAndWait(task)
-        return result
-    }
-
-    fun pickSaveFile(title: String = "保存文件", defaultFile: File? = null): File? {
-        var result: File? = null
-        val task = Runnable {
-            val chooser = JFileChooser(defaultFile?.parentFile ?: File(System.getProperty("user.home", "."))).apply {
-                dialogTitle = title
-                if (defaultFile != null) selectedFile = defaultFile
-            }
-            if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
-                result = chooser.selectedFile
-            }
-        }
-        if (SwingUtilities.isEventDispatchThread()) task.run() else SwingUtilities.invokeAndWait(task)
-        return result
-    }
-
     fun openInSystemExplorer(file: File) = revealInExplorer(file)
-
-    fun pickDirectory(title: String = "选择文件夹", initialDir: File? = null): File? =
-        pickFiles(title, multiSelect = false, directoriesOnly = true, initialDir).firstOrNull()
 
     fun openWithSystemDefault(file: File): Boolean {
         return runCatching {

@@ -139,15 +139,16 @@ fun EzConvertTab(
                     Text("输入媒体队列与输出目录", fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
                     Button(
                         onClick = {
-                            val picked = DesktopHelpers.pickMultipleFiles(
+                            LiquidGlassFilePicker.pickMultipleFiles(
                                 title = "选择视频或音频文件",
                                 filterDesc = "音视频文件",
                                 extensions = listOf("mp4", "mkv", "mov", "avi", "flv", "webm", "wmv", "ts", "m4s", "mp3", "flac", "wav", "aac", "m4a", "ogg", "opus")
-                            )
-                            if (picked.isNotEmpty()) {
-                                inputFiles = picked
-                                probeFirst(picked)
-                                statusText = "已选择 ${picked.size} 个媒体文件"
+                            ) { picked ->
+                                if (picked.isNotEmpty()) {
+                                    inputFiles = picked
+                                    probeFirst(picked)
+                                    statusText = "已选择 ${picked.size} 个媒体文件"
+                                }
                             }
                         },
                         enabled = !isRunning
@@ -214,7 +215,9 @@ fun EzConvertTab(
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedButton(onClick = {
-                        DesktopHelpers.pickDirectory("选择转换输出目录", outputDir)?.let { outputDir = it }
+                        LiquidGlassFilePicker.pickDirectory("选择转换输出目录", outputDir) { dir ->
+                            if (dir != null) outputDir = dir
+                        }
                     }) { Text("浏览") }
                     IconButton(onClick = {
                         if (!outputDir.exists()) outputDir.mkdirs()

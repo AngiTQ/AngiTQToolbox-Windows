@@ -105,14 +105,15 @@ fun ExifToolsTab(
                     )
                 }
                 Button(onClick = {
-                    val picked = DesktopHelpers.pickMultipleFiles(
+                    LiquidGlassFilePicker.pickMultipleFiles(
                         title = "选择图片文件",
                         filterDesc = "图片文件",
                         extensions = listOf("jpg", "jpeg", "png", "webp", "tif", "tiff")
-                    )
-                    if (picked.isNotEmpty()) {
-                        selectedFiles = picked
-                        loadFile(picked.first())
+                    ) { picked ->
+                        if (picked.isNotEmpty()) {
+                            selectedFiles = picked
+                            loadFile(picked.first())
+                        }
                     }
                 }) {
                     Icon(Icons.Default.PhotoLibrary, null, modifier = Modifier.size(16.dp))
@@ -296,19 +297,22 @@ fun ExifToolsTab(
                             enabled = editable && !isBusy,
                             onClick = {
                                 val target = currentFile ?: return@OutlinedButton
-                                val src = DesktopHelpers.pickSingleFile(
+                                LiquidGlassFilePicker.pickSingleFile(
                                     title = "选择要复制 EXIF 来源的 JPEG 图片",
                                     filterDesc = "JPEG 图片",
                                     extensions = listOf("jpg", "jpeg")
-                                ) ?: return@OutlinedButton
-                                scope.launch {
-                                    isBusy = true
-                                    val ok = withContext(Dispatchers.IO) {
-                                        runCatching { ExifToolEngine.copyExif(src, target) }.getOrDefault(false)
+                                ) { src ->
+                                    if (src != null) {
+                                        scope.launch {
+                                            isBusy = true
+                                            val ok = withContext(Dispatchers.IO) {
+                                                runCatching { ExifToolEngine.copyExif(src, target) }.getOrDefault(false)
+                                            }
+                                            isBusy = false
+                                            onShowMessage(if (ok) "已从 ${src.name} 克隆 EXIF 到 ${target.name}" else "克隆 EXIF 失败")
+                                            loadFile(target)
+                                        }
                                     }
-                                    isBusy = false
-                                    onShowMessage(if (ok) "已从 ${src.name} 克隆 EXIF 到 ${target.name}" else "克隆 EXIF 失败")
-                                    loadFile(target)
                                 }
                             }
                         ) { Text("从另一张照片克隆 EXIF") }

@@ -95,7 +95,9 @@ fun CamouflageTab(
                         Text("1. 选择封面外壳（图片 JPG/PNG/WebP 或视频 MP4）", fontWeight = FontWeight.SemiBold)
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedButton(onClick = {
-                                DesktopHelpers.pickSingleFile("选择封面外壳文件")?.let { coverFile = it }
+                                LiquidGlassFilePicker.pickSingleFile("选择封面外壳文件") { picked ->
+                                    if (picked != null) coverFile = picked
+                                }
                             }) {
                                 Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -108,8 +110,9 @@ fun CamouflageTab(
                         Text("2. 选择要隐藏的文件/文件夹（支持多选）", fontWeight = FontWeight.SemiBold)
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedButton(onClick = {
-                                val picked = DesktopHelpers.pickMultipleFiles("选择要隐藏的文件", allowDirectories = true)
-                                if (picked.isNotEmpty()) payloadFiles = (payloadFiles + picked).distinctBy { it.absolutePath }
+                                LiquidGlassFilePicker.pickMultipleFiles("选择要隐藏的文件", allowDirectories = true) { picked ->
+                                    if (picked.isNotEmpty()) payloadFiles = (payloadFiles + picked).distinctBy { it.absolutePath }
+                                }
                             }) {
                                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -138,22 +141,25 @@ fun CamouflageTab(
                             onClick = {
                                 val cover = coverFile ?: return@Button
                                 val defaultOut = File(cover.parentFile, "disguised_${cover.name}")
-                                val target = DesktopHelpers.pickSaveFile("保存伪装文件", defaultOut) ?: return@Button
                                 val payloads = payloadFiles.toList()
                                 val pwd = polyPassword
-                                scope.launch {
-                                    busyMsg = "正在合成伪装文件..."
-                                    busyProgress = 0.1f
-                                    val err = withContext(Dispatchers.IO) {
-                                        runCatching {
-                                            FileCamouflageEngine.createPolyglotDisguise(cover, payloads, target, pwd) { p, m ->
-                                                busyProgress = p; busyMsg = m
+                                LiquidGlassFilePicker.pickSaveFile("保存伪装文件", defaultOut) { target ->
+                                    if (target != null) {
+                                        scope.launch {
+                                            busyMsg = "正在合成伪装文件..."
+                                            busyProgress = 0.1f
+                                            val err = withContext(Dispatchers.IO) {
+                                                runCatching {
+                                                    FileCamouflageEngine.createPolyglotDisguise(cover, payloads, target, pwd) { p, m ->
+                                                        busyProgress = p; busyMsg = m
+                                                    }
+                                                }.exceptionOrNull()
                                             }
-                                        }.exceptionOrNull()
+                                            busyMsg = null
+                                            if (err == null) onShowMessage("伪装制作成功：${target.absolutePath}")
+                                            else onShowMessage("制作失败：${err.message}")
+                                        }
                                     }
-                                    busyMsg = null
-                                    if (err == null) onShowMessage("伪装制作成功：${target.absolutePath}")
-                                    else onShowMessage("制作失败：${err.message}")
                                 }
                             },
                             enabled = coverFile != null && payloadFiles.isNotEmpty() && busyMsg == null
@@ -172,10 +178,12 @@ fun CamouflageTab(
                         Text("选择或拖入疑似伪装文件，自动探测隐藏载荷并还原", fontWeight = FontWeight.SemiBold)
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedButton(onClick = {
-                                DesktopHelpers.pickSingleFile("选择需要还原的伪装文件")?.let { f ->
-                                    restoreFile = f
-                                    scope.launch {
-                                        probeResult = withContext(Dispatchers.IO) { FileCamouflageEngine.probeFile(f) }
+                                LiquidGlassFilePicker.pickSingleFile("选择需要还原的伪装文件") { f ->
+                                    if (f != null) {
+                                        restoreFile = f
+                                        scope.launch {
+                                            probeResult = withContext(Dispatchers.IO) { FileCamouflageEngine.probeFile(f) }
+                                        }
                                     }
                                 }
                             }) { Text("选择待还原文件") }
@@ -207,7 +215,9 @@ fun CamouflageTab(
                                 modifier = Modifier.weight(1f)
                             )
                             OutlinedButton(onClick = {
-                                DesktopHelpers.pickDirectory("选择还原输出目录", restoreOutDir)?.let { restoreOutDir = it }
+                                LiquidGlassFilePicker.pickDirectory("选择还原输出目录", restoreOutDir) { dir ->
+                                    if (dir != null) restoreOutDir = dir
+                                }
                             }) { Text("浏览") }
                         }
 

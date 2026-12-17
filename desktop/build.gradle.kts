@@ -37,7 +37,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "AngiTQToolbox"
-            packageVersion = "2.0.6"
+            packageVersion = "2.0.7"
             description = "AngiTQToolbox Windows Desktop v2.0 - Full LiquidGlass Suite with Archive Split, Camouflage, Image Confusion, Bili Merge, EzConvert, EXIF, App Manager & APK Analyzer"
             vendor = "AngiTQ"
             copyright = "Copyright (c) 2026 AngiTQ"
@@ -131,17 +131,50 @@ afterEvaluate {
         }
     }
 
-    if (tasks.names.contains("packageReleaseExe") && tasks.names.contains("packageExe")) {
-        val releaseExe = tasks.named("packageReleaseExe")
+    if (tasks.names.contains("createReleaseDistributable") && tasks.names.contains("packageExe")) {
+        val releaseDist = tasks.named("createReleaseDistributable")
         tasks.named("packageExe").configure {
-            dependsOn(releaseExe)
+            dependsOn(releaseDist)
             actions.clear()
             doLast {
-                val src = layout.buildDirectory.dir("compose/binaries/main-release/exe").get().asFile
-                val dst = layout.buildDirectory.dir("compose/binaries/main/exe").get().asFile
-                if (dst.exists()) dst.deleteRecursively()
-                src.copyRecursively(dst, overwrite = true)
-                logger.lifecycle("Mirrored ProGuard-shrunk EXE installer from $src -> $dst")
+                val appDir = layout.buildDirectory.dir("compose/binaries/main-release/app/AngiTQToolbox").get().asFile
+                val dstDir = layout.buildDirectory.dir("compose/binaries/main/exe").get().asFile
+                if (dstDir.exists()) dstDir.deleteRecursively()
+                dstDir.mkdirs()
+
+                val stubExe = rootProject.file("native/build/Release/AngiTQSetup.exe")
+                val packerExe = rootProject.file("native/build/Release/AngiTQPacker.exe")
+                val outExe = dstDir.resolve("AngiTQToolbox-2.0.7.exe")
+
+                if (!stubExe.exists() || !packerExe.exists()) {
+                    throw GradleException(
+                        "Missing native LiquidGlass installer binaries (AngiTQSetup.exe / AngiTQPacker.exe) in native/build/Release. " +
+                            "Build native CMake targets first."
+                    )
+                }
+
+                logger.lifecycle("Packing LiquidGlass Chinese Installer (LZMA2 solid): $appDir -> $outExe")
+                val packProc = ProcessBuilder(
+                    packerExe.absolutePath,
+                    stubExe.absolutePath,
+                    appDir.absolutePath,
+                    outExe.absolutePath
+                ).inheritIO().start()
+                val packExit = packProc.waitFor()
+                if (packExit != 0 || !outExe.exists()) {
+                    throw GradleException("AngiTQPacker.exe failed with exit code $packExit")
+                }
+
+                logger.lifecycle("Verifying LiquidGlass installer payload integrity (--verify-payload)...")
+                val verifyProc = ProcessBuilder(
+                    outExe.absolutePath,
+                    "--verify-payload"
+                ).inheritIO().start()
+                val verifyExit = verifyProc.waitFor()
+                if (verifyExit != 0) {
+                    throw GradleException("LiquidGlass installer self-verification failed with exit code $verifyExit")
+                }
+                logger.lifecycle("Verified LiquidGlass Chinese Installer OK: ${outExe.name} (${outExe.length()} bytes)")
             }
         }
     }

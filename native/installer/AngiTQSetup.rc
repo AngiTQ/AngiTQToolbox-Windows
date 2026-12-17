@@ -1,0 +1,37 @@
+#include <windows.h>
+
+#define IDI_APPICON     101
+#define IDR_APPICON_PNG 102
+
+IDI_APPICON     ICON    "../../desktop/icons/app_icon.ico"
+IDR_APPICON_PNG RCDATA  "../../desktop/src/main/resources/app_icon.png"
+1               RT_MANIFEST "AngiTQSetup.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 2,0,7,0
+ PRODUCTVERSION 2,0,7,0
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404B0"
+        BEGIN
+            VALUE "CompanyName",      "AngiTQ"
+            VALUE "FileDescription",  "AngiTQ工具箱 液态玻璃安装与卸载程序"
+            VALUE "FileVersion",      "2.0.7.0"
+            VALUE "InternalName",     "AngiTQSetup"
+            VALUE "LegalCopyright",   "Copyright (c) 2026 AngiTQ"
+            VALUE "OriginalFilename", "AngiTQToolbox-2.0.7.exe"
+            VALUE "ProductName",      "AngiTQ工具箱"
+            VALUE "ProductVersion",   "2.0.7"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0804, 1200
+    END
+END

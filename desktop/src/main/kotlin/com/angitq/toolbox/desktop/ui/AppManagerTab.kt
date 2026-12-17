@@ -441,12 +441,13 @@ fun AppManagerTab(
                         modifier = Modifier.weight(1f)
                     )
                     Button(onClick = {
-                        val picked = DesktopHelpers.pickSingleFile(
+                        LiquidGlassFilePicker.pickSingleFile(
                             title = "选择 Android 安装包",
                             filterDesc = "Android 安装包 (*.apk, *.apks, *.xapk, *.apkm)",
                             extensions = listOf("apk", "apks", "xapk", "apkm")
-                        )
-                        if (picked != null) analyzeApk(picked)
+                        ) { picked ->
+                            if (picked != null) analyzeApk(picked)
+                        }
                     }) {
                         Icon(Icons.Default.UploadFile, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
@@ -454,16 +455,19 @@ fun AppManagerTab(
                     }
                     apkResult?.let { res ->
                         OutlinedButton(onClick = {
-                            val outDir = DesktopHelpers.pickDirectory("选择解包输出目录", res.sourceFile.parentFile) ?: return@OutlinedButton
-                            val targetDir = File(outDir, "${res.sourceFile.nameWithoutExtension}_unpacked")
-                            scope.launch {
-                                val conflicts = withContext(Dispatchers.IO) {
-                                    ArchiveEngine.detectExtractConflicts(res.sourceFile, targetDir)
-                                }
-                                if (conflicts.hasConflicts) {
-                                    pendingUnpackConflict = PendingApkUnpackRequest(res.sourceFile, targetDir, conflicts)
-                                } else {
-                                    executeApkUnpack(res.sourceFile, targetDir, ConflictStrategy.OVERWRITE)
+                            LiquidGlassFilePicker.pickDirectory("选择解包输出目录", res.sourceFile.parentFile) { outDir ->
+                                if (outDir != null) {
+                                    val targetDir = File(outDir, "${res.sourceFile.nameWithoutExtension}_unpacked")
+                                    scope.launch {
+                                        val conflicts = withContext(Dispatchers.IO) {
+                                            ArchiveEngine.detectExtractConflicts(res.sourceFile, targetDir)
+                                        }
+                                        if (conflicts.hasConflicts) {
+                                            pendingUnpackConflict = PendingApkUnpackRequest(res.sourceFile, targetDir, conflicts)
+                                        } else {
+                                            executeApkUnpack(res.sourceFile, targetDir, ConflictStrategy.OVERWRITE)
+                                        }
+                                    }
                                 }
                             }
                         }) {

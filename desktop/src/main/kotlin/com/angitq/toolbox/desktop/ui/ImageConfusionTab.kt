@@ -187,13 +187,13 @@ fun ImageConfusionTab(
     }
 
     fun launchImagePicker() {
-        val picked = DesktopHelpers.pickFiles(
+        LiquidGlassFilePicker.pickMultipleFiles(
             title = "选择图片（允许多选）",
-            multiSelect = true,
             filterDesc = "图片文件 (*.png, *.jpg, *.jpeg, *.bmp, *.webp, *.gif)",
             extensions = listOf("png", "jpg", "jpeg", "bmp", "webp", "gif")
-        )
-        if (picked.isNotEmpty()) importFiles(picked)
+        ) { picked ->
+            if (picked.isNotEmpty()) importFiles(picked)
+        }
     }
 
     val applyAlgorithm = { decrypt: Boolean ->
@@ -291,23 +291,24 @@ fun ImageConfusionTab(
         }
         val baseName = img.sourceFile.nameWithoutExtension
         val defaultSave = File(img.sourceFile.parentFile ?: File(System.getProperty("user.home", ".")), "${baseName}${suffix}.png")
-        val target = DesktopHelpers.pickSaveFile("保存图片（无损 PNG）", defaultSave)
-        if (target != null) {
-            val finalFile = if (target.extension.isBlank()) File(target.parentFile, "${target.name}.png") else target
-            isProcessing = true
-            processingProgress = null
-            processingMessage = "正在导出图片 ${finalFile.name}..."
-            coroutineScope.launch(Dispatchers.IO) {
-                val err = runCatching {
-                    finalFile.parentFile?.mkdirs()
-                    ImageIO.write(img.currentBuffered, "png", finalFile)
-                }.exceptionOrNull()
-                withContext(Dispatchers.Main) {
-                    isProcessing = false
-                    if (err == null) {
-                        onShowMessage("已成功导出图片：${finalFile.absolutePath}")
-                    } else {
-                        onShowMessage("保存失败: ${err.message}")
+        LiquidGlassFilePicker.pickSaveFile("保存图片（无损 PNG）", defaultSave, filterDesc = "PNG 图片", extensions = listOf("png")) { target ->
+            if (target != null) {
+                val finalFile = if (target.extension.isBlank()) File(target.parentFile, "${target.name}.png") else target
+                isProcessing = true
+                processingProgress = null
+                processingMessage = "正在导出图片 ${finalFile.name}..."
+                coroutineScope.launch(Dispatchers.IO) {
+                    val err = runCatching {
+                        finalFile.parentFile?.mkdirs()
+                        ImageIO.write(img.currentBuffered, "png", finalFile)
+                    }.exceptionOrNull()
+                    withContext(Dispatchers.Main) {
+                        isProcessing = false
+                        if (err == null) {
+                            onShowMessage("已成功导出图片：${finalFile.absolutePath}")
+                        } else {
+                            onShowMessage("保存失败: ${err.message}")
+                        }
                     }
                 }
             }
@@ -318,41 +319,42 @@ fun ImageConfusionTab(
         if (loadedImages.isEmpty()) {
             onShowMessage("无可保存的图片数据！")
         } else {
-            val outDir = DesktopHelpers.pickDirectory("选择批量保存输出文件夹")
-            if (outDir != null) {
-                isProcessing = true
-                processingProgress = 0f
-                val snapshot = loadedImages.toList()
-                val total = snapshot.size
-                processingMessage = "正在准备批量导出 (0/$total)..."
-                coroutineScope.launch(Dispatchers.IO) {
-                    var successCount = 0
-                    val usedNames = mutableSetOf<String>()
-                    snapshot.forEachIndexed { idx, img ->
+            LiquidGlassFilePicker.pickDirectory("选择批量保存输出文件夹") { outDir ->
+                if (outDir != null) {
+                    isProcessing = true
+                    processingProgress = 0f
+                    val snapshot = loadedImages.toList()
+                    val total = snapshot.size
+                    processingMessage = "正在准备批量导出 (0/$total)..."
+                    coroutineScope.launch(Dispatchers.IO) {
+                        var successCount = 0
+                        val usedNames = mutableSetOf<String>()
+                        snapshot.forEachIndexed { idx, img ->
+                            withContext(Dispatchers.Main) {
+                                processingProgress = idx.toFloat() / total
+                                processingMessage = "正在批量导出照片 (${idx + 1}/$total)..."
+                            }
+                            val suffix = when {
+                                img.lastAlgoUsed.contains("解密") -> "_dec"
+                                img.lastAlgoUsed.contains("混淆") -> "_enc"
+                                else -> "_out"
+                            }
+                            val stem = img.sourceFile.nameWithoutExtension
+                            var candidate = "${stem}${suffix}.png"
+                            var seq = 1
+                            while (candidate.lowercase() in usedNames || File(outDir, candidate).exists()) {
+                                candidate = "${stem}${suffix}_${seq++}.png"
+                            }
+                            usedNames += candidate.lowercase()
+                            val dest = File(outDir, candidate)
+                            val ok = runCatching { ImageIO.write(img.currentBuffered, "png", dest) }.getOrDefault(false)
+                            if (ok) successCount++
+                        }
                         withContext(Dispatchers.Main) {
-                            processingProgress = idx.toFloat() / total
-                            processingMessage = "正在批量导出照片 (${idx + 1}/$total)..."
+                            processingProgress = 1f
+                            isProcessing = false
+                            onShowMessage("批量保存完毕！共 $successCount / $total 张照片已导出至 ${outDir.absolutePath}")
                         }
-                        val suffix = when {
-                            img.lastAlgoUsed.contains("解密") -> "_dec"
-                            img.lastAlgoUsed.contains("混淆") -> "_enc"
-                            else -> "_out"
-                        }
-                        val stem = img.sourceFile.nameWithoutExtension
-                        var candidate = "${stem}${suffix}.png"
-                        var seq = 1
-                        while (candidate.lowercase() in usedNames || File(outDir, candidate).exists()) {
-                            candidate = "${stem}${suffix}_${seq++}.png"
-                        }
-                        usedNames += candidate.lowercase()
-                        val dest = File(outDir, candidate)
-                        val ok = runCatching { ImageIO.write(img.currentBuffered, "png", dest) }.getOrDefault(false)
-                        if (ok) successCount++
-                    }
-                    withContext(Dispatchers.Main) {
-                        processingProgress = 1f
-                        isProcessing = false
-                        onShowMessage("批量保存完毕！共 $successCount / $total 张照片已导出至 ${outDir.absolutePath}")
                     }
                 }
             }

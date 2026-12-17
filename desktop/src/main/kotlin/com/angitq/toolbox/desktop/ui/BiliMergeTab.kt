@@ -109,8 +109,8 @@ fun BiliMergeTab(
                     overflow = TextOverflow.Ellipsis
                 )
                 OutlinedButton(onClick = {
-                    DesktopHelpers.pickSingleFile("选择 ffmpeg.exe", filterDesc = "可执行文件", extensions = listOf("exe"))?.let {
-                        ffmpegPath = it.absolutePath
+                    LiquidGlassFilePicker.pickSingleFile("选择 ffmpeg.exe", filterDesc = "可执行文件", extensions = listOf("exe")) { picked ->
+                        if (picked != null) ffmpegPath = picked.absolutePath
                     }
                 }) { Text("指定 FFmpeg") }
             }
@@ -144,7 +144,9 @@ fun BiliMergeTab(
                 modifier = Modifier.weight(1f),
                 trailingIcon = {
                     IconButton(onClick = {
-                        DesktopHelpers.pickDirectory("选择 B 站缓存目录", scanDir)?.let { scanDir = it }
+                        LiquidGlassFilePicker.pickDirectory("选择 B 站缓存目录", scanDir) { dir ->
+                            if (dir != null) scanDir = dir
+                        }
                     }) { Icon(Icons.Default.FolderOpen, contentDescription = "浏览") }
                 }
             )
@@ -164,7 +166,9 @@ fun BiliMergeTab(
                 modifier = Modifier.weight(1f),
                 trailingIcon = {
                     IconButton(onClick = {
-                        DesktopHelpers.pickDirectory("选择 MP4 输出目录", outputDir)?.let { outputDir = it }
+                        LiquidGlassFilePicker.pickDirectory("选择 MP4 输出目录", outputDir) { dir ->
+                            if (dir != null) outputDir = dir
+                        }
                     }) { Icon(Icons.Default.FolderOpen, contentDescription = "浏览") }
                 }
             )

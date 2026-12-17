@@ -792,9 +792,11 @@ fun ExtractArchiveDialog(
             FilterChip(selected = destMode == 1, onClick = { destMode = 1 }, label = { Text("独立同名文件夹") })
             FilterChip(selected = destMode == 0, onClick = { destMode = 0 }, label = { Text("当前目录") })
             FilterChip(selected = destMode == 2, onClick = {
-                DesktopHelpers.pickDirectory("选择解压目标目录", customDir)?.let {
-                    customDir = it
-                    destMode = 2
+                LiquidGlassFilePicker.pickDirectory("选择解压目标目录", customDir) { dir ->
+                    if (dir != null) {
+                        customDir = dir
+                        destMode = 2
+                    }
                 }
             }, label = { Text("指定目录...") })
         }
@@ -1668,7 +1670,7 @@ fun SettingsAboutDialog(
                         else -> arch.uppercase()
                     }
                 }
-                Text("v2.0.6 ($runtimeArchLabel) · 同步 Android v1.12.5 内核与视觉", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("v2.0.7 ($runtimeArchLabel) · 同步 Android v1.12.5 内核与视觉", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, "关闭") }
         }
@@ -1735,10 +1737,12 @@ fun SettingsAboutDialog(
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedButton(onClick = {
-                            DesktopHelpers.pickSingleFile("选择 ffmpeg.exe", filterDesc = "可执行文件", extensions = listOf("exe"))?.let {
-                                customFfmpeg = it.absolutePath
-                                AppSettingsStore.setCustomFfmpegPath(customFfmpeg)
-                                ffmpegStatus = FfmpegLocator.detectStatus(customFfmpeg, forceRefresh = true)
+                            LiquidGlassFilePicker.pickSingleFile("选择 ffmpeg.exe", filterDesc = "可执行文件", extensions = listOf("exe")) { picked ->
+                                if (picked != null) {
+                                    customFfmpeg = picked.absolutePath
+                                    AppSettingsStore.setCustomFfmpegPath(customFfmpeg)
+                                    ffmpegStatus = FfmpegLocator.detectStatus(customFfmpeg, forceRefresh = true)
+                                }
                             }
                         }) { Text("浏览") }
                         Button(onClick = {

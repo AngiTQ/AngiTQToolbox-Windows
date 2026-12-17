@@ -202,16 +202,17 @@ fun BatchCompressTab(
                     FilledTonalButton(
                         enabled = !isRunning,
                         onClick = {
-                            val picked = DesktopHelpers.pickMultipleFiles(
+                            LiquidGlassFilePicker.pickMultipleFiles(
                                 title = "添加待压缩的文件或文件夹",
                                 initialDir = targetDir,
                                 allowDirectories = true
-                            )
-                            if (picked.isNotEmpty()) {
-                                val merged = (selectedFiles + picked).distinctBy { it.absolutePath }
-                                selectedFiles = merged
-                                picked.firstOrNull()?.parentFile?.let { targetDir = it }
-                                syncDefaultArchiveName(merged)
+                            ) { picked ->
+                                if (picked.isNotEmpty()) {
+                                    val merged = (selectedFiles + picked).distinctBy { it.absolutePath }
+                                    selectedFiles = merged
+                                    picked.firstOrNull()?.parentFile?.let { targetDir = it }
+                                    syncDefaultArchiveName(merged)
+                                }
                             }
                         }
                     ) {
@@ -222,12 +223,13 @@ fun BatchCompressTab(
                     OutlinedButton(
                         enabled = !isRunning,
                         onClick = {
-                            val dir = DesktopHelpers.pickDirectory("添加整个文件夹", targetDir)
-                            if (dir != null) {
-                                val merged = (selectedFiles + dir).distinctBy { it.absolutePath }
-                                selectedFiles = merged
-                                dir.parentFile?.let { targetDir = it }
-                                syncDefaultArchiveName(merged)
+                            LiquidGlassFilePicker.pickDirectory("添加整个文件夹", targetDir) { dir ->
+                                if (dir != null) {
+                                    val merged = (selectedFiles + dir).distinctBy { it.absolutePath }
+                                    selectedFiles = merged
+                                    dir.parentFile?.let { targetDir = it }
+                                    syncDefaultArchiveName(merged)
+                                }
                             }
                         }
                     ) {
@@ -381,7 +383,9 @@ fun BatchCompressTab(
                         TextButton(
                             enabled = !isRunning,
                             onClick = {
-                                DesktopHelpers.pickDirectory("选择压缩输出目录", targetDir)?.let { targetDir = it }
+                                LiquidGlassFilePicker.pickDirectory("选择压缩输出目录", targetDir) { dir ->
+                                    if (dir != null) targetDir = dir
+                                }
                             }
                         ) { Text("更改", fontSize = 12.sp) }
                     }

@@ -103,15 +103,18 @@ fun MagicFixTab(
                     )
                 }
                 Button(enabled = !isScanning, onClick = {
-                    val picked = DesktopHelpers.pickMultipleFiles("选择要魔数检测的文件", allowDirectories = true)
-                    if (picked.isNotEmpty()) scanFiles(picked)
+                    LiquidGlassFilePicker.pickMultipleFiles("选择要魔数检测的文件", allowDirectories = true) { picked ->
+                        if (picked.isNotEmpty()) scanFiles(picked)
+                    }
                 }) {
                     Icon(Icons.Default.FindInPage, null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("扫描文件")
                 }
                 OutlinedButton(enabled = !isScanning, onClick = {
-                    DesktopHelpers.pickDirectory("扫描整个目录内文件")?.let { scanFiles(listOf(it)) }
+                    LiquidGlassFilePicker.pickDirectory("扫描整个目录内文件") { dir ->
+                        if (dir != null) scanFiles(listOf(dir))
+                    }
                 }) { Text("扫描目录") }
                 Button(
                     enabled = !isScanning && selectedFixableItems.isNotEmpty(),

@@ -504,3 +504,67 @@ if(WIN32)
 else()
     target_link_libraries(unrar-jni PRIVATE dl pthread)
 endif()
+
+# ==============================================================================
+# Native Win32 + GDI+ LiquidGlass Chinese Installer / Uninstaller & LZMA2 Packer
+# Built natively for both Windows x64 and Windows ARM64 alongside unrar-jni.dll
+# ==============================================================================
+if(WIN32)
+    set(INSTALLER_LZMA_DEC_SOURCES
+        ${LZMA_C_DIR}/LzmaDec.c
+        ${LZMA_C_DIR}/Lzma2Dec.c
+        ${LZMA_C_DIR}/7zCrc.c
+        ${LZMA_C_DIR}/7zCrcOpt.c
+        ${LZMA_C_DIR}/Alloc.c
+        ${LZMA_C_DIR}/CpuArch.c
+    )
+
+    set(INSTALLER_LZMA_ENC_SOURCES
+        ${LZMA_C_DIR}/LzmaEnc.c
+        ${LZMA_C_DIR}/Lzma2Enc.c
+        ${LZMA_C_DIR}/LzFind.c
+        ${LZMA_C_DIR}/LzFindMt.c
+        ${LZMA_C_DIR}/LzFindOpt.c
+        ${LZMA_C_DIR}/MtCoder.c
+        ${LZMA_C_DIR}/Threads.c
+        ${LZMA_C_DIR}/7zStream.c
+        ${LZMA_C_DIR}/7zCrc.c
+        ${LZMA_C_DIR}/7zCrcOpt.c
+        ${LZMA_C_DIR}/Alloc.c
+        ${LZMA_C_DIR}/CpuArch.c
+    )
+
+    add_executable(AngiTQSetup WIN32
+        installer/AngiTQSetup.cpp
+        installer/AngiTQSetup.rc
+        ${INSTALLER_LZMA_DEC_SOURCES}
+    )
+    target_include_directories(AngiTQSetup PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/installer
+        ${LZMA_C_DIR}
+    )
+    target_link_libraries(AngiTQSetup PRIVATE
+        gdiplus
+        dwmapi
+        shell32
+        ole32
+        uuid
+        advapi32
+        user32
+        gdi32
+        comctl32
+    )
+    if(MSVC)
+        # Manifest is embedded directly via AngiTQSetup.rc (RT_MANIFEST) -> disable duplicate linker manifest
+        target_link_options(AngiTQSetup PRIVATE /MANIFEST:NO)
+    endif()
+
+    add_executable(AngiTQPacker
+        installer/AngiTQPacker.cpp
+        ${INSTALLER_LZMA_ENC_SOURCES}
+    )
+    target_include_directories(AngiTQPacker PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/installer
+        ${LZMA_C_DIR}
+    )
+endif()

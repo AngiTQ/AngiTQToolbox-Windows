@@ -89,10 +89,11 @@ fun BatchRenameTab(
                     Icon(Icons.Default.DriveFileRenameOutline, null, tint = MaterialTheme.colorScheme.primary)
                     Text("批量重命名引擎（两阶段无冲突执行 + 一键撤销）", fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
                     Button(onClick = {
-                        val picked = DesktopHelpers.pickMultipleFiles("选择要批量重命名的文件", allowDirectories = true)
-                        if (picked.isNotEmpty()) {
-                            files = (files + picked).distinctBy { it.absolutePath }
-                            selectedPaths = selectedPaths + picked.map { it.absolutePath }
+                        LiquidGlassFilePicker.pickMultipleFiles("选择要批量重命名的文件", allowDirectories = true) { picked ->
+                            if (picked.isNotEmpty()) {
+                                files = (files + picked).distinctBy { it.absolutePath }
+                                selectedPaths = selectedPaths + picked.map { it.absolutePath }
+                            }
                         }
                     }) {
                         Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
@@ -100,10 +101,13 @@ fun BatchRenameTab(
                         Text("添加文件")
                     }
                     OutlinedButton(onClick = {
-                        val dir = DesktopHelpers.pickDirectory("导入整个文件夹内文件") ?: return@OutlinedButton
-                        val children = dir.listFiles()?.toList().orEmpty().sortedBy { it.name.lowercase() }
-                        files = (files + children).distinctBy { it.absolutePath }
-                        selectedPaths = selectedPaths + children.map { it.absolutePath }
+                        LiquidGlassFilePicker.pickDirectory("导入整个文件夹内文件") { dir ->
+                            if (dir != null) {
+                                val children = dir.listFiles()?.toList().orEmpty().sortedBy { it.name.lowercase() }
+                                files = (files + children).distinctBy { it.absolutePath }
+                                selectedPaths = selectedPaths + children.map { it.absolutePath }
+                            }
+                        }
                     }) { Text("导入文件夹") }
                     if (files.isNotEmpty()) {
                         TextButton(onClick = { files = emptyList(); selectedPaths = emptySet() }) { Text("清空列表") }
