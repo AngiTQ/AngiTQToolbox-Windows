@@ -4,7 +4,7 @@ import java.io.File
 
 data class FfmpegStatus(
     val ffmpegPath: String?,
-    val ffprobePath: String?,
+    val ffprobePath: String? = null,
     val isBundled: Boolean,
     val versionLine: String
 ) {
@@ -12,10 +12,13 @@ data class FfmpegStatus(
 }
 
 /**
- * Locates the bundled `ffmpeg.exe` / `ffprobe.exe` shipped inside jpackage app resources first,
+ * Locates the bundled custom-slimmed `ffmpeg.exe` shipped inside jpackage app resources first,
  * falling back to local app directories or system PATH.
+ * All media probing (EzConvertEngine), thumbnail extraction (VideoThumbnailEngine), and
+ * Bilibili stream merging (BiliMergeEngine) invoke `ffmpeg.exe` directly — `ffprobe.exe` is not used.
  */
 object FfmpegLocator {
+
     private val isWindows: Boolean = System.getProperty("os.name", "").lowercase().contains("win")
     private val isArm64: Boolean = System.getProperty("os.arch", "").lowercase().let {
         it.contains("aarch64") || it.contains("arm64")
@@ -84,11 +87,11 @@ object FfmpegLocator {
             val parent = File(ffmpegPath).parentFile
             if (parent != null) {
                 val sibling = File(parent, ffprobeExe)
-                if (sibling.exists() && sibling.isFile) return sibling.absolutePath
+                if (sibling.exists() && sibling.isFile && sibling.length() > 64 * 1024L) return sibling.absolutePath
             }
         }
-        findBundledBinary(ffprobeExe)?.let { return it.absolutePath }
-        return if (probeCommand(ffprobeExe) != null) ffprobeExe else null
+        findBundledBinary(ffprobeExe)?.takeIf { it.length() > 64 * 1024L }?.let { return it.absolutePath }
+        return null
     }
 
     fun detectStatus(customPath: String? = null, forceRefresh: Boolean = false): FfmpegStatus {
@@ -97,11 +100,10 @@ object FfmpegLocator {
         }
         val bundled = if (customPath.isNullOrBlank()) findBundledBinary(ffmpegExe) else null
         val path = findFfmpeg(customPath)
-        val probePath = findFfprobe(path)
         val version = if (path != null) probeCommand(path) ?: "可用" else "未检测到 FFmpeg"
         val status = FfmpegStatus(
             ffmpegPath = path,
-            ffprobePath = probePath,
+            ffprobePath = null,
             isBundled = bundled != null && path == bundled.absolutePath,
             versionLine = version
         )

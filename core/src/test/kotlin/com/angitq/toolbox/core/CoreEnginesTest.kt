@@ -932,4 +932,80 @@ class CoreEnginesTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun testMinimalBundledFfmpegCodecsAndFilters() {
+        val ffmpeg = FfmpegLocator.findFfmpeg() ?: return
+        val dir = java.nio.file.Files.createTempDirectory("angitq_minimal_ffmpeg_test").toFile()
+        try {
+            fun runFf(label: String, vararg args: String) {
+                val cmd = listOf(ffmpeg, "-hide_banner", "-loglevel", "error", "-y") + args.toList()
+                val proc = ProcessBuilder(cmd).redirectErrorStream(true).start()
+                val out = proc.inputStream.bufferedReader().readText()
+                val code = proc.waitFor()
+                assertEquals("FFmpeg [$label] failed: $out", 0, code)
+            }
+
+            // 1. H.264 + AAC -> MP4 (+faststart)
+            val mp4 = File(dir, "sample_h264.mp4")
+            runFf(
+                "H.264/AAC MP4",
+                "-f", "lavfi", "-i", "testsrc=duration=1:size=320x180:rate=15",
+                "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
+                "-t", "1", "-c:v", "libx264", "-crf", "26", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", mp4.absolutePath
+            )
+            assertTrue("MP4 output must be non-empty", mp4.exists() && mp4.length() > 1024L)
+
+            // 2. Media probe via ffmpeg -i (without ffprobe.exe)
+            val probe = EzConvertEngine.probeMedia(mp4, ffmpeg)
+            assertEquals(320, probe.width)
+            assertEquals(180, probe.height)
+            assertTrue("Probe should detect duration > 0", probe.durationSec > 0.5)
+
+            // 3. H.265 -> MKV
+            val mkv = File(dir, "sample_h265.mkv")
+            runFf("H.265 MKV", "-i", mp4.absolutePath, "-c:v", "libx265", "-crf", "28", "-pix_fmt", "yuv420p", "-c:a", "aac", mkv.absolutePath)
+            assertTrue("MKV output must be non-empty", mkv.exists() && mkv.length() > 512L)
+
+            // 4. VP9 + Opus -> WebM
+            val webm = File(dir, "sample_vp9.webm")
+            runFf("VP9/Opus WebM", "-i", mp4.absolutePath, "-c:v", "libvpx-vp9", "-crf", "32", "-b:v", "0", "-c:a", "libopus", "-b:a", "96k", webm.absolutePath)
+            assertTrue("WebM output must be non-empty", webm.exists() && webm.length() > 512L)
+
+            // 5. Audio extractions: MP3, OGG Vorbis, FLAC, WAV
+            val mp3 = File(dir, "a.mp3")
+            runFf("MP3", "-i", mp4.absolutePath, "-vn", "-c:a", "libmp3lame", "-b:a", "192k", mp3.absolutePath)
+            assertTrue(mp3.exists() && mp3.length() > 512L)
+
+            val ogg = File(dir, "a.ogg")
+            runFf("OGG Vorbis", "-i", mp4.absolutePath, "-vn", "-c:a", "libvorbis", "-b:a", "128k", ogg.absolutePath)
+            assertTrue(ogg.exists() && ogg.length() > 512L)
+
+            val flac = File(dir, "a.flac")
+            runFf("FLAC", "-i", mp4.absolutePath, "-vn", "-c:a", "flac", flac.absolutePath)
+            assertTrue(flac.exists() && flac.length() > 256L)
+
+            val wav = File(dir, "a.wav")
+            runFf("WAV", "-i", mp4.absolutePath, "-vn", "-c:a", "pcm_s16le", wav.absolutePath)
+            assertTrue(wav.exists() && wav.length() > 1024L)
+
+            // 6. Video -> GIF with palettegen + paletteuse + lanczos
+            val gif = File(dir, "anim.gif")
+            runFf(
+                "GIF Palette",
+                "-i", mp4.absolutePath,
+                "-vf", "fps=10,scale=160:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse",
+                "-loop", "0", gif.absolutePath
+            )
+            assertTrue(gif.exists() && gif.length() > 512L)
+
+            // 7. Thumbnail extraction via VideoThumbnailEngine (image2pipe + mjpeg + scale)
+            val thumb = VideoThumbnailEngine.extractViaFfmpeg(mp4, maxDim = 180, customFfmpegPath = ffmpeg)
+            assertNotNull("Minimal FFmpeg must extract MJPEG thumbnail cleanly", thumb)
+            assertTrue(thumb!!.width in 1..180 && thumb.height in 1..180)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }
