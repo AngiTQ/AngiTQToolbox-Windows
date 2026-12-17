@@ -62,7 +62,7 @@ enum class PickerMode {
     SAVE_FILE
 }
 
-private data class FilePickerRequest(
+internal data class FilePickerRequest(
     val id: Long,
     val mode: PickerMode,
     val title: String,
