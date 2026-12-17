@@ -1149,14 +1149,31 @@ struct SetupApp {
         float w,
         bool checked,
         const std::wstring& text,
-        bool dangerTint = false
+        bool dangerTint = false,
+        bool centerOnX = false
     ) {
-        Gdiplus::RectF zone(x, y, w, S(24.0f));
+        float rowH = S(32.0f);
+        float boxSz = S(17.0f);
+        float gap = S(9.0f);
+
+        Gdiplus::Font font(L"Microsoft YaHei UI", S(13.0f), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+        Gdiplus::StringFormat sf;
+        sf.SetAlignment(Gdiplus::StringAlignmentNear);
+        sf.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+        sf.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap | Gdiplus::StringFormatFlagsNoClip);
+
+        Gdiplus::RectF measured{};
+        g.MeasureString(text.c_str(), -1, &font, Gdiplus::PointF(0.0f, 0.0f), &sf, &measured);
+        float textW = measured.Width + S(12.0f);
+        float contentW = boxSz + gap + textW;
+        float zoneW = std::max(w, contentW);
+        float startX = centerOnX ? (x - contentW * 0.5f) : x;
+
+        Gdiplus::RectF zone(startX - S(4.0f), y, (centerOnX ? contentW : zoneW) + S(8.0f), rowH);
         hitZones.push_back(HitZone{ id, zone });
         bool hov = (hoveredHit == id);
 
-        float boxSz = S(17.0f);
-        Gdiplus::RectF boxRc(x, y + (S(24.0f) - boxSz) * 0.5f, boxSz, boxSz);
+        Gdiplus::RectF boxRc(startX, y + (rowH - boxSz) * 0.5f, boxSz, boxSz);
         Gdiplus::GraphicsPath bp;
         addRoundedRect(bp, boxRc, S(5.0f));
 
@@ -1175,18 +1192,15 @@ struct SetupApp {
             };
             g.DrawLines(&checkPen, pts, 3);
         } else {
-            Gdiplus::SolidBrush fill(Gdiplus::Color(210, 255, 255, 255));
+            Gdiplus::SolidBrush fill(Gdiplus::Color(215, 255, 255, 255));
             g.FillPath(&fill, &bp);
-            Gdiplus::Pen pen(hov ? Gdiplus::Color(220, 79, 70, 229) : Gdiplus::Color(150, 100, 116, 139), S(1.2f));
+            Gdiplus::Pen pen(hov ? (dangerTint ? Gdiplus::Color(220, 225, 29, 72) : Gdiplus::Color(220, 79, 70, 229))
+                                 : Gdiplus::Color(150, 100, 116, 139), S(1.2f));
             g.DrawPath(&pen, &bp);
         }
 
-        Gdiplus::Font font(L"Microsoft YaHei UI", S(12.5f), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
         Gdiplus::SolidBrush txtBr(hov ? Gdiplus::Color(255, 15, 23, 42) : Gdiplus::Color(255, 51, 65, 85));
-        Gdiplus::RectF txtRc(x + boxSz + S(8.0f), y, w - boxSz - S(8.0f), S(24.0f));
-        Gdiplus::StringFormat sf;
-        sf.SetAlignment(Gdiplus::StringAlignmentNear);
-        sf.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+        Gdiplus::RectF txtRc(startX + boxSz + gap, y, textW + S(16.0f), rowH);
         g.DrawString(text.c_str(), -1, &font, txtRc, &sf, &txtBr);
     }
 
@@ -1515,11 +1529,11 @@ struct SetupApp {
                                     Gdiplus::RectF(pathRc.X + pathRc.Width + S(8.0f), pathRc.Y, S(78.0f), S(34.0f)),
                                     L"浏览...", false, false);
 
-                    // Three LiquidGlass checkboxes
-                    float cy1 = trayRc.Y + S(58.0f);
-                    float cy2 = trayRc.Y + S(84.0f);
+                    // Three LiquidGlass checkboxes with generous vertical room (zero clipping at any DPI)
+                    float cy1 = trayRc.Y + S(52.0f);
+                    float cy2 = trayRc.Y + S(81.0f);
                     drawGlassCheckbox(g, HitId::CheckDesktop, trayRc.X + S(16.0f), cy1, S(190.0f), createDesktopLnk, L"创建桌面快捷方式");
-                    drawGlassCheckbox(g, HitId::CheckStartMenu, trayRc.X + S(230.0f), cy1, S(260.0f), createStartMenuLnk, L"添加到开始菜单（含卸载入口）");
+                    drawGlassCheckbox(g, HitId::CheckStartMenu, trayRc.X + S(226.0f), cy1, S(260.0f), createStartMenuLnk, L"添加到开始菜单（含卸载入口）");
                     drawGlassCheckbox(g, HitId::CheckLaunch, trayRc.X + S(16.0f), cy2, S(280.0f), launchAfterInstall, L"安装完成后立即启动 AngiTQ工具箱");
                 }
             } else if (screen == ScreenState::Installing || screen == ScreenState::Uninstalling) {
@@ -1617,28 +1631,33 @@ struct SetupApp {
                                 Gdiplus::RectF(cx + S(38.0f), S(312.0f), S(126.0f), S(46.0f)),
                                 L"完成", false, false);
             } else if (screen == ScreenState::UninstallConfirm) {
-                drawHeroIcon(g, cx, S(120.0f), S(84.0f), false, true);
+                drawHeroIcon(g, cx, S(116.0f), S(82.0f), false, true);
+
+                Gdiplus::StringFormat noClipCenterSf;
+                noClipCenterSf.SetAlignment(Gdiplus::StringAlignmentCenter);
+                noClipCenterSf.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+                noClipCenterSf.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap | Gdiplus::StringFormatFlagsNoClip);
 
                 Gdiplus::Font titleFont(L"Microsoft YaHei UI", S(23.0f), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
                 Gdiplus::SolidBrush titleBr(Gdiplus::Color(255, 15, 23, 42));
                 g.DrawString(L"确定要卸载 AngiTQ工具箱 吗？", -1, &titleFont,
-                             Gdiplus::RectF(S(40), S(180), (float)W - S(80), S(34)), &centerSf, &titleBr);
+                             Gdiplus::RectF(S(24), S(174), (float)W - S(48), S(38)), &noClipCenterSf, &titleBr);
 
                 Gdiplus::Font subFont(L"Microsoft YaHei UI", S(12.5f), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
                 Gdiplus::SolidBrush subBr(Gdiplus::Color(255, 71, 85, 105));
-                std::wstring info = L"安装位置：" + truncateMiddle(uninstallDir, 52);
+                std::wstring info = L"安装位置：" + truncateMiddle(uninstallDir, 50);
                 g.DrawString(info.c_str(), -1, &subFont,
-                             Gdiplus::RectF(S(40), S(220), (float)W - S(80), S(22)), &centerSf, &subBr);
+                             Gdiplus::RectF(S(24), S(214), (float)W - S(48), S(26)), &noClipCenterSf, &subBr);
 
                 std::wstring stats = L"将释放约 " + formatSizeMB(uninstallTotalBytes) + L" 磁盘空间（共 " +
                                      std::to_wstring(uninstallTotalFiles) + L" 个文件）并移除快捷方式";
                 Gdiplus::Font stFont(L"Microsoft YaHei UI", S(12.0f), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
                 Gdiplus::SolidBrush stBr(Gdiplus::Color(255, 100, 116, 139));
                 g.DrawString(stats.c_str(), -1, &stFont,
-                             Gdiplus::RectF(S(40), S(246), (float)W - S(80), S(20)), &centerSf, &stBr);
+                             Gdiplus::RectF(S(24), S(242), (float)W - S(48), S(26)), &noClipCenterSf, &stBr);
 
-                drawGlassCheckbox(g, HitId::CheckCleanData, cx - S(162.0f), S(284.0f), S(340.0f),
-                                  cleanUserData, L"同时清除用户偏好配置与本地缓存（.angitq_toolbox）", true);
+                drawGlassCheckbox(g, HitId::CheckCleanData, cx, S(280.0f), S(260.0f),
+                                  cleanUserData, L"同时清除用户偏好配置与本地缓存", true, true);
 
                 drawGlassButton(g, HitId::PrimaryBtn,
                                 Gdiplus::RectF(cx - S(160.0f), S(334.0f), S(164.0f), S(46.0f)),

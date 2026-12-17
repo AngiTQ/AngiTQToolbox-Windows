@@ -1444,7 +1444,13 @@ private fun PickerFileItem(
         else -> BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
     }
 
-    Box(modifier = Modifier.onGloballyPositioned { onReportBounds(it) }) {
+    // List-view rows occupy 2/3 width so the trailing 1/3 stays open blank space for click-to-deselect & marquee box-selection
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(if (isGrid) 1f else 0.67f)
+                .onGloballyPositioned { onReportBounds(it) }
+        ) {
         Surface(
             shape = RoundedCornerShape(11.dp),
             color = bg,
@@ -1554,6 +1560,7 @@ private fun PickerFileItem(
                     }
                 }
             }
+        }
         }
     }
 }

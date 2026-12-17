@@ -1876,7 +1876,13 @@ private fun FileItemContainer(
         else -> BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
     }
 
-    Box(modifier = Modifier.onGloballyPositioned { onReportBounds(it) }) {
+    // List-view rows occupy 2/3 width so the trailing 1/3 stays open blank space for click-to-deselect, marquee & blank right-click
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(if (isGrid) 1f else 0.67f)
+                .onGloballyPositioned { onReportBounds(it) }
+        ) {
         Surface(
             shape = RoundedCornerShape(12.dp),
             color = bg,
@@ -2113,42 +2119,73 @@ private fun FileItemContainer(
             }
         }
 
-        // LiquidGlass Frosted Context Menu (never clips top/bottom, matches main app visual language)
+        // Compact LiquidGlass Frosted Context Menu with top Quick-Action Bar (fits 100% cleanly without clipping or scrolling)
+        val isMulti = selectedTargetCount > 1
         LiquidGlassContextMenu(
             expanded = menuExpanded,
             onDismissRequest = { menuExpanded = false },
             offset = menuOffset,
-            headerTitle = if (selectedTargetCount > 1) "已选择 $selectedTargetCount 项" else file.name,
+            headerTitle = if (isMulti) "已选择 $selectedTargetCount 项" else file.name,
             headerSubtitle = when {
-                selectedTargetCount > 1 -> "多选批量操作"
+                isMulti -> "批量操作"
                 file.isDirectory -> "文件夹"
                 else -> ArchiveEngine.formatFileSize(file.length())
             },
             headerIcon = when {
-                selectedTargetCount > 1 -> Icons.Default.Checklist
+                isMulti -> Icons.Default.Checklist
                 file.isDirectory -> Icons.Default.Folder
                 isArchive -> Icons.Default.FolderZip
                 else -> Icons.Default.InsertDriveFile
             },
-            minWidth = 236.dp,
-            maxWidth = 290.dp,
-            maxHeight = 470.dp
+            minWidth = 248.dp,
+            maxWidth = 296.dp,
+            maxHeight = 640.dp
         ) {
-            LiquidGlassContextMenuItem(
-                text = "打开",
-                icon = Icons.Default.OpenInNew,
-                shortcut = "Enter",
-                tint = MaterialTheme.colorScheme.primary,
-                onClick = { menuExpanded = false; onDoubleClick() }
-            )
-            if (file.isFile) {
-                LiquidGlassContextMenuItem(
-                    text = "用系统默认程序打开",
-                    icon = Icons.Default.Launch,
-                    onClick = { menuExpanded = false; DesktopHelpers.openWithSystemDefault(file) }
+            // Top Windows 11-style LiquidGlass Quick Action Row (saves 4 vertical rows!)
+            LiquidGlassQuickActionRow(
+                actions = listOf(
+                    LiquidGlassQuickAction(
+                        label = "复制",
+                        icon = Icons.Default.ContentCopy,
+                        onClick = { menuExpanded = false; onCopy() }
+                    ),
+                    LiquidGlassQuickAction(
+                        label = "剪切",
+                        icon = Icons.Default.ContentCut,
+                        onClick = { menuExpanded = false; onCut() }
+                    ),
+                    LiquidGlassQuickAction(
+                        label = "重命名",
+                        icon = Icons.Default.DriveFileRenameOutline,
+                        enabled = !isMulti,
+                        onClick = { menuExpanded = false; onRename() }
+                    ),
+                    LiquidGlassQuickAction(
+                        label = "删除",
+                        icon = Icons.Default.DeleteOutline,
+                        destructive = true,
+                        onClick = { menuExpanded = false; onDelete() }
+                    )
                 )
-            }
+            )
             LiquidGlassMenuDivider()
+            if (!isMulti) {
+                LiquidGlassContextMenuItem(
+                    text = "打开",
+                    icon = Icons.Default.OpenInNew,
+                    shortcut = "Enter",
+                    tint = MaterialTheme.colorScheme.primary,
+                    onClick = { menuExpanded = false; onDoubleClick() }
+                )
+                if (file.isFile) {
+                    LiquidGlassContextMenuItem(
+                        text = "用系统默认程序打开",
+                        icon = Icons.Default.Launch,
+                        onClick = { menuExpanded = false; DesktopHelpers.openWithSystemDefault(file) }
+                    )
+                }
+                LiquidGlassMenuDivider()
+            }
             LiquidGlassContextMenuItem(
                 text = "压缩 / 自定义分卷打包...",
                 icon = Icons.Default.FolderZip,
@@ -2169,32 +2206,6 @@ private fun FileItemContainer(
                     onClick = { menuExpanded = false; onBatchDecompress() }
                 )
             }
-            LiquidGlassMenuDivider()
-            LiquidGlassContextMenuItem(
-                text = "复制",
-                icon = Icons.Default.ContentCopy,
-                shortcut = "Ctrl+C",
-                onClick = { menuExpanded = false; onCopy() }
-            )
-            LiquidGlassContextMenuItem(
-                text = "剪切",
-                icon = Icons.Default.ContentCut,
-                shortcut = "Ctrl+X",
-                onClick = { menuExpanded = false; onCut() }
-            )
-            LiquidGlassContextMenuItem(
-                text = "重命名",
-                icon = Icons.Default.DriveFileRenameOutline,
-                shortcut = "F2",
-                onClick = { menuExpanded = false; onRename() }
-            )
-            LiquidGlassContextMenuItem(
-                text = "删除 / 系统回收站",
-                icon = Icons.Default.DeleteOutline,
-                shortcut = "Delete",
-                destructive = true,
-                onClick = { menuExpanded = false; onDelete() }
-            )
             if (file.isFile && (isImage || isVideo || isAudio)) {
                 LiquidGlassMenuDivider()
                 if (isImage) {
@@ -2218,18 +2229,20 @@ private fun FileItemContainer(
                 }
             }
             LiquidGlassMenuDivider()
-            if (file.isFile) {
+            if (!isMulti && file.isFile) {
                 LiquidGlassContextMenuItem(
                     text = "文本 / Hex 十六进制查看",
                     icon = Icons.Default.Code,
                     onClick = { menuExpanded = false; onHexView() }
                 )
             }
-            LiquidGlassContextMenuItem(
-                text = "复制完整路径",
-                icon = Icons.Default.Link,
-                onClick = { menuExpanded = false; DesktopHelpers.copyToClipboard(file.absolutePath) }
-            )
+            if (!isMulti) {
+                LiquidGlassContextMenuItem(
+                    text = "复制完整路径",
+                    icon = Icons.Default.Link,
+                    onClick = { menuExpanded = false; DesktopHelpers.copyToClipboard(file.absolutePath) }
+                )
+            }
             LiquidGlassContextMenuItem(
                 text = "在资源管理器中显示",
                 icon = Icons.Default.FolderOpen,
@@ -2240,6 +2253,7 @@ private fun FileItemContainer(
                 icon = Icons.Default.Info,
                 onClick = { menuExpanded = false; onProperties() }
             )
+        }
         }
     }
 }
