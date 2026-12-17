@@ -307,9 +307,9 @@ fetch_tar "https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n7.1.1.tar.gz" "${
   MUXERS="mp4,matroska,mov,webm,avi,gif,mp3,flac,wav,ipod,adts,ogg,opus,image2,image2pipe,null,mpegts,flv"
   PARSERS="h264,hevc,vp8,vp9,av1,mpeg4video,mpegvideo,mjpeg,aac,aac_latm,mpegaudio,flac,opus,vorbis,ac3,dca,gif,png,webp"
   BSFS="aac_adtstoasc,h264_mp4toannexb,hevc_mp4toannexb,vp9_superframe,av1_frame_merge,av1_frame_split,extract_extradata,null"
-  DECODERS="h264,hevc,vp8,vp9,libdav1d,mpeg4,mpeg2video,mpeg1video,msmpeg4v1,msmpeg4v2,msmpeg4v3,wmv1,wmv2,wmv3,vc1,flv,h263,h263i,h263p,mjpeg,png,gif,bmp,webp,rawvideo,theora,rv30,rv40,prores,dvvideo,svq3,cinepak,ffv1,huffyuv,utvideo,qtrle,aac,aac_latm,mp3,mp3float,mp2,mp2float,mp1,flac,opus,vorbis,ac3,eac3,dca,alac,ape,wmav1,wmav2,wmapro,amrnb,amrwb,cook,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_f32le,pcm_u8,pcm_alaw,pcm_mulaw,adpcm_ms,adpcm_ima_wav,adpcm_swf,nellymoser"
-  ENCODERS="libx264,libx265,libvpx_vp9,mpeg4,mjpeg,gif,png,aac,libmp3lame,flac,pcm_s16le,libvorbis,libopus"
-  FILTERS="scale,fps,split,palettegen,paletteuse,format,aformat,aresample,anull,null,copy,acopy,trim,atrim,setpts,asetpts,buffersrc,buffersink,abuffersrc,abuffersink,testsrc,color,anullsrc,transpose,vflip,hflip,crop,pad"
+  DECODERS="wrapped_avframe,h264,hevc,vp8,vp9,libdav1d,mpeg4,mpeg2video,mpeg1video,msmpeg4v1,msmpeg4v2,msmpeg4v3,wmv1,wmv2,wmv3,vc1,flv,h263,h263i,h263p,mjpeg,png,gif,bmp,webp,rawvideo,theora,rv30,rv40,prores,dvvideo,svq3,cinepak,ffv1,huffyuv,utvideo,qtrle,aac,aac_latm,mp3,mp3float,mp2,mp2float,mp1,flac,opus,vorbis,ac3,eac3,dca,alac,ape,wmav1,wmav2,wmapro,amrnb,amrwb,cook,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_f32le,pcm_u8,pcm_alaw,pcm_mulaw,adpcm_ms,adpcm_ima_wav,adpcm_swf,nellymoser"
+  ENCODERS="wrapped_avframe,rawvideo,libx264,libx265,libvpx_vp9,mpeg4,mjpeg,gif,png,aac,libmp3lame,flac,pcm_s16le,libvorbis,libopus"
+  FILTERS="nullsrc,nullsink,anullsink,scale,fps,split,palettegen,paletteuse,format,aformat,aresample,anull,null,copy,acopy,trim,atrim,setpts,asetpts,buffersrc,buffersink,abuffersrc,abuffersink,testsrc,color,anullsrc,transpose,vflip,hflip,crop,pad"
 
   ./configure \
     --arch="${FF_ARCH}" \
