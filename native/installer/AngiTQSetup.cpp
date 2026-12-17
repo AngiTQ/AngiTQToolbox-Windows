@@ -266,9 +266,19 @@ static bool createShortcut(
     return ok;
 }
 
-static void registerUninstallEntry(const fs::path& installDir, uint64_t totalRawBytes) {
+static constexpr const wchar_t* kAppPathsKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\AngiTQToolbox.exe";
+
+static std::wstring formatTodayYYYYMMDD() {
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+    wchar_t buf[16];
+    std::swprintf(buf, 16, L"%04u%02u%02u", st.wYear, st.wMonth, st.wDay);
+    return buf;
+}
+
+static void writeUninstallKeyToHive(HKEY rootHive, REGSAM extraFlags, const fs::path& installDir, uint64_t totalRawBytes) {
     HKEY hKey = nullptr;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, kUninstallKey, 0, nullptr, 0, KEY_WRITE, nullptr, &hKey, nullptr) != ERROR_SUCCESS) {
+    if (RegCreateKeyExW(rootHive, kUninstallKey, 0, nullptr, 0, KEY_WRITE | extraFlags, nullptr, &hKey, nullptr) != ERROR_SUCCESS) {
         return;
     }
     auto writeStr = [&](const wchar_t* name, const std::wstring& val) {
@@ -281,25 +291,154 @@ static void registerUninstallEntry(const fs::path& installDir, uint64_t totalRaw
 
     fs::path mainExe = installDir / kAppExeName;
     fs::path uninstExe = installDir / L"Uninstall.exe";
-    std::wstring uninstCmd = L"\"" + uninstExe.wstring() + L"\" --uninstall";
+    std::wstring uninstPathStr = uninstExe.wstring();
+    // Standard Windows UninstallString: quoted executable path with NO extra custom arguments
+    // so Windows Settings, Control Panel (appwiz.cpl), Tencent PC Manager, 360, Geek/Revo Uninstaller
+    // can all validate and invoke it reliably via CreateProcess or ShellExecute.
+    std::wstring quotedUninst = L"\"" + uninstPathStr + L"\"";
+    std::wstring quietUninst = quotedUninst + L" /S";
 
     writeStr(L"DisplayName", kAppDisplayName);
     writeStr(L"DisplayVersion", kAppVersion);
     writeStr(L"Publisher", L"AngiTQ");
     writeStr(L"InstallLocation", installDir.wstring());
+    writeStr(L"InstallSource", installDir.wstring());
+    writeStr(L"InstallDate", formatTodayYYYYMMDD());
     writeStr(L"DisplayIcon", mainExe.wstring() + L",0");
-    writeStr(L"UninstallString", uninstCmd);
-    writeStr(L"QuietUninstallString", uninstCmd);
+    writeStr(L"UninstallString", quotedUninst);
+    writeStr(L"QuietUninstallString", quietUninst);
     writeStr(L"URLInfoAbout", L"https://github.com/AngiTQ/AngiTQToolbox-Windows");
+    writeStr(L"HelpLink", L"https://github.com/AngiTQ/AngiTQToolbox-Windows");
+    writeStr(L"Comments", L"AngiTQ工具箱 — 全功能液态玻璃 Windows 桌面套件");
+    writeDword(L"VersionMajor", 2);
+    writeDword(L"VersionMinor", 0);
     writeDword(L"NoModify", 1);
     writeDword(L"NoRepair", 1);
-    writeDword(L"EstimatedSize", static_cast<DWORD>((totalRawBytes + 1023) / 1024));
+    writeDword(L"EstimatedSize", std::max<DWORD>(1, static_cast<DWORD>((totalRawBytes + 1023) / 1024)));
 
     RegCloseKey(hKey);
 }
 
+static void registerUninstallEntry(const fs::path& installDir, uint64_t totalRawBytes) {
+    // Primary per-user registration (visible to both 32-bit and 64-bit PC managers & Windows Apps)
+    writeUninstallKeyToHive(HKEY_CURRENT_USER, 0, installDir, totalRawBytes);
+    // Best-effort machine-wide registration if installer was run elevated
+    writeUninstallKeyToHive(HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY, installDir, totalRawBytes);
+    writeUninstallKeyToHive(HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, installDir, totalRawBytes);
+
+    // Register standard App Paths entry so Windows Shell & software managers locate the executable cleanly
+    HKEY hApp = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, kAppPathsKey, 0, nullptr, 0, KEY_WRITE, nullptr, &hApp, nullptr) == ERROR_SUCCESS) {
+        std::wstring mainExe = (installDir / kAppExeName).wstring();
+        std::wstring dirStr = installDir.wstring();
+        RegSetValueExW(hApp, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(mainExe.c_str()),
+                       static_cast<DWORD>((mainExe.size() + 1) * sizeof(wchar_t)));
+        RegSetValueExW(hApp, L"Path", 0, REG_SZ, reinterpret_cast<const BYTE*>(dirStr.c_str()),
+                       static_cast<DWORD>((dirStr.size() + 1) * sizeof(wchar_t)));
+        RegCloseKey(hApp);
+    }
+}
+
 static void removeUninstallEntry() {
     RegDeleteKeyW(HKEY_CURRENT_USER, kUninstallKey);
+    RegDeleteKeyW(HKEY_CURRENT_USER, kAppPathsKey);
+    RegDeleteKeyExW(HKEY_LOCAL_MACHINE, kUninstallKey, KEY_WOW64_64KEY, 0);
+    RegDeleteKeyExW(HKEY_LOCAL_MACHINE, kUninstallKey, KEY_WOW64_32KEY, 0);
+}
+
+static std::wstring resolveInstalledDirForUninstall(const std::wstring& selfExe) {
+    fs::path selfParent = fs::path(selfExe).parent_path();
+    std::error_code ec;
+    // If Uninstall.exe resides directly in the install directory, prefer its parent directory
+    if (fs::exists(selfParent / kAppExeName, ec) || fs::exists(selfParent / L"app", ec)) {
+        return selfParent.wstring();
+    }
+    // Otherwise (e.g., if a PC manager copied Uninstall.exe to %TEMP% before executing), read InstallLocation from registry
+    for (HKEY hive : { HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE }) {
+        HKEY hKey = nullptr;
+        if (RegOpenKeyExW(hive, kUninstallKey, 0, KEY_READ, &hKey) == ERROR_SUCCESS) {
+            wchar_t val[MAX_PATH * 2]{};
+            DWORD sz = sizeof(val);
+            DWORD type = 0;
+            if (RegQueryValueExW(hKey, L"InstallLocation", nullptr, &type, reinterpret_cast<LPBYTE>(val), &sz) == ERROR_SUCCESS &&
+                type == REG_SZ && val[0] != L'\0') {
+                RegCloseKey(hKey);
+                return std::wstring(val);
+            }
+            RegCloseKey(hKey);
+        }
+    }
+    return selfParent.wstring();
+}
+
+static int runSilentUninstall(const std::wstring& selfExe, const std::wstring& targetDir, bool wipeData) {
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    // Move CWD out of targetDir so our own process never locks the directory during deletion
+    wchar_t tmpDir[MAX_PATH]{};
+    if (GetTempPathW(MAX_PATH, tmpDir) > 0) {
+        SetCurrentDirectoryW(tmpDir);
+    }
+
+    fs::path root(targetDir);
+    fs::path selfP(selfExe);
+    std::wstring selfLower = selfP.wstring();
+    std::transform(selfLower.begin(), selfLower.end(), selfLower.begin(), ::towlower);
+
+    terminateRunningApp(root);
+
+    std::error_code ec;
+    std::vector<fs::path> filesToDelete;
+    std::vector<fs::path> dirsToDelete;
+    if (fs::exists(root, ec)) {
+        for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec);
+             it != fs::recursive_directory_iterator(); it.increment(ec)) {
+            fs::path p = it->path();
+            std::wstring pLower = p.wstring();
+            std::transform(pLower.begin(), pLower.end(), pLower.begin(), ::towlower);
+            if (pLower == selfLower) continue;
+            if (it->is_directory(ec)) dirsToDelete.push_back(p);
+            else filesToDelete.push_back(p);
+        }
+    }
+    if (wipeData) {
+        std::wstring profile = getKnownFolder(FOLDERID_Profile);
+        if (!profile.empty()) {
+            fs::path cfgDir = fs::path(profile) / L".angitq_toolbox";
+            if (fs::exists(cfgDir, ec)) {
+                fs::remove_all(cfgDir, ec);
+            }
+        }
+    }
+    for (const auto& fp : filesToDelete) {
+        fs::permissions(fp, fs::perms::owner_write, fs::perm_options::add, ec);
+        fs::remove(fp, ec);
+    }
+    std::sort(dirsToDelete.begin(), dirsToDelete.end(), [](const fs::path& a, const fs::path& b) {
+        return a.wstring().size() > b.wstring().size();
+    });
+    for (const auto& d : dirsToDelete) {
+        fs::remove(d, ec);
+    }
+
+    std::wstring desktop = getKnownFolder(FOLDERID_Desktop);
+    if (!desktop.empty()) {
+        fs::remove(fs::path(desktop) / L"AngiTQ工具箱.lnk", ec);
+        fs::remove(fs::path(desktop) / L"AngiTQToolbox.lnk", ec);
+    }
+    std::wstring programs = getKnownFolder(FOLDERID_Programs);
+    if (!programs.empty()) {
+        fs::remove_all(fs::path(programs) / L"AngiTQ工具箱", ec);
+        fs::remove_all(fs::path(programs) / L"AngiTQToolbox", ec);
+    }
+    removeUninstallEntry();
+
+    // Schedule detached self-cleanup of Uninstall.exe & empty install directory
+    std::wstring cmd = L"/c ping 127.0.0.1 -n 2 >nul & del /f /q \"" + selfExe +
+                       L"\" >nul 2>&1 & rmdir /s /q \"" + targetDir + L"\" >nul 2>&1";
+    ShellExecuteW(nullptr, L"open", L"cmd.exe", cmd.c_str(), nullptr, SW_HIDE);
+
+    CoUninitialize();
+    return 0;
 }
 
 static Gdiplus::Bitmap* loadEmbeddedPng(HINSTANCE hInst, UINT resId) {
@@ -864,7 +1003,7 @@ struct SetupApp {
                         fs::path menuDir = fs::path(programs) / L"AngiTQ工具箱";
                         createShortcut(menuDir / L"AngiTQ工具箱.lnk", mainExe, L"", dstRoot,
                                        L"AngiTQ工具箱 — 全功能液态玻璃桌面套件", mainExe);
-                        createShortcut(menuDir / L"卸载 AngiTQ工具箱.lnk", uninstExe, L"--uninstall", dstRoot,
+                        createShortcut(menuDir / L"卸载 AngiTQ工具箱.lnk", uninstExe, L"", dstRoot,
                                        L"卸载 AngiTQ工具箱", uninstExe);
                     }
                 }
@@ -1909,16 +2048,24 @@ static LRESULT CALLBACK SetupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
 }
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int nCmdShow) {
-    // Parse CLI flags (--verify-payload, --uninstall)
+    // Parse standard Windows installer/uninstaller CLI flags
+    // Supports: --verify-payload, --uninstall, /uninstall, /S, /SILENT, /VERYSILENT, /Q, /QN, --silent, --quiet, --clean-data
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     bool flagVerify = false;
     bool flagUninstall = false;
+    bool flagSilent = false;
+    bool flagCleanData = false;
     for (int i = 1; i < argc; ++i) {
         std::wstring arg = argv[i];
         std::transform(arg.begin(), arg.end(), arg.begin(), ::towlower);
         if (arg == L"--verify-payload") flagVerify = true;
-        if (arg == L"--uninstall" || arg == L"/uninstall") flagUninstall = true;
+        if (arg == L"--uninstall" || arg == L"/uninstall" || arg == L"-uninstall" || arg == L"/u") flagUninstall = true;
+        if (arg == L"/s" || arg == L"-s" || arg == L"/silent" || arg == L"/verysilent" ||
+            arg == L"/q" || arg == L"/qn" || arg == L"/quiet" || arg == L"--silent" || arg == L"--quiet") {
+            flagSilent = true;
+        }
+        if (arg == L"--clean-data" || arg == L"/cleandata") flagCleanData = true;
     }
     if (argv) LocalFree(argv);
 
@@ -1933,6 +2080,26 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int nCmdShow) {
         return runVerifyPayloadCli(selfExe);
     }
 
+    // Detect Uninstall vs Install mode BEFORE creating any window (supports silent /S uninstall for PC managers!)
+    std::wstring exeNameLower = fs::path(selfExe).filename().wstring();
+    std::transform(exeNameLower.begin(), exeNameLower.end(), exeNameLower.begin(), ::towlower);
+    SetupFooter probedFooter{};
+    uint64_t selfSize = 0;
+    bool hasPayload = readFooterFromSelf(selfExe, probedFooter, selfSize);
+    bool isUninstallMode = flagUninstall || exeNameLower.find(L"uninstall") != std::wstring::npos || !hasPayload;
+
+    if (isUninstallMode) {
+        // Move CWD out of install folder so neither we nor caller holds a lock on the install directory
+        wchar_t tmpDir[MAX_PATH]{};
+        if (GetTempPathW(MAX_PATH, tmpDir) > 0) {
+            SetCurrentDirectoryW(tmpDir);
+        }
+        std::wstring resolvedDir = resolveInstalledDirForUninstall(selfExe);
+        if (flagSilent) {
+            return runSilentUninstall(selfExe, resolvedDir, flagCleanData);
+        }
+    }
+
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
     Gdiplus::GdiplusStartupInput gdipInput;
@@ -1942,18 +2109,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int nCmdShow) {
     SetupApp app;
     app.hInst = hInstance;
     app.selfExePath = selfExe;
+    app.hasPayload = hasPayload;
+    app.footer = probedFooter;
     app.appIconPng = loadEmbeddedPng(hInstance, IDR_APPICON_PNG);
 
-    // Detect Uninstall vs Install mode
-    std::wstring exeNameLower = fs::path(selfExe).filename().wstring();
-    std::transform(exeNameLower.begin(), exeNameLower.end(), exeNameLower.begin(), ::towlower);
-    uint64_t selfSize = 0;
-    app.hasPayload = readFooterFromSelf(selfExe, app.footer, selfSize);
-
-    if (flagUninstall || exeNameLower.find(L"uninstall") != std::wstring::npos || !app.hasPayload) {
+    if (isUninstallMode) {
         app.mode = AppMode::Uninstall;
         app.screen = ScreenState::UninstallConfirm;
-        app.uninstallDir = fs::path(selfExe).parent_path().wstring();
+        app.uninstallDir = resolveInstalledDirForUninstall(selfExe);
         app.scanUninstallDirectory();
     } else {
         app.mode = AppMode::Install;
