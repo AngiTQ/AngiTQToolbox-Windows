@@ -75,7 +75,20 @@ object ArchiveEngine {
     val SUPPORTED_ARCHIVE_EXTS = setOf(
         "7z", "zip", "zipx", "rar", "rar5", "tar", "gz", "tgz", "bz2", "tbz", "tbz2",
         "xz", "txz", "zst", "tzst", "wim", "cab", "iso", "img", "arj", "lzh", "lha",
-        "cpio", "rpm", "deb", "chm", "nsis", "xar", "dmg", "udf", "msi", "jar", "apk", "cbz", "cbr"
+        "cpio", "rpm", "deb", "chm", "nsis", "xar", "dmg", "udf", "msi", "jar", "cbz", "cbr"
+    )
+
+    /**
+     * File extensions that may internally contain ZIP/PE/SFX headers but represent dedicated
+     * application packages, Windows executables, or Office documents rather than generic archives.
+     */
+    val NON_ARCHIVE_CONTAINER_EXTS = setOf(
+        "apk", "apks", "xapk", "apkm",
+        "exe", "lnk", "ico",
+        "docx", "docm", "dotx",
+        "xlsx", "xlsm", "xltx",
+        "pptx", "pptm", "potx", "ppsx",
+        "odt", "ods", "odp"
     )
 
     /**
@@ -282,8 +295,11 @@ object ArchiveEngine {
 
     fun isArchiveOrSplitFile(file: File): Boolean {
         if (!file.isFile) return false
+        val rawExt = file.extension.lowercase(Locale.ROOT)
+        if (rawExt in NON_ARCHIVE_CONTAINER_EXTS) return false
         val normName = SplitArchiveNameUtils.normalizeArchiveFileName(file.name)
         val ext = SplitArchiveNameUtils.getNormalizedExtension(normName)
+        if (ext in NON_ARCHIVE_CONTAINER_EXTS) return false
         if (ext in SUPPORTED_ARCHIVE_EXTS) return true
         if (SplitArchiveNameUtils.isSplitArchiveFileName(normName)) return true
         val magic = FileDetector.detectExtension(file)

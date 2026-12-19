@@ -11,7 +11,9 @@ import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.text.SimpleDateFormat
 import java.util.Locale
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
 
 data class ApkCertInfo(
     val subjectDn: String,
@@ -78,6 +80,128 @@ object ApkAnalyzerEngine {
             return analyzeSplitBundle(file, ext.uppercase(Locale.ROOT), sha256)
         }
         return analyzeSingleApk(file, file, "APK", sha256, emptyList())
+    }
+
+    private fun isRasterIconPath(path: String): Boolean {
+        val lower = path.lowercase(Locale.ROOT)
+        return lower.endsWith(".png") || lower.endsWith(".webp") || lower.endsWith(".jpg") || lower.endsWith(".jpeg")
+    }
+
+    private fun isApkIconEntryName(name: String): Boolean {
+        val lower = name.lowercase(Locale.ROOT)
+        if (!lower.startsWith("res/") || !isRasterIconPath(lower)) return false
+        if (lower.endsWith(".9.png")) return false
+        val base = lower.substringAfterLast('/')
+        return base.contains("ic_launcher") ||
+            base.contains("app_icon") ||
+            base.contains("app_avatar") ||
+            base.contains("icon_launcher") ||
+            base == "icon.png" ||
+            base == "icon.webp"
+    }
+
+    private fun scoreApkIconEntry(name: String, size: Long): Int {
+        val lower = name.lowercase(Locale.ROOT)
+        val base = lower.substringAfterLast('/')
+        var score = when {
+            lower.contains("xxxhdpi") -> 500_000
+            lower.contains("xxhdpi") -> 400_000
+            lower.contains("xhdpi") -> 300_000
+            lower.contains("hdpi") -> 200_000
+            lower.contains("anydpi") -> 150_000
+            else -> 100_000
+        }
+        when {
+            base.startsWith("ic_launcher_round.") -> score += 80_000
+            base.startsWith("ic_launcher.") -> score += 75_000
+            base.contains("background") || base.contains("monochrome") -> score -= 250_000
+            base.contains("foreground") -> score -= 80_000
+        }
+        if (lower.endsWith(".png")) score += 5_000
+        return score + size.toInt().coerceIn(0, 99_999)
+    }
+
+    /**
+     * Lightweight, fast icon extraction for .apk / .xapk / .apks / .apkm files used by file browser
+     * grid & list thumbnails. Skips SHA-256 hashing and certificate parsing completely.
+     */
+    fun extractApkIconBytes(file: File): ByteArray? {
+        if (!file.exists() || !file.isFile) return null
+        val ext = file.extension.lowercase(Locale.ROOT)
+        return runCatching {
+            ZipFile(file).use { zf ->
+                val entries = zf.entries().toList()
+                if (ext != "apk") {
+                    val topIcon = entries.firstOrNull { e ->
+                        !e.isDirectory && (
+                            e.name.equals("icon.png", true) ||
+                            e.name.equals("icon.webp", true) ||
+                            e.name.equals("icon.jpg", true)
+                        )
+                    }
+                    if (topIcon != null) {
+                        val bytes = zf.getInputStream(topIcon).use { it.readBytes() }
+                        if (bytes.size > 64) return@runCatching bytes
+                    }
+                    val baseApkEntry = entries.firstOrNull {
+                        !it.isDirectory && File(it.name).name.lowercase(Locale.ROOT) in setOf("base.apk", "base-master.apk")
+                    } ?: entries.filter { !it.isDirectory && it.name.endsWith(".apk", true) }
+                        .maxByOrNull { it.size }
+                    if (baseApkEntry != null) {
+                        return@runCatching extractIconFromNestedApkStream(zf, baseApkEntry)
+                    }
+                }
+                extractIconFromOpenApkZip(zf, entries)
+            }
+        }.getOrNull()
+    }
+
+    private fun extractIconFromOpenApkZip(zf: ZipFile, entries: List<ZipEntry>): ByteArray? {
+        var iconPathHint = ""
+        val manifestEntry = zf.getEntry("AndroidManifest.xml")
+        if (manifestEntry != null) {
+            runCatching {
+                val manifestBytes = zf.getInputStream(manifestEntry).use { it.readBytes() }
+                iconPathHint = parseBinaryAxml(manifestBytes).iconString
+            }
+        }
+        val candidates = buildList {
+            if (isRasterIconPath(iconPathHint)) {
+                zf.getEntry(iconPathHint)?.let { add(it) }
+            }
+            entries.filter { e -> !e.isDirectory && isApkIconEntryName(e.name) }
+                .sortedByDescending { e -> scoreApkIconEntry(e.name, e.size) }
+                .forEach { add(it) }
+        }
+        for (cand in candidates) {
+            val bytes = runCatching { zf.getInputStream(cand).use { it.readBytes() } }.getOrNull()
+            if (bytes != null && bytes.size > 64) return bytes
+        }
+        return null
+    }
+
+    private fun extractIconFromNestedApkStream(outerZip: ZipFile, innerApkEntry: ZipEntry): ByteArray? {
+        var bestBytes: ByteArray? = null
+        var bestScore = Int.MIN_VALUE
+        outerZip.getInputStream(innerApkEntry).use { raw ->
+            ZipInputStream(raw.buffered()).use { zis ->
+                while (true) {
+                    val e = zis.nextEntry ?: break
+                    if (!e.isDirectory && isApkIconEntryName(e.name)) {
+                        val score = scoreApkIconEntry(e.name, e.size.coerceAtLeast(0L))
+                        if (score > bestScore) {
+                            val bytes = zis.readBytes()
+                            if (bytes.size > 64) {
+                                bestScore = score
+                                bestBytes = bytes
+                            }
+                        }
+                    }
+                    zis.closeEntry()
+                }
+            }
+        }
+        return bestBytes
     }
 
     private fun analyzeSplitBundle(bundleFile: File, bundleType: String, sha256: String): ApkAnalysisResult {
@@ -187,24 +311,12 @@ object ApkAnalyzerEngine {
             }
 
             val iconCandidates = buildList {
-                if (iconPathHint.endsWith(".png", true)) {
+                if (isRasterIconPath(iconPathHint)) {
                     zf.getEntry(iconPathHint)?.let { add(it) }
                 }
-                entries.filter { e ->
-                    !e.isDirectory &&
-                        e.name.startsWith("res/") &&
-                        e.name.endsWith(".png", true) &&
-                        (e.name.contains("ic_launcher", true) || e.name.contains("app_icon", true) || e.name.contains("app_avatar", true))
-                }.sortedByDescending { e ->
-                    val score = when {
-                        e.name.contains("xxxhdpi") -> 500000
-                        e.name.contains("xxhdpi") -> 400000
-                        e.name.contains("xhdpi") -> 300000
-                        e.name.contains("hdpi") -> 200000
-                        else -> 100000
-                    }
-                    score + e.size.toInt().coerceAtMost(99999)
-                }.forEach { add(it) }
+                entries.filter { e -> !e.isDirectory && isApkIconEntryName(e.name) }
+                    .sortedByDescending { e -> scoreApkIconEntry(e.name, e.size) }
+                    .forEach { add(it) }
             }
             for (cand in iconCandidates) {
                 val bytes = runCatching { zf.getInputStream(cand).use { it.readBytes() } }.getOrNull()

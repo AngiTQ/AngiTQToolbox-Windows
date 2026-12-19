@@ -293,6 +293,16 @@ fun BatchCompressTab(
                                                 tint = Color(0xFFF59E0B),
                                                 modifier = Modifier.size(22.dp)
                                             )
+                                            DesktopHelpers.isWindowsIconSourceFile(item) -> WindowsExeFileIcon(
+                                                file = item,
+                                                size = 26.dp,
+                                                showFormatBadge = false
+                                            )
+                                            DesktopHelpers.isApkFile(item) -> AndroidApkFileIcon(
+                                                file = item,
+                                                size = 26.dp,
+                                                showFormatBadge = false
+                                            )
                                             ArchiveEngine.isArchiveOrSplitFile(item) -> ArchiveTypeFileIcon(
                                                 file = item,
                                                 modifier = Modifier.size(26.dp),

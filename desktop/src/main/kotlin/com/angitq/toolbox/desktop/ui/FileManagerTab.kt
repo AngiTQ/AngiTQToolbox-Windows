@@ -1830,13 +1830,17 @@ private fun FileItemContainer(
     var menuOffset by remember { mutableStateOf(DpOffset.Zero) }
     var isHovered by remember { mutableStateOf(false) }
     val density = LocalDensity.current
-    val isArchive = remember(file.absolutePath) { !file.isDirectory && ArchiveEngine.isArchiveOrSplitFile(file) }
+    val isApk = remember(file.absolutePath) { DesktopHelpers.isApkFile(file) }
+    val isWinExe = remember(file.absolutePath) { DesktopHelpers.isWindowsExecutableFile(file) }
+    val isWinIconFile = remember(file.absolutePath) { DesktopHelpers.isWindowsIconSourceFile(file) }
+    val isArchive = remember(file.absolutePath) { !file.isDirectory && !isApk && !isWinIconFile && ArchiveEngine.isArchiveOrSplitFile(file) }
     val archiveDesign = remember(file.absolutePath, isArchive) {
         if (isArchive) ArchiveDesignUtils.getArchiveTypeDesign(file) else null
     }
     val isImage = remember(file.absolutePath) { DesktopHelpers.isImageFile(file) }
     val isVideo = remember(file.absolutePath) { DesktopHelpers.isVideoFile(file) }
     val isAudio = remember(file.absolutePath) { DesktopHelpers.isAudioFile(file) }
+    val isDarkTheme = LocalDarkTheme.current
 
     val thumbMaxDim = if (isGrid) 180 else 112
     val initialThumb = remember(file.absolutePath, file.length(), file.lastModified(), thumbMaxDim) {
@@ -1917,6 +1921,8 @@ private fun FileItemContainer(
                         Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
                             when {
                                 file.isDirectory -> ModernFolderIcon(folder = file, folderName = file.name, size = 50.dp)
+                                isWinIconFile -> WindowsExeFileIcon(file = file, size = 50.dp, showFormatBadge = true)
+                                isApk -> AndroidApkFileIcon(file = file, size = 50.dp, showFormatBadge = true)
                                 isArchive -> ArchiveTypeFileIcon(file = file, modifier = Modifier.size(54.dp), iconSize = 30.dp)
                                 resolveDocumentFileIconType(file.name) != null -> ModernDocumentFileIcon(extensionOrName = file.name, size = 50.dp)
                                 thumb != null -> Box(
@@ -2025,6 +2031,8 @@ private fun FileItemContainer(
                     Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
                         when {
                             file.isDirectory -> ModernFolderIcon(folder = file, folderName = file.name, size = 34.dp)
+                            isWinIconFile -> WindowsExeFileIcon(file = file, size = 36.dp, showFormatBadge = true)
+                            isApk -> AndroidApkFileIcon(file = file, size = 36.dp, showFormatBadge = true)
                             isArchive -> ArchiveTypeFileIcon(file = file, modifier = Modifier.size(36.dp), iconSize = 20.dp)
                             resolveDocumentFileIconType(file.name) != null -> ModernDocumentFileIcon(extensionOrName = file.name, size = 36.dp)
                             thumb != null -> Box(
@@ -2091,18 +2099,48 @@ private fun FileItemContainer(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(DesktopHelpers.formatDateTime(file.lastModified()), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (archiveDesign != null) {
-                                Surface(
-                                    shape = RoundedCornerShape(5.dp),
-                                    color = archiveDesign.containerBgColor
-                                ) {
-                                    Text(
-                                        archiveDesign.description,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = archiveDesign.tintColor,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                    )
+                            when {
+                                isApk -> {
+                                    Surface(
+                                        shape = RoundedCornerShape(5.dp),
+                                        color = if (isDarkTheme) Color(0xFF14532D).copy(alpha = 0.65f) else Color(0xFFDCFCE7)
+                                    ) {
+                                        Text(
+                                            resolveApkTypeDescription(file.name),
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isDarkTheme) Color(0xFF86EFAC) else Color(0xFF15803D),
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                                isWinExe -> {
+                                    Surface(
+                                        shape = RoundedCornerShape(5.dp),
+                                        color = if (isDarkTheme) Color(0xFF1E3A8A).copy(alpha = 0.65f) else Color(0xFFDBEAFE)
+                                    ) {
+                                        Text(
+                                            "Windows 应用程序",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isDarkTheme) Color(0xFF93C5FD) else Color(0xFF1D4ED8),
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                                archiveDesign != null -> {
+                                    Surface(
+                                        shape = RoundedCornerShape(5.dp),
+                                        color = archiveDesign.containerBgColor
+                                    ) {
+                                        Text(
+                                            archiveDesign.description,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = archiveDesign.tintColor,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -2136,6 +2174,8 @@ private fun FileItemContainer(
             headerIcon = when {
                 isMulti -> Icons.Default.Checklist
                 file.isDirectory -> Icons.Default.Folder
+                isApk -> Icons.Default.Android
+                isWinExe -> Icons.Default.Apps
                 isArchive -> Icons.Default.FolderZip
                 else -> Icons.Default.InsertDriveFile
             },
@@ -2269,6 +2309,14 @@ private fun FileTypeGlyph(
     isAudio: Boolean,
     size: androidx.compose.ui.unit.Dp
 ) {
+    if (!file.isDirectory && DesktopHelpers.isWindowsIconSourceFile(file)) {
+        WindowsExeFileIcon(file = file, size = size, showFormatBadge = size >= 30.dp)
+        return
+    }
+    if (!file.isDirectory && DesktopHelpers.isApkFile(file)) {
+        AndroidApkFileIcon(file = file, size = size, showFormatBadge = size >= 30.dp)
+        return
+    }
     if (!file.isDirectory && !isArchive && resolveDocumentFileIconType(file.name) != null) {
         ModernDocumentFileIcon(extensionOrName = file.name, size = size)
         return

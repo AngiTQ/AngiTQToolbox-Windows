@@ -827,6 +827,15 @@ fun ExtractArchiveDialog(
                                     size = 18.dp,
                                     showCategoryBadge = false
                                 )
+                                DesktopHelpers.isWindowsExecutableName(e.name) -> WindowsExeFallbackIcon(
+                                    size = 18.dp,
+                                    showFormatBadge = false
+                                )
+                                DesktopHelpers.isApkFileName(e.name) -> AndroidApkFallbackIcon(
+                                    badgeLabel = resolveApkBadgeLabel(e.name),
+                                    size = 18.dp,
+                                    showFormatBadge = false
+                                )
                                 resolveDocumentFileIconType(e.name) != null -> ModernDocumentFileIcon(
                                     extensionOrName = e.name,
                                     size = 18.dp,
@@ -1550,6 +1559,8 @@ fun RecentFilesDialog(
                     ) {
                         when {
                             f.isDirectory -> ModernFolderIcon(folder = f, folderName = f.name, size = 26.dp)
+                            DesktopHelpers.isWindowsIconSourceFile(f) -> WindowsExeFileIcon(file = f, size = 28.dp, showFormatBadge = false)
+                            DesktopHelpers.isApkFile(f) -> AndroidApkFileIcon(file = f, size = 28.dp, showFormatBadge = false)
                             ArchiveEngine.isArchiveOrSplitFile(f) -> ArchiveTypeFileIcon(file = f, modifier = Modifier.size(28.dp), iconSize = 16.dp)
                             resolveDocumentFileIconType(f.name) != null -> ModernDocumentFileIcon(extensionOrName = f.name, size = 28.dp)
                             else -> Icon(Icons.Default.InsertDriveFile, null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)

@@ -1008,4 +1008,73 @@ class CoreEnginesTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun apkAndExeAndOfficeContainersAreNotClassifiedAsArchives() {
+        val dir = java.nio.file.Files.createTempDirectory("angitq_non_archive_ext_test").toFile()
+        try {
+            fun writeZipBytes(name: String): File {
+                val f = File(dir, name)
+                java.util.zip.ZipOutputStream(f.outputStream()).use { zos ->
+                    zos.putNextEntry(java.util.zip.ZipEntry("dummy.txt"))
+                    zos.write("hello".toByteArray())
+                    zos.closeEntry()
+                }
+                return f
+            }
+
+            val apk = writeZipBytes("sample_app.apk")
+            val xapk = writeZipBytes("sample_bundle.xapk")
+            val apks = writeZipBytes("sample_splits.apks")
+            val apkm = writeZipBytes("sample_mirror.apkm")
+            val exe = writeZipBytes("installer_sfx.exe")
+            val docx = writeZipBytes("report.docx")
+            val realZip = writeZipBytes("real_archive.zip")
+
+            assertFalse("APK must not be classified as archive", ArchiveEngine.isArchiveOrSplitFile(apk))
+            assertFalse("XAPK must not be classified as archive", ArchiveEngine.isArchiveOrSplitFile(xapk))
+            assertFalse("APKS must not be classified as archive", ArchiveEngine.isArchiveOrSplitFile(apks))
+            assertFalse("APKM must not be classified as archive", ArchiveEngine.isArchiveOrSplitFile(apkm))
+            assertFalse("EXE must not be classified as archive", ArchiveEngine.isArchiveOrSplitFile(exe))
+            assertFalse("DOCX must not be classified as archive", ArchiveEngine.isArchiveOrSplitFile(docx))
+            assertTrue("Real ZIP must still be classified as archive", ArchiveEngine.isArchiveOrSplitFile(realZip))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun extractApkIconBytesPrefersHighDensityLauncherIcon() {
+        val dir = java.nio.file.Files.createTempDirectory("angitq_apk_icon_test").toFile()
+        try {
+            val mdpiPayload = ByteArray(120) { 0x11 }
+            val xxhdpiPayload = ByteArray(180) { 0x22 }
+            val apk = File(dir, "demo.apk")
+            java.util.zip.ZipOutputStream(apk.outputStream()).use { zos ->
+                zos.putNextEntry(java.util.zip.ZipEntry("res/mipmap-mdpi-v4/ic_launcher.png"))
+                zos.write(mdpiPayload)
+                zos.closeEntry()
+                zos.putNextEntry(java.util.zip.ZipEntry("res/mipmap-xxhdpi-v4/ic_launcher.webp"))
+                zos.write(xxhdpiPayload)
+                zos.closeEntry()
+            }
+
+            val extracted = ApkAnalyzerEngine.extractApkIconBytes(apk)
+            assertNotNull("Expected extracted APK icon bytes", extracted)
+            assertTrue("Expected xxhdpi icon to win over mdpi", extracted!!.contentEquals(xxhdpiPayload))
+
+            val xapkPayload = ByteArray(140) { 0x33 }
+            val xapk = File(dir, "demo.xapk")
+            java.util.zip.ZipOutputStream(xapk.outputStream()).use { zos ->
+                zos.putNextEntry(java.util.zip.ZipEntry("icon.png"))
+                zos.write(xapkPayload)
+                zos.closeEntry()
+            }
+            val extractedXapk = ApkAnalyzerEngine.extractApkIconBytes(xapk)
+            assertNotNull("Expected extracted XAPK icon bytes", extractedXapk)
+            assertTrue(extractedXapk!!.contentEquals(xapkPayload))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

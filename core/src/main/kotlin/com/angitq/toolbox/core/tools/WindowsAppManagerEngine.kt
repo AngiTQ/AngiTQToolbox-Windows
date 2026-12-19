@@ -614,7 +614,13 @@ object WindowsAppManagerEngine {
         return resolveIconCandidates(app).firstOrNull()
     }
 
-    private fun extractIconFromFile(iconFile: File, iconIndex: Int, size: Int): BufferedImage? {
+    /**
+     * Extracts a crisp ARGB icon BufferedImage directly from a Windows executable (.exe),
+     * shortcut (.lnk), icon (.ico), library (.dll), or installer resource via native Win32 APIs,
+     * with Swing FileSystemView fallback.
+     */
+    fun extractIconFromFile(iconFile: File, iconIndex: Int = 0, size: Int = 64): BufferedImage? {
+        if (!iconFile.exists() || !iconFile.isFile) return null
         val ext = iconFile.extension.lowercase(Locale.ROOT)
         if (ext in setOf("png", "jpg", "jpeg", "bmp", "gif")) {
             return runCatching { ImageIO.read(iconFile) }.getOrNull()

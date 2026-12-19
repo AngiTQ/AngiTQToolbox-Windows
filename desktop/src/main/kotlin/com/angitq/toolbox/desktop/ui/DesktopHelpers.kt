@@ -5,7 +5,10 @@ import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.angitq.toolbox.core.tools.AppSettingsStore
+import com.angitq.toolbox.core.tools.ApkAnalyzerEngine
 import com.angitq.toolbox.core.tools.VideoThumbnailEngine
+import com.angitq.toolbox.core.tools.WindowsAppManagerEngine
+import org.jetbrains.skia.Image as SkiaImage
 import java.awt.Desktop
 import java.awt.GraphicsEnvironment
 import java.awt.Toolkit
@@ -100,6 +103,18 @@ object DesktopHelpers {
     fun isApkFile(file: File): Boolean =
         file.isFile && file.extension.lowercase(Locale.ROOT) in setOf("apk", "apks", "xapk", "apkm")
 
+    fun isApkFileName(name: String): Boolean =
+        name.substringAfterLast('.', "").lowercase(Locale.ROOT) in setOf("apk", "apks", "xapk", "apkm")
+
+    fun isWindowsExecutableFile(file: File): Boolean =
+        file.isFile && file.extension.lowercase(Locale.ROOT) == "exe"
+
+    fun isWindowsIconSourceFile(file: File): Boolean =
+        file.isFile && file.extension.lowercase(Locale.ROOT) in setOf("exe", "ico", "lnk")
+
+    fun isWindowsExecutableName(name: String): Boolean =
+        name.substringAfterLast('.', "").lowercase(Locale.ROOT) == "exe"
+
     fun loadImageBitmap(file: File): ImageBitmap? = runCatching {
         ImageIO.read(file)?.toComposeImageBitmap()
     }.getOrNull()
@@ -163,9 +178,75 @@ object DesktopHelpers {
         return bmp
     }
 
-    fun loadImageBitmapFromBytes(bytes: ByteArray): ImageBitmap? = runCatching {
-        ImageIO.read(bytes.inputStream())?.toComposeImageBitmap()
-    }.getOrNull()
+    private val iconMissCache: MutableMap<String, Boolean> =
+        java.util.Collections.synchronizedMap(
+            object : LinkedHashMap<String, Boolean>(256, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean = size > 512
+            }
+        )
+
+    private fun winExeCacheKey(file: File, size: Int): String =
+        "winexe|${file.absolutePath}|${file.length()}|${file.lastModified()}|$size"
+
+    private fun apkIconCacheKey(file: File): String =
+        "apkicon|${file.absolutePath}|${file.length()}|${file.lastModified()}"
+
+    fun getCachedWindowsExeIcon(file: File, size: Int = 96): ImageBitmap? =
+        thumbMemoryCache[winExeCacheKey(file, size)]
+
+    fun isWindowsExeIconKnownMissing(file: File, size: Int = 96): Boolean =
+        iconMissCache.containsKey(winExeCacheKey(file, size))
+
+    fun loadWindowsExecutableIconBitmap(file: File, size: Int = 96): ImageBitmap? {
+        if (!file.exists() || !file.isFile) return null
+        val key = winExeCacheKey(file, size)
+        thumbMemoryCache[key]?.let { return it }
+        if (iconMissCache.containsKey(key)) return null
+        val bmp = runCatching {
+            WindowsAppManagerEngine.extractIconFromFile(file, 0, size)?.toComposeImageBitmap()
+        }.getOrNull()
+        if (bmp != null) {
+            thumbMemoryCache[key] = bmp
+        } else {
+            iconMissCache[key] = true
+        }
+        return bmp
+    }
+
+    fun getCachedApkIcon(file: File): ImageBitmap? =
+        thumbMemoryCache[apkIconCacheKey(file)]
+
+    fun isApkIconKnownMissing(file: File): Boolean =
+        iconMissCache.containsKey(apkIconCacheKey(file))
+
+    fun loadApkIconBitmap(file: File): ImageBitmap? {
+        if (!file.exists() || !file.isFile) return null
+        val key = apkIconCacheKey(file)
+        thumbMemoryCache[key]?.let { return it }
+        if (iconMissCache.containsKey(key)) return null
+        val bmp = runCatching {
+            val bytes = ApkAnalyzerEngine.extractApkIconBytes(file) ?: return@runCatching null
+            loadImageBitmapFromBytes(bytes)
+        }.getOrNull()
+        if (bmp != null) {
+            thumbMemoryCache[key] = bmp
+        } else {
+            iconMissCache[key] = true
+        }
+        return bmp
+    }
+
+    fun loadImageBitmapFromBytes(bytes: ByteArray): ImageBitmap? {
+        if (bytes.isEmpty()) return null
+        // Skia natively decodes PNG, WebP, JPEG, GIF, and BMP (crucial for modern Android .webp APK icons)
+        val skiaBmp = runCatching {
+            SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap()
+        }.getOrNull()
+        if (skiaBmp != null) return skiaBmp
+        return runCatching {
+            ImageIO.read(bytes.inputStream())?.toComposeImageBitmap()
+        }.getOrNull()
+    }
 
     fun copyToClipboard(text: String) {
         runCatching {

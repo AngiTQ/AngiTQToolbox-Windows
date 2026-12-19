@@ -1569,6 +1569,8 @@ private fun PickerFileItem(
 private fun PickerItemIcon(file: File, isArchive: Boolean, size: androidx.compose.ui.unit.Dp) {
     when {
         file.isDirectory -> ModernFolderIcon(folder = file, folderName = file.name, size = size)
+        DesktopHelpers.isWindowsIconSourceFile(file) -> WindowsExeFileIcon(file = file, size = size, showFormatBadge = size >= 32.dp)
+        DesktopHelpers.isApkFile(file) -> AndroidApkFileIcon(file = file, size = size, showFormatBadge = size >= 32.dp)
         isArchive -> ArchiveTypeFileIcon(file = file, modifier = Modifier.size(size), iconSize = (size.value * 0.56f).dp)
         resolveDocumentFileIconType(file.name) != null -> ModernDocumentFileIcon(extensionOrName = file.name, size = size)
         else -> {
