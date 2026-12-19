@@ -1077,4 +1077,196 @@ class CoreEnginesTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun bidirectionalOfficeAndArchiveDisguiseDetection_worksAccurately() {
+        val dir = tempFolder.newFolder("office_archive_bidir")
+
+        fun writeZipEntries(name: String, entries: Map<String, ByteArray>): File {
+            val f = File(dir, name)
+            ZipOutputStream(f.outputStream()).use { zos ->
+                entries.forEach { (entryName, data) ->
+                    zos.putNextEntry(ZipEntry(entryName))
+                    zos.write(data)
+                    zos.closeEntry()
+                }
+            }
+            return f
+        }
+
+        fun writeMinimalOle2(name: String, streamNames: List<String>): File {
+            // Minimal valid 1024-byte CFBF file: 512-byte header + 512-byte directory sector (sector 0)
+            val buf = ByteArray(1024)
+            val sig = byteArrayOf(
+                0xD0.toByte(), 0xCF.toByte(), 0x11.toByte(), 0xE0.toByte(),
+                0xA1.toByte(), 0xB1.toByte(), 0x1A.toByte(), 0xE1.toByte()
+            )
+            System.arraycopy(sig, 0, buf, 0, 8)
+            // Byte order 0xFFFE at offset 28, sectorShift = 9 (512B) at offset 30
+            buf[28] = 0xFE.toByte(); buf[29] = 0xFF.toByte()
+            buf[30] = 9; buf[31] = 0
+            // First directory sector = 0 at offset 48 (already 0), DIFAT[0..108] = FREESECT (0xFFFFFFFF)
+            for (i in 0 until 109) {
+                val off = 76 + i * 4
+                buf[off] = 0xFF.toByte(); buf[off + 1] = 0xFF.toByte()
+                buf[off + 2] = 0xFF.toByte(); buf[off + 3] = 0xFF.toByte()
+            }
+            val allNames = listOf("Root Entry") + streamNames
+            allNames.take(4).forEachIndexed { idx, entryName ->
+                val base = 512 + idx * 128
+                val utf16 = (entryName + "\u0000").toByteArray(Charsets.UTF_16LE)
+                System.arraycopy(utf16, 0, buf, base, minOf(utf16.size, 64))
+                val nameLen = minOf(utf16.size, 64)
+                buf[base + 64] = (nameLen and 0xFF).toByte()
+                buf[base + 65] = ((nameLen ushr 8) and 0xFF).toByte()
+                buf[base + 66] = if (idx == 0) 5.toByte() else 2.toByte() // Root or Stream
+            }
+            return File(dir, name).also { it.writeBytes(buf) }
+        }
+
+        // 1. Genuine Office documents (must NEVER be flagged as disguised archives)
+        val realDocx = writeZipEntries(
+            "contract.docx",
+            mapOf(
+                "[Content_Types].xml" to "<Types/>".toByteArray(),
+                "_rels/.rels" to "<Relationships/>".toByteArray(),
+                "word/document.xml" to "<w:document/>".toByteArray()
+            )
+        )
+        val realXlsx = writeZipEntries(
+            "ledger.xlsx",
+            mapOf(
+                "[Content_Types].xml" to "<Types/>".toByteArray(),
+                "xl/workbook.xml" to "<workbook/>".toByteArray()
+            )
+        )
+        val realPptx = writeZipEntries(
+            "deck.pptx",
+            mapOf(
+                "[Content_Types].xml" to "<Types/>".toByteArray(),
+                "ppt/presentation.xml" to "<presentation/>".toByteArray()
+            )
+        )
+        val realOleDoc = writeMinimalOle2("legacy.doc", listOf("WordDocument"))
+        assertNull(FileDetector.detectDisguisedArchiveInOfficeFile(realDocx))
+        assertNull(FileDetector.detectDisguisedArchiveInOfficeFile(realXlsx))
+        assertNull(FileDetector.detectDisguisedArchiveInOfficeFile(realPptx))
+        assertNull(FileDetector.detectDisguisedArchiveInOfficeFile(realOleDoc))
+        assertFalse(ArchiveEngine.isArchiveOrSplitFile(realDocx))
+        assertFalse(ArchiveEngine.isArchiveOrSplitFile(realOleDoc))
+
+        // 2. Direction 1: Archives renamed to Office extensions
+        val zipAsDocx = writeZipEntries("backup.docx", mapOf("readme.txt" to "hello".toByteArray()))
+        val zipAsDoubleDocx = writeZipEntries("photos.zip.docx", mapOf("a.txt" to "123".toByteArray()))
+        val sevenZAsXlsx = File(dir, "pack.xlsx").apply {
+            writeBytes(byteArrayOf(0x37, 0x7A, 0xBC.toByte(), 0xAF.toByte(), 0x27, 0x1C, 0x00, 0x04, 0, 0, 0, 0))
+        }
+        val rarAsPptx = File(dir, "data.pptx").apply {
+            writeBytes(byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00, 0, 0, 0, 0))
+        }
+        assertEquals("zip", FileDetector.detectDisguisedArchiveInOfficeFile(zipAsDocx))
+        assertEquals("zip", FileDetector.detectDisguisedArchiveInOfficeFile(zipAsDoubleDocx))
+        assertEquals("7z", FileDetector.detectDisguisedArchiveInOfficeFile(sevenZAsXlsx))
+        assertEquals("rar", FileDetector.detectDisguisedArchiveInOfficeFile(rarAsPptx))
+
+        // 3. Direction 2: Office documents renamed to Archive extensions (and fake split volume)
+        val docxAsZip = writeZipEntries(
+            "report.zip",
+            mapOf(
+                "[Content_Types].xml" to "<Types/>".toByteArray(),
+                "word/document.xml" to "<w:document/>".toByteArray()
+            )
+        )
+        val docxAsDoubleZip = writeZipEntries(
+            "summary.docx.zip",
+            mapOf(
+                "[Content_Types].xml" to "<Types/>".toByteArray(),
+                "word/document.xml" to "<w:document/>".toByteArray()
+            )
+        )
+        val docxAsFakeSplit = writeZipEntries(
+            "manual.7z.001",
+            mapOf(
+                "[Content_Types].xml" to "<Types/>".toByteArray(),
+                "word/document.xml" to "<w:document/>".toByteArray()
+            )
+        )
+        val xlsxAs7z = writeZipEntries(
+            "budget.7z",
+            mapOf(
+                "[Content_Types].xml" to "<Types/>".toByteArray(),
+                "xl/workbook.xml" to "<workbook/>".toByteArray()
+            )
+        )
+        val pptxAsRar = writeZipEntries(
+            "slides.rar",
+            mapOf(
+                "[Content_Types].xml" to "<Types/>".toByteArray(),
+                "ppt/presentation.xml" to "<presentation/>".toByteArray()
+            )
+        )
+        val odtAsZip = writeZipEntries(
+            "memo.zip",
+            mapOf(
+                "mimetype" to "application/vnd.oasis.opendocument.text".toByteArray(),
+                "content.xml" to "<office:document-content/>".toByteArray()
+            )
+        )
+        val oleDocAsZip = writeMinimalOle2("old_letter.zip", listOf("WordDocument"))
+        val oleXlsAs7z = writeMinimalOle2("old_sheet.7z", listOf("Workbook"))
+        val olePptAsRar = writeMinimalOle2("old_deck.rar", listOf("PowerPoint Document"))
+        val encOoxmlAsZip = writeMinimalOle2("secret.xlsx.zip", listOf("EncryptionInfo", "EncryptedPackage"))
+        val rtfAsZip = File(dir, "note.zip").apply { writeText("{\\rtf1\\ansi Hello Office}") }
+
+        // Negative controls: OLE2 MSI installer & normal plain ZIP must NOT be detected as Office
+        val msiInstaller = writeMinimalOle2("setup.msi", listOf("_SummaryInformation", "Property"))
+        val plainZip = writeZipEntries("normal.zip", mapOf("hello.txt" to "world".toByteArray()))
+
+        assertEquals("docx", FileDetector.detectRealOfficeDocumentExtension(docxAsZip))
+        assertEquals("docx", FileDetector.detectRealOfficeDocumentExtension(docxAsDoubleZip))
+        assertEquals("docx", FileDetector.detectRealOfficeDocumentExtension(docxAsFakeSplit))
+        assertEquals("xlsx", FileDetector.detectRealOfficeDocumentExtension(xlsxAs7z))
+        assertEquals("pptx", FileDetector.detectRealOfficeDocumentExtension(pptxAsRar))
+        assertEquals("odt", FileDetector.detectRealOfficeDocumentExtension(odtAsZip))
+        assertEquals("doc", FileDetector.detectRealOfficeDocumentExtension(oleDocAsZip))
+        assertEquals("xls", FileDetector.detectRealOfficeDocumentExtension(oleXlsAs7z))
+        assertEquals("ppt", FileDetector.detectRealOfficeDocumentExtension(olePptAsRar))
+        assertEquals("xlsx", FileDetector.detectRealOfficeDocumentExtension(encOoxmlAsZip))
+        assertEquals("rtf", FileDetector.detectRealOfficeDocumentExtension(rtfAsZip))
+        assertNull("OLE2 MSI must not be misidentified as Office", FileDetector.detectRealOfficeDocumentExtension(msiInstaller))
+        assertNull("Plain ZIP must not be misidentified as Office", FileDetector.detectRealOfficeDocumentExtension(plainZip))
+
+        // 4. End-to-end batch suffix resolution in MagicFixTab engine
+        val allTestFiles = listOf(
+            realDocx, realXlsx, realPptx, realOleDoc,
+            zipAsDocx, zipAsDoubleDocx, sevenZAsXlsx, rarAsPptx,
+            docxAsZip, docxAsDoubleZip, docxAsFakeSplit, xlsxAs7z, pptxAsRar, odtAsZip,
+            oleDocAsZip, oleXlsAs7z, olePptAsRar, encOoxmlAsZip, rtfAsZip,
+            msiInstaller, plainZip
+        )
+        val fixes = FileDetector.resolveBatchCorrectedFileNames(allTestFiles)
+        assertNull(fixes[realDocx.absolutePath])
+        assertNull(fixes[realXlsx.absolutePath])
+        assertNull(fixes[realPptx.absolutePath])
+        assertNull(fixes[realOleDoc.absolutePath])
+        assertNull(fixes[plainZip.absolutePath])
+        assertNull(fixes[msiInstaller.absolutePath])
+
+        assertEquals("backup.zip", fixes[zipAsDocx.absolutePath])
+        assertEquals("photos.zip", fixes[zipAsDoubleDocx.absolutePath])
+        assertEquals("pack.7z", fixes[sevenZAsXlsx.absolutePath])
+        assertEquals("data.rar", fixes[rarAsPptx.absolutePath])
+
+        assertEquals("report.docx", fixes[docxAsZip.absolutePath])
+        assertEquals("summary.docx", fixes[docxAsDoubleZip.absolutePath])
+        assertEquals("manual.docx", fixes[docxAsFakeSplit.absolutePath])
+        assertEquals("budget.xlsx", fixes[xlsxAs7z.absolutePath])
+        assertEquals("slides.pptx", fixes[pptxAsRar.absolutePath])
+        assertEquals("memo.odt", fixes[odtAsZip.absolutePath])
+        assertEquals("old_letter.doc", fixes[oleDocAsZip.absolutePath])
+        assertEquals("old_sheet.xls", fixes[oleXlsAs7z.absolutePath])
+        assertEquals("old_deck.ppt", fixes[olePptAsRar.absolutePath])
+        assertEquals("secret.xlsx", fixes[encOoxmlAsZip.absolutePath])
+        assertEquals("note.rtf", fixes[rtfAsZip.absolutePath])
+    }
 }

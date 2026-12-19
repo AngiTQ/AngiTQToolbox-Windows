@@ -365,3 +365,74 @@ Java_com_angitq_toolbox_core_archive_NativeArchiveBridge_extractWindowsShellThum
     return nullptr;
 #endif
 }
+
+
+/**
+ * Launches a Windows file/executable/installer via Win32 ShellExecuteExW (identical to Windows Explorer double-click).
+ * Supports UAC elevation prompts for .exe/.msi installers, Unicode paths, spaces, commas, and working directory.
+ * Returns:
+ *   1 -> launched successfully
+ *   2 -> cancelled by user (e.g. UAC prompt dismissed; caller must not retry or fall back to Hex Viewer)
+ *   0 -> launch failed
+ */
+extern "C"
+JNIEXPORT jint JNICALL
+Java_com_angitq_toolbox_core_archive_NativeArchiveBridge_shellExecuteOpenNative(
+        JNIEnv *env, jobject thiz, jstring file_path, jstring working_dir) {
+    (void)thiz;
+#ifdef _WIN32
+    if (!file_path) return 0;
+    const char* pathChars = env->GetStringUTFChars(file_path, nullptr);
+    if (!pathChars) return 0;
+    std::string utf8Path(pathChars);
+    env->ReleaseStringUTFChars(file_path, pathChars);
+
+    std::string utf8Dir;
+    if (working_dir) {
+        const char* dirChars = env->GetStringUTFChars(working_dir, nullptr);
+        if (dirChars) {
+            utf8Dir.assign(dirChars);
+            env->ReleaseStringUTFChars(working_dir, dirChars);
+        }
+    }
+
+    std::wstring wPath = utf8ToWstring(utf8Path);
+    if (wPath.empty()) return 0;
+    std::wstring wDir = utf8Dir.empty() ? std::wstring() : utf8ToWstring(utf8Dir);
+
+    ScopedComInit comInit;
+
+    auto tryExec = [&](const wchar_t* verb) -> int {
+        SHELLEXECUTEINFOW sei{};
+        sei.cbSize = sizeof(SHELLEXECUTEINFOW);
+        sei.fMask = SEE_MASK_NOASYNC;
+        sei.hwnd = nullptr;
+        sei.lpVerb = verb;
+        sei.lpFile = wPath.c_str();
+        sei.lpParameters = nullptr;
+        sei.lpDirectory = wDir.empty() ? nullptr : wDir.c_str();
+        sei.nShow = SW_SHOWNORMAL;
+        if (ShellExecuteExW(&sei)) {
+            return 1;
+        }
+        DWORD err = GetLastError();
+        if (err == ERROR_CANCELLED) {
+            return 2;
+        }
+        return 0;
+    };
+
+    // First try default shell verb (nullptr) which faithfully matches Windows Explorer double-click
+    // for .exe, .msi ("install"), .lnk, and all registered document associations.
+    int res = tryExec(nullptr);
+    if (res != 0) return static_cast<jint>(res);
+
+    // Fallback to explicit "open" verb if default verb did not succeed
+    return static_cast<jint>(tryExec(L"open"));
+#else
+    (void)env;
+    (void)file_path;
+    (void)working_dir;
+    return 0;
+#endif
+}

@@ -4,6 +4,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Locale
@@ -24,12 +25,24 @@ object FileDetector {
     private val VIDEO_MAGIC_EXTS = setOf("mp4", "mkv", "avi", "mov", "3gp", "wmv", "webm", "flv", "rmvb", "vob", "ts", "m4v", "f4v", "asf", "mpg", "mpeg")
     private val AUDIO_MAGIC_EXTS = setOf("mp3", "wav", "m4a", "ogg", "flac", "aac", "ac3", "oga", "wma", "ape", "opus", "amr", "mid", "midi", "aiff")
 
+    val OFFICE_DOCUMENT_EXTS: Set<String> = setOf(
+        "doc", "docx", "docm", "dot", "dotx", "wps", "wpt", "rtf", "odt",
+        "xls", "xlsx", "xlsm", "xlsb", "xlt", "xltx", "et", "ett", "ods",
+        "ppt", "pptx", "pptm", "pot", "potx", "pps", "ppsx", "dps", "odp"
+    )
+
+    private val OFFICE_EQUIVALENT_FAMILIES: List<List<String>> = listOf(
+        listOf("docx", "docm", "dotx", "doc", "dot", "wps", "wpt", "odt", "rtf"),
+        listOf("xlsx", "xlsm", "xlsb", "xltx", "xls", "xlt", "et", "ett", "ods"),
+        listOf("pptx", "pptm", "potx", "ppsx", "ppt", "pot", "pps", "dps", "odp")
+    )
+
     private val COMPATIBLE_EXT_GROUPS: List<List<String>> = listOf(
         listOf("jpeg", "jfif", "jpe", "jpg"),
         listOf("tiff", "tif"),
         listOf("heif", "heic"),
         listOf("avif"),
-        listOf("apks", "xapk", "apkm", "docx", "xlsx", "pptx", "epub", "zipx", "apk", "aab", "jar", "war", "ear", "aar", "odt", "ods", "odp", "cbz", "crx", "xpi", "ipa", "kmz", "vsix", "whl", "zip"),
+        listOf("apks", "xapk", "apkm", "epub", "zipx", "apk", "aab", "jar", "war", "ear", "aar", "cbz", "crx", "xpi", "ipa", "kmz", "vsix", "whl", "zip"),
         listOf("rar5", "cbr", "rar"),
         listOf("7zip", "cb7", "7z"),
         listOf("gzip", "tgz", "gz"),
@@ -79,6 +92,16 @@ object FileDetector {
     fun isDetectedAudioExtension(ext: String?): Boolean =
         ext?.lowercase(Locale.ROOT)?.trimStart('.') in AUDIO_MAGIC_EXTS
 
+    fun isDetectedOfficeExtension(ext: String?): Boolean =
+        ext?.lowercase(Locale.ROOT)?.trimStart('.') in OFFICE_DOCUMENT_EXTS
+
+    fun getOfficeDocumentDisplayLabel(ext: String): String = when (ext.lowercase(Locale.ROOT).trimStart('.')) {
+        "doc", "docx", "docm", "dot", "dotx", "wps", "wpt", "rtf", "odt" -> "Word 文档"
+        "xls", "xlsx", "xlsm", "xlsb", "xlt", "xltx", "et", "ett", "ods" -> "Excel 表格"
+        "ppt", "pptx", "pptm", "pot", "potx", "pps", "ppsx", "dps", "odp" -> "PowerPoint 演示文稿"
+        else -> "Office 文档"
+    }
+
     private fun asciiAt(buf: ByteArray, totalRead: Int, offset: Int, expected: String): Boolean {
         if (offset < 0 || offset + expected.length > totalRead) return false
         for (i in expected.indices) {
@@ -121,7 +144,17 @@ object FileDetector {
                     (b2 == 0x07 && b3 == 0x08) ||
                     (b2 == 0x30 && b3 == 0x30)
                 )
-            ) return "zip"
+            ) {
+                if (b2 == 0x03 && b3 == 0x04 && totalRead >= 68 && asciiAt(header, totalRead, 30, "mimetype")) {
+                    val mimeProbe = String(header, 38, minOf(totalRead - 38, 96), Charsets.ISO_8859_1).lowercase(Locale.ROOT)
+                    when {
+                        mimeProbe.startsWith("application/vnd.oasis.opendocument.text") -> return "odt"
+                        mimeProbe.startsWith("application/vnd.oasis.opendocument.spreadsheet") -> return "ods"
+                        mimeProbe.startsWith("application/vnd.oasis.opendocument.presentation") -> return "odp"
+                    }
+                }
+                return "zip"
+            }
             if (b0 == 0x1F && b1 == 0x8B && b2 == 0x08) return "gz"
             if (b0 == 0x42 && b1 == 0x5A && b2 == 0x68 && b3 in 0x31..0x39) return "bz2"
             if (bytesMatch(header, totalRead, 0, 0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00)) return "xz"
@@ -219,6 +252,7 @@ object FileDetector {
             }
             if (asciiAt(header, totalRead, 0, "MThd")) return "mid"
             if (asciiAt(header, totalRead, 0, "%PDF-")) return "pdf"
+            if (asciiAt(header, totalRead, 0, "{\\rtf")) return "rtf"
             if (asciiAt(header, totalRead, 0, "SQLite format 3\u0000")) return "db"
             if (bytesMatch(header, totalRead, 0, 0x64, 0x65, 0x78, 0x0A, 0x30, 0x33)) return "dex"
             if (totalRead >= 263 && asciiAt(header, totalRead, 257, "ustar")) return "tar"
@@ -283,8 +317,355 @@ object FileDetector {
         }
     }
 
+    private fun readLeUInt16(buf: ByteArray, offset: Int): Int =
+        (buf[offset].toInt() and 0xFF) or ((buf[offset + 1].toInt() and 0xFF) shl 8)
+
+    private fun readLeUInt32(buf: ByteArray, offset: Int): Long =
+        (buf[offset].toLong() and 0xFFL) or
+            ((buf[offset + 1].toLong() and 0xFFL) shl 8) or
+            ((buf[offset + 2].toLong() and 0xFFL) shl 16) or
+            ((buf[offset + 3].toLong() and 0xFFL) shl 24)
+
+    private fun inferOfficeHintFromFileName(fileName: String, candidates: Set<String>): String? {
+        val tokens = fileName.lowercase(Locale.ROOT).split('.')
+        for (i in tokens.size - 1 downTo 1) {
+            val tok = tokens[i]
+            if (tok in candidates) return tok
+        }
+        return null
+    }
+
+    /**
+     * Parses OLE2 Compound File Binary Format (CFBF, magic D0 CF 11 E0 A1 B1 1A E1) directory sectors
+     * to distinguish legacy Office documents (.doc/.xls/.ppt) and password-encrypted OOXML documents
+     * from non-Office OLE2 containers such as .msi installers.
+     */
+    private fun detectOle2OfficeDocumentExtension(file: File): String? {
+        return try {
+            RandomAccessFile(file, "r").use { raf ->
+                val fileLen = raf.length()
+                if (fileLen < 512L) return null
+                val header = ByteArray(512)
+                raf.readFully(header)
+                if (!bytesMatch(header, 512, 0, 0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1)) {
+                    return null
+                }
+                val sectorShift = readLeUInt16(header, 30)
+                if (sectorShift != 9 && sectorShift != 12) return null
+                val sectorSize = 1 shl sectorShift
+                val firstDirSector = readLeUInt32(header, 48)
+                if (firstDirSector >= 0xFFFFFFFEL) return null
+
+                val difat = LongArray(109) { idx -> readLeUInt32(header, 76 + idx * 4) }
+                val entriesPerFatSector = (sectorSize / 4).toLong()
+                val visitedSectors = HashSet<Long>()
+                val sectorBuf = ByteArray(sectorSize)
+                val fatEntryBuf = ByteArray(4)
+
+                var hasWordDocument = false
+                var hasExcelWorkbook = false
+                var hasPowerPoint = false
+                var hasEncryptionInfo = false
+                var hasEncryptedPackage = false
+
+                var currentSector = firstDirSector
+                var sectorsScanned = 0
+                while (currentSector < 0xFFFFFFFEL && sectorsScanned < 32 && visitedSectors.add(currentSector)) {
+                    val sectorOffset = (currentSector + 1L) * sectorSize.toLong()
+                    if (sectorOffset < 512L || sectorOffset + 128L > fileLen) break
+                    val toRead = minOf(sectorSize.toLong(), fileLen - sectorOffset).toInt()
+                    raf.seek(sectorOffset)
+                    raf.readFully(sectorBuf, 0, toRead)
+                    sectorsScanned++
+
+                    val entryCount = toRead / 128
+                    for (i in 0 until entryCount) {
+                        val base = i * 128
+                        val objType = sectorBuf[base + 66].toInt() and 0xFF
+                        if (objType != 1 && objType != 2 && objType != 5) continue
+                        val nameByteLen = readLeUInt16(sectorBuf, base + 64)
+                        if (nameByteLen < 2 || nameByteLen > 64 || (nameByteLen and 1) != 0) continue
+                        val entryName = String(sectorBuf, base, nameByteLen - 2, Charsets.UTF_16LE)
+                            .trim('\u0000')
+                            .lowercase(Locale.ROOT)
+                        when (entryName) {
+                            "worddocument" -> hasWordDocument = true
+                            "workbook", "book" -> hasExcelWorkbook = true
+                            "powerpoint document" -> hasPowerPoint = true
+                            "encryptioninfo" -> hasEncryptionInfo = true
+                            "encryptedpackage" -> hasEncryptedPackage = true
+                        }
+                    }
+
+                    if (hasWordDocument || hasExcelWorkbook || hasPowerPoint || (hasEncryptionInfo && hasEncryptedPackage)) {
+                        break
+                    }
+
+                    val fatIdx = (currentSector / entriesPerFatSector).toInt()
+                    if (fatIdx !in 0 until difat.size) break
+                    val fatSector = difat[fatIdx]
+                    if (fatSector >= 0xFFFFFFFEL) break
+                    val fatOffset = (fatSector + 1L) * sectorSize.toLong() + (currentSector % entriesPerFatSector) * 4L
+                    if (fatOffset < 512L || fatOffset + 4L > fileLen) break
+                    raf.seek(fatOffset)
+                    raf.readFully(fatEntryBuf)
+                    currentSector = readLeUInt32(fatEntryBuf, 0)
+                }
+
+                when {
+                    hasWordDocument -> inferOfficeHintFromFileName(file.name, setOf("doc", "dot", "wps", "wpt")) ?: "doc"
+                    hasExcelWorkbook -> inferOfficeHintFromFileName(file.name, setOf("xls", "xlt", "et", "ett")) ?: "xls"
+                    hasPowerPoint -> inferOfficeHintFromFileName(file.name, setOf("ppt", "pot", "pps", "dps")) ?: "ppt"
+                    hasEncryptionInfo && hasEncryptedPackage -> {
+                        inferOfficeHintFromFileName(
+                            file.name,
+                            setOf("docx", "docm", "dotx", "xlsx", "xlsm", "xlsb", "xltx", "pptx", "pptm", "potx", "ppsx")
+                        ) ?: "docx"
+                    }
+                    else -> null
+                }
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /**
+     * Deep-structure detector that identifies a genuine Office document REGARDLESS of its current
+     * filename extension (e.g., a .docx/.xlsx/.pptx/.doc/.xls/.ppt/.odt/.ods/.odp/.rtf file whose
+     * extension was renamed to .zip/.7z/.rar/.tar/.001/.bin).
+     */
+    fun detectRealOfficeDocumentExtension(file: File): String? {
+        if (!file.exists() || !file.isFile || file.length() < 5L) return null
+
+        val header = ByteArray(8)
+        val bytesRead = try {
+            FileInputStream(file).use { it.read(header) }
+        } catch (_: Throwable) {
+            0
+        }
+        if (bytesRead < 4) return null
+
+        // 1. RTF document: {\rtf
+        if (bytesRead >= 5 && asciiAt(header, bytesRead, 0, "{\\rtf")) {
+            return "rtf"
+        }
+
+        // 2. OLE2 Compound Document (.doc/.xls/.ppt/.wps/.et/.dps & encrypted OOXML)
+        if (bytesRead >= 8 && bytesMatch(header, bytesRead, 0, 0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1)) {
+            return detectOle2OfficeDocumentExtension(file)
+        }
+
+        // 3. Standard ZIP container (PK\x03\x04) -> OOXML or OpenDocument
+        if (!bytesMatch(header, bytesRead, 0, 0x50, 0x4B, 0x03, 0x04)) {
+            return null
+        }
+
+        return try {
+            java.util.zip.ZipFile(file).use { zf ->
+                var hasContentTypes = false
+                var hasRels = false
+                var hasWordDoc = false
+                var hasWordDir = false
+                var hasWordVba = false
+                var hasXlWorkbook = false
+                var hasXlBinary = false
+                var hasXlDir = false
+                var hasXlVba = false
+                var hasPptPres = false
+                var hasPptDir = false
+                var hasPptVba = false
+                var mimetypeEntry: java.util.zip.ZipEntry? = null
+                var hasOdfContentXml = false
+                var hasOdfManifest = false
+
+                var scanned = 0
+                val entries = zf.entries()
+                while (entries.hasMoreElements() && scanned < 512) {
+                    val entry = entries.nextElement()
+                    val name = entry.name.replace('\\', '/').lowercase(Locale.ROOT)
+                    scanned++
+                    when {
+                        name == "[content_types].xml" -> hasContentTypes = true
+                        name == "_rels/.rels" -> hasRels = true
+                        name == "word/document.xml" -> {
+                            hasWordDoc = true
+                            hasWordDir = true
+                        }
+                        name == "word/vbaproject.bin" -> {
+                            hasWordVba = true
+                            hasWordDir = true
+                        }
+                        name.startsWith("word/") -> hasWordDir = true
+                        name == "xl/workbook.xml" -> {
+                            hasXlWorkbook = true
+                            hasXlDir = true
+                        }
+                        name == "xl/workbook.bin" -> {
+                            hasXlBinary = true
+                            hasXlDir = true
+                        }
+                        name == "xl/vbaproject.bin" -> {
+                            hasXlVba = true
+                            hasXlDir = true
+                        }
+                        name.startsWith("xl/") -> hasXlDir = true
+                        name == "ppt/presentation.xml" -> {
+                            hasPptPres = true
+                            hasPptDir = true
+                        }
+                        name == "ppt/vbaproject.bin" -> {
+                            hasPptVba = true
+                            hasPptDir = true
+                        }
+                        name.startsWith("ppt/") -> hasPptDir = true
+                        name == "mimetype" && !entry.isDirectory -> mimetypeEntry = entry
+                        name == "content.xml" -> hasOdfContentXml = true
+                        name == "meta-inf/manifest.xml" -> hasOdfManifest = true
+                    }
+                }
+
+                if (hasContentTypes) {
+                    when {
+                        hasWordDoc || (hasWordDir && hasRels) -> {
+                            if (hasWordVba) return "docm"
+                            return inferOfficeHintFromFileName(file.name, setOf("docx", "dotx")) ?: "docx"
+                        }
+                        hasXlBinary -> return "xlsb"
+                        hasXlWorkbook || (hasXlDir && hasRels) -> {
+                            if (hasXlVba) return "xlsm"
+                            return inferOfficeHintFromFileName(file.name, setOf("xlsx", "xltx")) ?: "xlsx"
+                        }
+                        hasPptPres || (hasPptDir && hasRels) -> {
+                            if (hasPptVba) return "pptm"
+                            return inferOfficeHintFromFileName(file.name, setOf("pptx", "potx", "ppsx")) ?: "pptx"
+                        }
+                    }
+                }
+
+                if (mimetypeEntry != null && mimetypeEntry.size in 1L..256L) {
+                    val mimeStr = try {
+                        zf.getInputStream(mimetypeEntry).use { ins ->
+                            val buf = ByteArray(128)
+                            val n = ins.read(buf)
+                            if (n > 0) String(buf, 0, n, Charsets.UTF_8).trim().lowercase(Locale.ROOT) else ""
+                        }
+                    } catch (_: Throwable) {
+                        ""
+                    }
+                    when {
+                        mimeStr.startsWith("application/vnd.oasis.opendocument.text") -> return "odt"
+                        mimeStr.startsWith("application/vnd.oasis.opendocument.spreadsheet") -> return "ods"
+                        mimeStr.startsWith("application/vnd.oasis.opendocument.presentation") -> return "odp"
+                    }
+                }
+                if (hasOdfContentXml && hasOdfManifest) {
+                    return inferOfficeHintFromFileName(file.name, setOf("odt", "ods", "odp")) ?: "odt"
+                }
+                null
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /**
+     * Distinguishes a genuine Office document (.docx/.xlsx/.pptx/.doc/.xls/.ppt/.wps/.odt/etc.)
+     * from a real compressed archive whose suffix was renamed to an Office extension.
+     * Returns the detected archive extension (e.g. "zip", "7z", "rar") if disguised, or null if genuine Office.
+     */
+    fun detectDisguisedArchiveInOfficeFile(file: File): String? {
+        if (!file.exists() || !file.isFile) return null
+        val extLower = file.extension.lowercase(Locale.ROOT)
+        if (extLower !in OFFICE_DOCUMENT_EXTS) return null
+
+        val header = ByteArray(16)
+        val bytesRead = try {
+            FileInputStream(file).use { it.read(header) }
+        } catch (_: Throwable) {
+            0
+        }
+        if (bytesRead < 4) return null
+
+        // Legacy OLE2 Office (.doc/.xls/.ppt/.wps/.et/.dps) and encrypted OOXML (.docx/.xlsx/.pptx)
+        if (bytesMatch(header, bytesRead, 0, 0xD0, 0xCF, 0x11, 0xE0)) {
+            return null
+        }
+
+        val magicExt = try {
+            FileInputStream(file).use { detectExtension(it) }?.lowercase(Locale.ROOT)
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+
+        if (!isDetectedArchiveExtension(magicExt)) {
+            return null
+        }
+
+        // Non-ZIP archive magic (7z, rar, gz, bz2, xz, zst, tar, cab, wim) cannot be a genuine Office file
+        if (magicExt != "zip") {
+            return magicExt
+        }
+
+        // ZIP magic (PK..): check split ZIP first
+        val splitInsp = try {
+            SplitArchiveBinaryInspector.inspectSingleFile(file)
+        } catch (_: Throwable) {
+            null
+        }
+        if (splitInsp?.format == SplitArchiveBinaryInspector.BinaryArchiveFormat.ZIP &&
+            splitInsp.verdict == SplitArchiveBinaryInspector.BinarySplitVerdict.TRUE_MULTI_VOLUME
+        ) {
+            return "zip"
+        }
+
+        // Inspect ZIP Central Directory entry names only (zero decompression)
+        return try {
+            java.util.zip.ZipFile(file).use { zf ->
+                var hasContentTypes = false
+                var hasOfficePayload = false
+                var hasOdfMimetype = false
+                var hasOdfContentXml = false
+                var hasOdfManifest = false
+                var scanned = 0
+                val entries = zf.entries()
+                while (entries.hasMoreElements() && scanned < 256) {
+                    val name = entries.nextElement().name.replace('\\', '/').lowercase(Locale.ROOT)
+                    scanned++
+                    if (name == "[content_types].xml") hasContentTypes = true
+                    if (name.startsWith("word/") || name.startsWith("xl/") || name.startsWith("ppt/") ||
+                        name.startsWith("docprops/") || name == "_rels/.rels"
+                    ) {
+                        hasOfficePayload = true
+                    }
+                    if (name == "mimetype") hasOdfMimetype = true
+                    if (name == "content.xml") hasOdfContentXml = true
+                    if (name == "meta-inf/manifest.xml") hasOdfManifest = true
+                    if ((hasContentTypes && hasOfficePayload) || (hasOdfMimetype && hasOdfContentXml) || (hasOdfContentXml && hasOdfManifest)) {
+                        return null
+                    }
+                }
+                if (scanned == 0) {
+                    null
+                } else if (hasContentTypes || hasOdfMimetype) {
+                    null
+                } else {
+                    "zip"
+                }
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     fun detectExtension(file: File): String? {
         if (!file.exists() || file.isDirectory) return null
+        val officeExt = try {
+            detectRealOfficeDocumentExtension(file)
+        } catch (_: Throwable) {
+            null
+        }
+        if (officeExt != null) return officeExt
         return try {
             FileInputStream(file).use { detectExtension(it) }
         } catch (_: Exception) {
@@ -297,11 +678,18 @@ object FileDetector {
         val e2 = detectedExt.lowercase(Locale.ROOT).trimStart('.')
         if (e1.isEmpty() || e2.isEmpty()) return false
         if (e1 == e2) return true
+        if (e2 in OFFICE_DOCUMENT_EXTS) {
+            return OFFICE_EQUIVALENT_FAMILIES.any { family -> e1 in family && e2 in family }
+        }
         return COMPATIBLE_EXT_GROUPS.any { group -> e1 in group && e2 in group }
     }
 
     private fun getCompatibleExtensionsFor(detectedExt: String): List<String> {
         val lower = detectedExt.lowercase(Locale.ROOT)
+        if (lower in OFFICE_DOCUMENT_EXTS) {
+            val family = OFFICE_EQUIVALENT_FAMILIES.firstOrNull { lower in it }
+            return family?.sortedByDescending { it.length } ?: listOf(lower)
+        }
         val group = COMPATIBLE_EXT_GROUPS.firstOrNull { lower in it }
         return group?.sortedByDescending { it.length } ?: listOf(lower)
     }
@@ -413,9 +801,28 @@ object FileDetector {
             }
         }
 
-        val realExt = detectedMagicExt?.lowercase(Locale.ROOT) ?: return null
         val currentExt = file.extension.lowercase(Locale.ROOT)
-        if (currentExt.isNotEmpty() && isExtensionEquivalent(currentExt, realExt)) return null
+        val disguisedArchiveInOffice = if (currentExt in OFFICE_DOCUMENT_EXTS) {
+            try {
+                detectDisguisedArchiveInOfficeFile(readableFileProvider(file))
+            } catch (_: Throwable) {
+                null
+            }
+        } else {
+            null
+        }
+
+        if (currentExt in OFFICE_DOCUMENT_EXTS &&
+            disguisedArchiveInOffice == null &&
+            detectedMagicExt?.lowercase(Locale.ROOT) == "zip"
+        ) {
+            return null
+        }
+
+        val realExt = (disguisedArchiveInOffice ?: detectedMagicExt)?.lowercase(Locale.ROOT) ?: return null
+        if (disguisedArchiveInOffice == null && currentExt.isNotEmpty() && isExtensionEquivalent(currentExt, realExt)) {
+            return null
+        }
 
         val compatExts = getCompatibleExtensionsFor(realExt)
         val segments = fileName.split('.')

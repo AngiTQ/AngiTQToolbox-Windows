@@ -66,6 +66,14 @@ private data class PendingPasteRequest(
     val conflicts: ConflictCheckResult
 )
 
+private data class FormatFixPrompt(
+    val file: File,
+    val detectedExt: String,
+    val suggestedName: String,
+    val isDisguisedArchiveInOffice: Boolean,
+    val isDisguisedOfficeInArchive: Boolean
+)
+
 private data class PendingExtractRequest(
     val archiveFile: File,
     val destDir: File,
@@ -150,6 +158,7 @@ fun FileManagerTab(
     var showBatchCompressDialog by remember { mutableStateOf(false) }
     var batchDecompressTargets by remember { mutableStateOf<List<File>?>(null) }
     var extractTargetFile by remember { mutableStateOf<File?>(null) }
+    var formatFixPrompt by remember { mutableStateOf<FormatFixPrompt?>(null) }
 
     // Desktop marquee box-selection & empty-space context menu states
     val density = LocalDensity.current
@@ -277,27 +286,6 @@ fun FileManagerTab(
         }
     }
 
-    // Handle external dropped files into File Manager
-    LaunchedEffect(droppedFiles) {
-        if (droppedFiles.isNotEmpty()) {
-            val first = droppedFiles.first()
-            if (droppedFiles.size == 1 && first.isDirectory) {
-                navigateTo(first)
-                onShowMessage("已定位到拖入目录: ${first.name}")
-            } else if (droppedFiles.size == 1 && DesktopHelpers.isApkFile(first)) {
-                onAnalyzeApk(first)
-            } else if (droppedFiles.size == 1 && ArchiveEngine.isArchiveOrSplitFile(first)) {
-                first.parentFile?.let { navigateTo(it) }
-                extractTargetFile = first
-            } else {
-                first.parentFile?.let { navigateTo(it) }
-                selectedPaths = droppedFiles.map { it.absolutePath }.toSet()
-                onShowMessage("已选中拖入的 ${droppedFiles.size} 个项目，可直接压缩/解压/批量处理")
-            }
-            onConsumeDrop()
-        }
-    }
-
     val selectedFiles = remember(files, selectedPaths) {
         files.filter { it.absolutePath in selectedPaths }
     }
@@ -327,25 +315,109 @@ fun FileManagerTab(
                 imageViewerState = imgs to idx
             }
             DesktopHelpers.isVideoFile(file) || DesktopHelpers.isAudioFile(file) -> {
-                // User Choice #3: Open videos/audio with native Windows system player!
-                if (!DesktopHelpers.openWithSystemDefault(file)) {
-                    onShowMessage("无法调用系统默认播放器打开: ${file.name}")
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) { DesktopHelpers.openWithSystemDefault(file) }
+                    if (!ok) {
+                        onShowMessage("无法调用系统默认播放器打开: ${file.name}")
+                    }
                 }
             }
             DesktopHelpers.isApkFile(file) -> {
                 onAnalyzeApk(file)
             }
+            DesktopHelpers.isWindowsLaunchableInstallerOrApp(file) -> {
+                // Launch Windows .exe/.msi/.lnk installers & apps natively via Win32 ShellExecuteExW (UAC-aware),
+                // NEVER falling back to the Text/Hex viewer on double-click.
+                scope.launch {
+                    val status = withContext(Dispatchers.IO) { DesktopHelpers.launchWindowsExecutableStatus(file) }
+                    if (status == 0) {
+                        onShowMessage("无法启动程序: ${file.name}（如需查看二进制内容请右键选择十六进制查看）")
+                    }
+                }
+            }
+            DesktopHelpers.isOfficeDocumentFile(file) -> {
+                // Bidirectional Office <-> Archive guard (Direction 1: Archive disguised as Office suffix)
+                scope.launch {
+                    val disguisedArchiveExt = withContext(Dispatchers.IO) {
+                        runCatching { FileDetector.detectDisguisedArchiveInOfficeFile(file) }.getOrNull()
+                    }
+                    if (disguisedArchiveExt != null) {
+                        val suggested = withContext(Dispatchers.IO) {
+                            runCatching {
+                                FileDetector.resolveCorrectedFileName(file, disguisedArchiveExt)
+                            }.getOrNull() ?: "${file.nameWithoutExtension}.$disguisedArchiveExt"
+                        }
+                        formatFixPrompt = FormatFixPrompt(
+                            file = file,
+                            detectedExt = disguisedArchiveExt,
+                            suggestedName = suggested,
+                            isDisguisedArchiveInOffice = true,
+                            isDisguisedOfficeInArchive = false
+                        )
+                    } else {
+                        val ok = withContext(Dispatchers.IO) { DesktopHelpers.openWithSystemDefault(file) }
+                        if (!ok) {
+                            onShowMessage("无法调用系统默认办公软件打开: ${file.name}")
+                        }
+                    }
+                }
+            }
             ArchiveEngine.isArchiveOrSplitFile(file) -> {
-                extractTargetFile = file
+                // Bidirectional Office <-> Archive guard (Direction 2: Office document disguised as Archive suffix)
+                scope.launch {
+                    val realOfficeExt = withContext(Dispatchers.IO) {
+                        runCatching { FileDetector.detectRealOfficeDocumentExtension(file) }.getOrNull()
+                    }
+                    if (realOfficeExt != null) {
+                        val suggested = withContext(Dispatchers.IO) {
+                            runCatching {
+                                FileDetector.resolveCorrectedFileName(file, realOfficeExt)
+                            }.getOrNull() ?: "${file.nameWithoutExtension}.$realOfficeExt"
+                        }
+                        formatFixPrompt = FormatFixPrompt(
+                            file = file,
+                            detectedExt = realOfficeExt,
+                            suggestedName = suggested,
+                            isDisguisedArchiveInOffice = false,
+                            isDisguisedOfficeInArchive = true
+                        )
+                    } else {
+                        extractTargetFile = file
+                    }
+                }
             }
             DesktopHelpers.isTextFile(file) -> {
                 largeViewerFile = file
             }
             else -> {
-                if (!DesktopHelpers.openWithSystemDefault(file)) {
-                    largeViewerFile = file
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) { DesktopHelpers.openWithSystemDefault(file) }
+                    if (!ok) {
+                        largeViewerFile = file
+                    }
                 }
             }
+        }
+    }
+
+    // Handle external dropped files into File Manager
+    LaunchedEffect(droppedFiles) {
+        if (droppedFiles.isNotEmpty()) {
+            val first = droppedFiles.first()
+            if (droppedFiles.size == 1 && first.isDirectory) {
+                navigateTo(first)
+                onShowMessage("已定位到拖入目录: ${first.name}")
+            } else if (droppedFiles.size == 1 && DesktopHelpers.isApkFile(first)) {
+                onAnalyzeApk(first)
+            } else if (droppedFiles.size == 1 && (ArchiveEngine.isArchiveOrSplitFile(first) || DesktopHelpers.isOfficeDocumentFile(first))) {
+                first.parentFile?.let { navigateTo(it) }
+                openFileItem(first)
+            } else {
+                first.parentFile?.let { navigateTo(it) }
+                selectedPaths = droppedFiles.map { it.absolutePath }.toSet()
+                onShowMessage("已选中拖入的 ${droppedFiles.size} 个项目，可直接压缩/解压/批量处理")
+            }
+            onConsumeDrop()
         }
     }
 
@@ -1557,6 +1629,112 @@ fun FileManagerTab(
         )
     }
 
+    formatFixPrompt?.let { prompt ->
+        val detectedUpper = prompt.detectedExt.uppercase(Locale.ROOT)
+        val titleText = if (prompt.isDisguisedOfficeInArchive) {
+            "检测到 Office 文档被改为了压缩包后缀"
+        } else {
+            "检测到压缩包伪装为 Office 后缀"
+        }
+        val detectedDesc = if (prompt.isDisguisedOfficeInArchive) {
+            ".$detectedUpper（${FileDetector.getOfficeDocumentDisplayLabel(prompt.detectedExt)}）"
+        } else {
+            ".$detectedUpper 压缩包"
+        }
+        val bodyText = if (prompt.isDisguisedOfficeInArchive) {
+            "经文件头与内部结构深度校验，当前文件「${prompt.file.name}」实际是 $detectedDesc，而非普通压缩包。\n\n建议将后缀修正为「${prompt.suggestedName}」，或直接按 Office 文档临时打开查看（不修改原文件）。"
+        } else {
+            "经二进制魔数与 ZIP 中央目录结构校验，当前文件「${prompt.file.name}」实际是一个 $detectedDesc，并非真正的 Office 文档。\n\n建议将后缀修正为「${prompt.suggestedName}」，或直接按压缩包打开解压。"
+        }
+        BouncyGlassDialog(onDismissRequest = { formatFixPrompt = null }, width = 490.dp) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(
+                    imageVector = if (prompt.isDisguisedOfficeInArchive) Icons.Default.Description else Icons.Default.AutoFixHigh,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text(titleText, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = bodyText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                lineHeight = 20.sp
+            )
+            Spacer(Modifier.height(16.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = { formatFixPrompt = null }) {
+                    Text("取消")
+                }
+                if (prompt.isDisguisedOfficeInArchive) {
+                    OutlinedButton(onClick = {
+                        val targetFile = prompt.file
+                        val realExt = prompt.detectedExt
+                        formatFixPrompt = null
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                DesktopHelpers.openOfficeDocumentWithRealExtension(targetFile, realExt)
+                            }
+                            if (!ok) {
+                                onShowMessage("无法调用系统默认办公软件打开: ${targetFile.name}")
+                            }
+                        }
+                    }) {
+                        Text("按文档打开")
+                    }
+                } else {
+                    OutlinedButton(onClick = {
+                        val targetFile = prompt.file
+                        formatFixPrompt = null
+                        extractTargetFile = targetFile
+                    }) {
+                        Text("直接解压")
+                    }
+                }
+                Button(onClick = {
+                    val src = prompt.file
+                    val parent = src.parentFile
+                    val desiredName = prompt.suggestedName
+                    formatFixPrompt = null
+                    if (parent != null) {
+                        scope.launch {
+                            val renamedFile = withContext(Dispatchers.IO) {
+                                var dst = File(parent, desiredName)
+                                if (dst.exists() && dst.absolutePath != src.absolutePath) {
+                                    val base = desiredName.substringBeforeLast('.', desiredName)
+                                    val extPart = desiredName.substringAfterLast('.', "")
+                                    var n = 1
+                                    while (dst.exists() && n < 1000) {
+                                        val nextName = if (extPart.isNotEmpty()) "$base ($n).$extPart" else "$base ($n)"
+                                        dst = File(parent, nextName)
+                                        n++
+                                    }
+                                }
+                                if (src.renameTo(dst)) dst else null
+                            }
+                            if (renamedFile != null) {
+                                DesktopUndoManager.push(UndoRecord.Rename(src.absolutePath, renamedFile.absolutePath))
+                                markRecentlyViewed(renamedFile.absolutePath, autoScroll = true)
+                                selectedPaths = setOf(renamedFile.absolutePath)
+                                refreshNonce++
+                                onShowMessage("已修正后缀为: ${renamedFile.name}")
+                            } else {
+                                onShowMessage("修正后缀失败（文件可能正被其他程序占用）")
+                            }
+                        }
+                    }
+                }) {
+                    Text("确认修正")
+                }
+            }
+        }
+    }
+
     imageViewerState?.let { (imgs, idx) ->
         ImageViewerDialog(
             images = imgs,
@@ -2213,8 +2391,8 @@ private fun FileItemContainer(
             LiquidGlassMenuDivider()
             if (!isMulti) {
                 LiquidGlassContextMenuItem(
-                    text = "打开",
-                    icon = Icons.Default.OpenInNew,
+                    text = if (DesktopHelpers.isWindowsLaunchableInstallerOrApp(file)) "运行 / 安装程序" else "打开",
+                    icon = if (DesktopHelpers.isWindowsLaunchableInstallerOrApp(file)) Icons.Default.PlayArrow else Icons.Default.OpenInNew,
                     shortcut = "Enter",
                     tint = MaterialTheme.colorScheme.primary,
                     onClick = { menuExpanded = false; onDoubleClick() }

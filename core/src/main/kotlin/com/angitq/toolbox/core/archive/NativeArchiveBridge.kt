@@ -201,4 +201,13 @@ object NativeArchiveBridge {
         filePath: String,
         maxSize: Int
     ): IntArray?
+
+    /**
+     * Launches a file or installer via Windows ShellExecuteExW (supports .exe/.msi UAC elevation & Unicode paths).
+     * Returns 1 on success, 2 if cancelled by user (e.g. UAC dismissed), 0 on failure.
+     */
+    external fun shellExecuteOpenNative(
+        filePath: String,
+        workingDir: String?
+    ): Int
 }

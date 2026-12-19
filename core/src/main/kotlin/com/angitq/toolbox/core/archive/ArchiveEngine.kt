@@ -84,11 +84,10 @@ object ArchiveEngine {
      */
     val NON_ARCHIVE_CONTAINER_EXTS = setOf(
         "apk", "apks", "xapk", "apkm",
-        "exe", "lnk", "ico",
-        "docx", "docm", "dotx",
-        "xlsx", "xlsm", "xltx",
-        "pptx", "pptm", "potx", "ppsx",
-        "odt", "ods", "odp"
+        "exe", "msi", "lnk", "ico", "bat", "cmd", "com", "scr",
+        "doc", "docx", "docm", "dot", "dotx", "wps", "wpt", "rtf", "odt",
+        "xls", "xlsx", "xlsm", "xlsb", "xlt", "xltx", "et", "ett", "ods",
+        "ppt", "pptx", "pptm", "pot", "potx", "pps", "ppsx", "dps", "odp"
     )
 
     /**

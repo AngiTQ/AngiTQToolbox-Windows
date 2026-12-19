@@ -97,7 +97,7 @@ fun MagicFixTab(
                 Column(Modifier.weight(1f)) {
                     Text("二进制魔数识别 & 乱码/伪装后缀一键修复", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     Text(
-                        "同步 Android FileDetector 与 SplitArchiveBinaryCorrector 引擎，支持伪装压缩包、乱码分卷、无后缀媒体文件智能还原",
+                        "同步 Android FileDetector 与 SplitArchiveBinaryCorrector 引擎，支持 Office 与压缩包双向伪装智能识别、乱码分卷、无后缀媒体文件一键还原",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

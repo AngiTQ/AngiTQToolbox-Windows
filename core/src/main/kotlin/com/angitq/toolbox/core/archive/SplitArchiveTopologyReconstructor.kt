@@ -217,7 +217,12 @@ internal object SplitArchiveTopologyReconstructor {
                 continue
             }
 
-            val targetExt = insp.format.canonicalStandaloneExt() ?: continue
+            val disguisedOfficeExt = if (insp.format == BinaryArchiveFormat.ZIP) {
+                try { FileDetector.detectRealOfficeDocumentExtension(ctx.readable(file)) } catch (_: Throwable) { null }
+            } else {
+                null
+            }
+            val targetExt = disguisedOfficeExt ?: insp.format.canonicalStandaloneExt() ?: continue
             val stem = SplitArchiveBinaryCorrector.extractCleanArchiveStem(fileName, stripArbitraryExt = true)
             if (stem.isEmpty()) continue
             val candidate = "$stem.$targetExt"
