@@ -26,6 +26,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -820,12 +821,24 @@ fun ExtractArchiveDialog(
                 LazyColumn(state = entriesListState, modifier = Modifier.fillMaxWidth().padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 16.dp)) {
                     items(entries.take(500)) { e ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                if (e.isDirectory) Icons.Default.Folder else Icons.Default.InsertDriveFile,
-                                null,
-                                modifier = Modifier.size(15.dp),
-                                tint = if (e.isDirectory) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            when {
+                                e.isDirectory -> ModernFolderIcon(
+                                    folderName = e.name.trimEnd('/'),
+                                    size = 18.dp,
+                                    showCategoryBadge = false
+                                )
+                                resolveDocumentFileIconType(e.name) != null -> ModernDocumentFileIcon(
+                                    extensionOrName = e.name,
+                                    size = 18.dp,
+                                    showFormatBadge = false
+                                )
+                                else -> Icon(
+                                    Icons.Default.InsertDriveFile,
+                                    null,
+                                    modifier = Modifier.size(15.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                             Spacer(Modifier.width(6.dp))
                             Text(e.name, fontSize = 12.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (!e.isDirectory) {
@@ -1336,7 +1349,11 @@ fun LargeFileViewerDialog(
 
     BouncyGlassDialog(onDismissRequest = onDismiss, width = 820.dp, maxHeight = 760.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Description, null, tint = MaterialTheme.colorScheme.primary)
+            if (resolveDocumentFileIconType(file.name) != null) {
+                ModernDocumentFileIcon(extensionOrName = file.name, size = 30.dp)
+            } else {
+                Icon(Icons.Default.Description, null, tint = MaterialTheme.colorScheme.primary)
+            }
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(file.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1531,7 +1548,12 @@ fun RecentFilesDialog(
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.InsertDriveFile, null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                        when {
+                            f.isDirectory -> ModernFolderIcon(folder = f, folderName = f.name, size = 26.dp)
+                            ArchiveEngine.isArchiveOrSplitFile(f) -> ArchiveTypeFileIcon(file = f, modifier = Modifier.size(28.dp), iconSize = 16.dp)
+                            resolveDocumentFileIconType(f.name) != null -> ModernDocumentFileIcon(extensionOrName = f.name, size = 28.dp)
+                            else -> Icon(Icons.Default.InsertDriveFile, null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                        }
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(f.name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1670,7 +1692,7 @@ fun SettingsAboutDialog(
                         else -> arch.uppercase()
                     }
                 }
-                Text("v2.0.7 ($runtimeArchLabel) · 同步 Android v1.12.5 内核与视觉", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("v2.0.8 ($runtimeArchLabel) · 同步 Android v1.12.5 内核与视觉", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, "关闭") }
         }
@@ -1765,6 +1787,32 @@ fun SettingsAboutDialog(
                     Text("• ↑ / ↓ / PageUp / PageDown / Home / End：键盘上下浏览列表并自动跟随滚动，Enter 打开选中项", fontSize = 12.sp)
                     Text("• 全局拖拽：直接从 Windows 资源管理器拖入文件/文件夹即可操作", fontSize = 12.sp)
                 }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+            // 开发者信息与声明（与 Android 版保持一致）
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = "开发者：AngiTQ",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
+                )
+                Text(
+                    text = "声明：该应用为个人开发仅学习交流使用，不可用于商业用途。",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.88f),
+                    textAlign = TextAlign.Center,
+                    lineHeight = 17.sp,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
             }
         }
             LiquidVerticalScrollbar(settingsScroll)

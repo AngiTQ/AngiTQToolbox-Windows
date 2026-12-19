@@ -16,7 +16,7 @@ on:
           - arm64
           - x64
       release_tag:
-        description: 'Optional existing tag (e.g. v2.0.6) to attach release assets to'
+        description: 'Optional existing tag (e.g. v2.0.8) to attach release assets to'
         required: false
         default: ''
         type: string
@@ -347,14 +347,18 @@ jobs:
 
             ### 下载版本说明
             - **Windows ARM64 原生版（骁龙 Snapdragon X / Surface Pro X / Windows 11 ARM64）**：
-              - 安装版：`AngiTQToolbox-2.0.6-arm64.exe`
+              - 安装版：`AngiTQToolbox-2.0.8-arm64.exe`
               - 绿色便携版：`AngiTQToolbox-Windows-arm64-Portable.zip`
               - 全链路原生 ARM64 编译：**ARM64 JDK 21 运行时 + Compose Skiko Windows ARM64 原生渲染 + ARM64/NEON 硬件加速 `unrar-jni.dll`（7-Zip 26.06 / bit7z 4.1.0 / UnRAR 7.30 Final / Win32 图标提取）+ 原生静态 ARM64 FFmpeg (`ffmpeg.exe` / `ffprobe.exe`)**，零转译原生全速运行。
             - **Windows x64 原生版（传统 Intel / AMD 64 位电脑）**：
-              - 安装版：`AngiTQToolbox-2.0.6.exe`
+              - 安装版：`AngiTQToolbox-2.0.8.exe`
               - 绿色便携版：`AngiTQToolbox-Windows-x64-Portable.zip`
 
-            ### v2.0.6 更新重点
+            ### v2.0.8 更新重点
+            - **同步 Android 端全新鲜艳立体文档与 Office 系列专属图标**：为 `.pdf`、`.txt` 及 Office 全系列文件（Word `doc/docx/wps/rtf/odt`、Excel `xls/xlsx/et/ods`、PowerPoint `ppt/pptx/dps/odp`）新增同系鲜艳通透明亮风格的多层立体图标，覆盖文件管理（网格/列表）、文件选择器、最近文件、批量压缩列表、文档查看器及压缩包内容预览。
+            - **界面文案精简与信息完善**：移除窗口标题中「全功能液态玻璃同步版」字样，并在设置与关于页底部新增与 Android 端一致的开发者信息与使用声明。
+
+            ### 历史版本亮点（v2.0.6 ~ v2.0.7）
             - **全面修复超 100MB 大文件压缩卡在 96% 的问题（全格式生效）**：
               - 重构底层 `bit7z-jni.cpp` 进度融合算法，修正 7-Zip `fileCallback` 在刚打开大文件时将进度误锁死在 96% 的缺陷；全格式（7Z / ZIP / TAR / GZ / BZ2 / XZ / WIM）均改为基于真实字节流平滑实时递增，大文件同步展示已处理体积（如 `[128.4 MB / 256.0 MB]`），同时优化 Zip4j 备用引擎实时进度监听。
             - **完整同步 Android 端「批量压缩」与「批量解压」体验**：

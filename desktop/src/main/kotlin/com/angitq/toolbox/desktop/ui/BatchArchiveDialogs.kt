@@ -286,12 +286,29 @@ fun BatchCompressTab(
                                         modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(
-                                            if (item.isDirectory) Icons.Default.Folder else Icons.Default.InsertDriveFile,
-                                            null,
-                                            tint = if (item.isDirectory) Color(0xFFF59E0B) else MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                                        when {
+                                            item.isDirectory -> Icon(
+                                                Icons.Default.Folder,
+                                                null,
+                                                tint = Color(0xFFF59E0B),
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                            ArchiveEngine.isArchiveOrSplitFile(item) -> ArchiveTypeFileIcon(
+                                                file = item,
+                                                modifier = Modifier.size(26.dp),
+                                                iconSize = 15.dp
+                                            )
+                                            resolveDocumentFileIconType(item.name) != null -> ModernDocumentFileIcon(
+                                                extensionOrName = item.name,
+                                                size = 26.dp
+                                            )
+                                            else -> Icon(
+                                                Icons.Default.InsertDriveFile,
+                                                null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                         Spacer(Modifier.width(10.dp))
                                         Column(Modifier.weight(1f)) {
                                             Text(item.name, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)

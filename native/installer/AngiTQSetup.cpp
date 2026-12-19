@@ -42,7 +42,7 @@ namespace fs = std::filesystem;
 using namespace angitq_setup;
 
 static constexpr const wchar_t* kAppDisplayName = L"AngiTQ工具箱";
-static constexpr const wchar_t* kAppVersion     = L"2.0.7";
+static constexpr const wchar_t* kAppVersion     = L"2.0.8";
 static constexpr const wchar_t* kAppExeName     = L"AngiTQToolbox.exe";
 static constexpr const wchar_t* kUninstallKey   = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\AngiTQToolbox";
 static constexpr const wchar_t* kWndClassName   = L"AngiTQToolboxLiquidGlassSetupWnd";
@@ -2137,7 +2137,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int nCmdShow) {
 
     std::wstring winTitle = (app.mode == AppMode::Uninstall)
         ? L"卸载 AngiTQ工具箱"
-        : L"AngiTQ工具箱 v2.0.7 安装向导";
+        : L"AngiTQ工具箱 v2.0.8 安装向导";
 
     HWND hwnd = CreateWindowExW(
         WS_EX_APPWINDOW,

@@ -1570,6 +1570,7 @@ private fun PickerItemIcon(file: File, isArchive: Boolean, size: androidx.compos
     when {
         file.isDirectory -> ModernFolderIcon(folder = file, folderName = file.name, size = size)
         isArchive -> ArchiveTypeFileIcon(file = file, modifier = Modifier.size(size), iconSize = (size.value * 0.56f).dp)
+        resolveDocumentFileIconType(file.name) != null -> ModernDocumentFileIcon(extensionOrName = file.name, size = size)
         else -> {
             val (icon, tint) = when {
                 DesktopHelpers.isApkFile(file) -> Icons.Default.Android to Color(0xFF10B981)

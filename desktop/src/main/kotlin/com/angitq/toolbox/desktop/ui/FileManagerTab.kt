@@ -1918,6 +1918,7 @@ private fun FileItemContainer(
                             when {
                                 file.isDirectory -> ModernFolderIcon(folder = file, folderName = file.name, size = 50.dp)
                                 isArchive -> ArchiveTypeFileIcon(file = file, modifier = Modifier.size(54.dp), iconSize = 30.dp)
+                                resolveDocumentFileIconType(file.name) != null -> ModernDocumentFileIcon(extensionOrName = file.name, size = 50.dp)
                                 thumb != null -> Box(
                                     modifier = Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)),
                                     contentAlignment = Alignment.Center
@@ -2025,6 +2026,7 @@ private fun FileItemContainer(
                         when {
                             file.isDirectory -> ModernFolderIcon(folder = file, folderName = file.name, size = 34.dp)
                             isArchive -> ArchiveTypeFileIcon(file = file, modifier = Modifier.size(36.dp), iconSize = 20.dp)
+                            resolveDocumentFileIconType(file.name) != null -> ModernDocumentFileIcon(extensionOrName = file.name, size = 36.dp)
                             thumb != null -> Box(
                                 modifier = Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)),
                                 contentAlignment = Alignment.Center
@@ -2267,6 +2269,10 @@ private fun FileTypeGlyph(
     isAudio: Boolean,
     size: androidx.compose.ui.unit.Dp
 ) {
+    if (!file.isDirectory && !isArchive && resolveDocumentFileIconType(file.name) != null) {
+        ModernDocumentFileIcon(extensionOrName = file.name, size = size)
+        return
+    }
     val (icon, tint) = when {
         isArchive -> Icons.Default.FolderZip to Color(0xFF4F46E5)
         DesktopHelpers.isApkFile(file) -> Icons.Default.Android to Color(0xFF10B981)
