@@ -1703,7 +1703,7 @@ fun SettingsAboutDialog(
                         else -> arch.uppercase()
                     }
                 }
-                Text("v2.0.8 ($runtimeArchLabel) · 同步 Android v1.12.5 内核与视觉", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("v2.0.9 ($runtimeArchLabel) · 同步 Android v1.12.6 内核与视觉", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, "关闭") }
         }

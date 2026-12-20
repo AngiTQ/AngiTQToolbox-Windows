@@ -162,6 +162,32 @@ object NativeArchiveBridge {
         codePage: Int
     ): ArrayList<ArchivePreviewEntry>
 
+    external fun verifyArchivePasswordMultiVolumeNative(
+        libPath: String,
+        partPaths: Array<String>,
+        password: String,
+        formatName: String,
+        codePage: Int
+    ): Int
+
+    external fun decompressMultiVolumeNativeWithCodePage(
+        libPath: String,
+        partPaths: Array<String>,
+        destDir: String,
+        password: String,
+        formatName: String,
+        codePage: Int,
+        onProgress: ((Float, String) -> Unit)?
+    ): Boolean
+
+    external fun listArchiveEntriesMultiVolumeNativeWithCodePage(
+        libPath: String,
+        partPaths: Array<String>,
+        password: String,
+        formatName: String,
+        codePage: Int
+    ): ArrayList<ArchivePreviewEntry>
+
     external fun is7zEncryptedNative(
         libPath: String,
         archivePath: String,

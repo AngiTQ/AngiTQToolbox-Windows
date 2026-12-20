@@ -148,6 +148,87 @@ object ArchiveEngine {
     /**
      * Detects password-related extraction errors across 7-Zip / bit7z / Zip4j / UnRAR engines.
      */
+    const val PASSWORD_CHECK_OK = 0
+    const val PASSWORD_CHECK_WRONG = 1
+    const val PASSWORD_CHECK_NEED = 2
+    const val PASSWORD_CHECK_UNKNOWN = -1
+
+    /**
+     * Sub-second zero-merge password pre-check for single or multi-volume 7z/ZIP archives.
+     * Catches wrong/missing password at 0% progress without copying 15GB+ split volumes.
+     */
+    fun verifyArchivePasswordFast(
+        parts: List<File>,
+        password: String,
+        format: String,
+        codePage: Int = 0
+    ): Int {
+        if (!NativeArchiveBridge.isNativeLoaded || parts.isEmpty()) return PASSWORD_CHECK_UNKNOWN
+        return try {
+            NativeArchiveBridge.verifyArchivePasswordMultiVolumeNative(
+                libPath = NativeArchiveBridge.loadedLibraryPath,
+                partPaths = parts.map { it.absolutePath }.toTypedArray(),
+                password = password,
+                formatName = format,
+                codePage = codePage
+            )
+        } catch (_: Throwable) {
+            PASSWORD_CHECK_UNKNOWN
+        }
+    }
+
+    /**
+     * Returns true when multi-part ZIP files are raw byte-slices (e.g. `.zip.001/.zip.002/...`
+     * starting with `PK\x03\x04` rather than PKWare `.z01/.zip` split marker `PK\x07\x08`),
+     * so they can be streamed directly via 64-bit MultiVolumeIStream without merging.
+     */
+    fun isRawByteSliceZip(parts: List<File>): Boolean {
+        if (parts.size <= 1) return false
+        val first = parts.first()
+        if (!first.exists() || first.length() < 4L) return false
+        val hasPkwarePartName = parts.any {
+            val lower = SplitArchiveNameUtils.normalizeArchiveFileName(it.name).lowercase(Locale.ROOT)
+            Regex("\\.z\\d{2,}$").containsMatchIn(lower)
+        }
+        if (hasPkwarePartName) return false
+        val header = ByteArray(4)
+        val read = runCatching {
+            first.inputStream().use { it.read(header) }
+        }.getOrDefault(0)
+        if (read < 4) return false
+        return header[0] == 0x50.toByte() &&
+            header[1] == 0x4B.toByte() &&
+            header[2] == 0x03.toByte() &&
+            header[3] == 0x04.toByte()
+    }
+
+    private fun extractMultiVolumeStreamNatively(
+        parts: List<File>,
+        destDir: File,
+        password: String,
+        format: String,
+        codePage: Int,
+        onProgress: ((Float, String) -> Unit)?
+    ) {
+        onProgress?.invoke(0.005f, "正在极速校验分卷密码...")
+        when (verifyArchivePasswordFast(parts, password, format, codePage)) {
+            PASSWORD_CHECK_WRONG -> throw IllegalStateException("密码错误")
+            PASSWORD_CHECK_NEED -> throw IllegalStateException("需要密码")
+        }
+        val ok = NativeArchiveBridge.decompressMultiVolumeNativeWithCodePage(
+            libPath = NativeArchiveBridge.loadedLibraryPath,
+            partPaths = parts.map { it.absolutePath }.toTypedArray(),
+            destDir = destDir.absolutePath,
+            password = password,
+            formatName = format,
+            codePage = codePage,
+            onProgress = onProgress
+        )
+        if (!ok) {
+            throw IllegalStateException("原生零拷贝分卷解压失败")
+        }
+    }
+
     fun isPasswordRelatedError(err: Throwable?): Boolean {
         if (err == null) return false
         var cur: Throwable? = err
@@ -995,6 +1076,28 @@ object ArchiveEngine {
         // 3. Multi-part ZIP or 7z/other split archive:
         if (isMultiPart) {
             val isZipFamily = detectedFormat == "zip"
+            val canStreamMultiVolume = NativeArchiveBridge.isNativeLoaded && (
+                detectedFormat == "7z" ||
+                    (isZipFamily && isRawByteSliceZip(parts))
+            )
+            if (canStreamMultiVolume) {
+                try {
+                    extractMultiVolumeStreamNatively(
+                        parts = parts,
+                        destDir = destDir,
+                        password = password,
+                        format = detectedFormat,
+                        codePage = codePage,
+                        onProgress = onProgress
+                    )
+                    return
+                } catch (e: Throwable) {
+                    if (e is kotlinx.coroutines.CancellationException || isPasswordRelatedError(e)) {
+                        throw e
+                    }
+                    // Non-password streaming fallback to legacy merge path below
+                }
+            }
             val tempMerged = File(destDir, ".angitq_merge_${System.currentTimeMillis()}.${if (isZipFamily) "zip" else detectedFormat}")
             try {
                 val offsets = mergeFiles(parts, tempMerged) { p, msg ->
@@ -1186,6 +1289,12 @@ object ArchiveEngine {
             return
         }
         if (NativeArchiveBridge.isNativeLoaded) {
+            if (format == "7z") {
+                when (verifyArchivePasswordFast(listOf(file), password, "7z", codePage)) {
+                    PASSWORD_CHECK_WRONG -> throw IllegalStateException("密码错误")
+                    PASSWORD_CHECK_NEED -> throw IllegalStateException("需要密码")
+                }
+            }
             val ok = NativeArchiveBridge.decompressNativeWithCodePage(
                 libPath = NativeArchiveBridge.loadedLibraryPath,
                 archivePath = file.absolutePath,
@@ -1729,6 +1838,18 @@ object ArchiveEngine {
             }
         }
         if (NativeArchiveBridge.isNativeLoaded) {
+            if (parts.size > 1 && (fmt == "7z" || (fmt == "zip" && isRawByteSliceZip(parts)))) {
+                val mvEntries = runCatching {
+                    NativeArchiveBridge.listArchiveEntriesMultiVolumeNativeWithCodePage(
+                        NativeArchiveBridge.loadedLibraryPath,
+                        parts.map { it.absolutePath }.toTypedArray(),
+                        password,
+                        fmt,
+                        codePage
+                    )
+                }.getOrNull()
+                if (!mvEntries.isNullOrEmpty()) return mvEntries
+            }
             return NativeArchiveBridge.listArchiveEntriesNativeWithCodePage(
                 NativeArchiveBridge.loadedLibraryPath, first.absolutePath, password, fmt, codePage
             )

@@ -1269,4 +1269,33 @@ class CoreEnginesTest {
         assertEquals("secret.xlsx", fixes[encOoxmlAsZip.absolutePath])
         assertEquals("note.rtf", fixes[rtfAsZip.absolutePath])
     }
+
+    @Test
+    fun testRawByteSliceZipDetectionAndPasswordErrorHelpers() {
+        val dir = java.nio.file.Files.createTempDirectory("angitq-mv-stream-test-").toFile()
+        try {
+            val raw1 = File(dir, "huge.zip.001").apply {
+                writeBytes(byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00))
+            }
+            val raw2 = File(dir, "huge.zip.002").apply {
+                writeBytes(byteArrayOf(0x01, 0x02, 0x03, 0x04))
+            }
+            assertTrue(ArchiveEngine.isRawByteSliceZip(listOf(raw1, raw2)))
+            assertFalse(ArchiveEngine.isRawByteSliceZip(listOf(raw1)))
+
+            val pk1 = File(dir, "classic.z01").apply {
+                writeBytes(byteArrayOf(0x50, 0x4B, 0x07, 0x08, 0x50, 0x4B, 0x03, 0x04))
+            }
+            val pk2 = File(dir, "classic.zip").apply {
+                writeBytes(byteArrayOf(0x50, 0x4B, 0x05, 0x06))
+            }
+            assertFalse(ArchiveEngine.isRawByteSliceZip(listOf(pk1, pk2)))
+
+            assertTrue(ArchiveEngine.isPasswordRelatedError(IllegalStateException("密码错误")))
+            assertTrue(ArchiveEngine.isPasswordRelatedError(IllegalStateException("需要密码")))
+            assertFalse(ArchiveEngine.isPasswordRelatedError(IllegalStateException("磁盘空间不足")))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

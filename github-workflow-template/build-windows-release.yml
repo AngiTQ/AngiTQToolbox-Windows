@@ -16,7 +16,7 @@ on:
           - arm64
           - x64
       release_tag:
-        description: 'Optional existing tag (e.g. v2.0.8) to attach release assets to'
+        description: 'Optional existing tag (e.g. v2.0.9) to attach release assets to'
         required: false
         default: ''
         type: string
@@ -343,37 +343,23 @@ jobs:
           tag_name: ${{ inputs.release_tag || github.ref_name }}
           name: "AngiTQ工具箱 Windows 桌面版 ${{ inputs.release_tag || github.ref_name }}"
           body: |
-            ## AngiTQ工具箱 Windows 桌面版 ${{ inputs.release_tag || github.ref_name }} — 交互体验全面修复与升级（原生支持 Windows x64 与 Windows ARM64）
+            ## AngiTQ工具箱 Windows 桌面版 ${{ inputs.release_tag || github.ref_name }} — 大体积多分卷零拷贝直读与秒级密码校验（原生支持 Windows x64 与 Windows ARM64）
 
             ### 下载版本说明
             - **Windows ARM64 原生版（骁龙 Snapdragon X / Surface Pro X / Windows 11 ARM64）**：
-              - 安装版：`AngiTQToolbox-2.0.8-arm64.exe`
+              - 安装版：`AngiTQToolbox-2.0.9-arm64.exe`
               - 绿色便携版：`AngiTQToolbox-Windows-arm64-Portable.zip`
               - 全链路原生 ARM64 编译：**ARM64 JDK 21 运行时 + Compose Skiko Windows ARM64 原生渲染 + ARM64/NEON 硬件加速 `unrar-jni.dll`（7-Zip 26.06 / bit7z 4.1.0 / UnRAR 7.30 Final / Win32 图标提取）+ 原生静态 ARM64 FFmpeg (`ffmpeg.exe` / `ffprobe.exe`)**，零转译原生全速运行。
             - **Windows x64 原生版（传统 Intel / AMD 64 位电脑）**：
-              - 安装版：`AngiTQToolbox-2.0.8.exe`
+              - 安装版：`AngiTQToolbox-2.0.9.exe`
               - 绿色便携版：`AngiTQToolbox-Windows-x64-Portable.zip`
 
-            ### v2.0.8 更新重点
-            - **同步 Android 端全新鲜艳立体文档与 Office 系列专属图标**：为 `.pdf`、`.txt` 及 Office 全系列文件（Word `doc/docx/wps/rtf/odt`、Excel `xls/xlsx/et/ods`、PowerPoint `ppt/pptx/dps/odp`）新增同系鲜艳通透明亮风格的多层立体图标，覆盖文件管理（网格/列表）、文件选择器、最近文件、批量压缩列表、文档查看器及压缩包内容预览。
-            - **界面文案精简与信息完善**：移除窗口标题中「全功能液态玻璃同步版」字样，并在设置与关于页底部新增与 Android 端一致的开发者信息与使用声明。
-
-            ### 历史版本亮点（v2.0.6 ~ v2.0.7）
-            - **全面修复超 100MB 大文件压缩卡在 96% 的问题（全格式生效）**：
-              - 重构底层 `bit7z-jni.cpp` 进度融合算法，修正 7-Zip `fileCallback` 在刚打开大文件时将进度误锁死在 96% 的缺陷；全格式（7Z / ZIP / TAR / GZ / BZ2 / XZ / WIM）均改为基于真实字节流平滑实时递增，大文件同步展示已处理体积（如 `[128.4 MB / 256.0 MB]`），同时优化 Zip4j 备用引擎实时进度监听。
-            - **完整同步 Android 端「批量压缩」与「批量解压」体验**：
-              - **高级工具页新增「批量压缩」**：与 Android 端布局及选项完全一致（统一输出格式 `ZIP 归档` / `7Z 归档`、打包模式 `合并打包` / `分别打包`、密码与记住密码、实时进度与一键打开目录）。
-              - **文件管理右键菜单 & 底部多选悬浮栏新增「批量压缩」与「批量解压」**：智能批量解压完整复刻 Android 端流程，自动过滤后续分卷、支持解压到各自独立文件夹或同一个今日文件夹（`yyyy-MM-dd`）、常用口令一键填充、圆形进度与剩余时间预估，遇到密码错误或损坏时弹出交互式处理窗口（支持「重新输入密码继续解压」并勾选「将此密码同时应用至后续压缩包」、「跳过继续解压」自动将失败存档及分卷移入「批量解压失败存档」、以及「终止批量解压」）。
-            - **压缩包命名方式与 Android 端完全一致**：单文件/文件夹默认取原文件名或目录名，多文件合并打包默认按当日日期命名（如 `20261216`）。
-            - **修复文件管理器过滤输入框与右键菜单遮挡**：
-              - 修复当前目录过滤输入框内文字垂直被遮挡的问题，文本居中清晰完整显示。
-              - 精简文件右键菜单（移除「解压到独立同名文件夹」「解压到当前文件夹」「高级解压与预览...」「发送到：文件伪装」），并为菜单增加紧凑排版与最大高度约束，彻底解决多选文件后右键弹窗上端或下端内容显示不全的问题。
-            - **新增桌面端原生操作逻辑习惯**：
-              - 支持 **鼠标拖拽框选文件**（列表与网格双视图均可单选/多选，按住 `Ctrl` 拖拽可累加选择，单击空白处取消选择）。
-              - 支持 **空白处右键菜单**：快速新建文件夹（亦支持快捷键 `Ctrl+Shift+N`）、粘贴（`Ctrl+V`）、刷新（`F5`）、全选（`Ctrl+A`）、切换列表/网格视图、显隐隐藏文件与在资源管理器中打开。
-            ### 核心特性回顾
-            - 同步 Android 端图标与 LiquidGlass 视觉体系；内置 **UnRAR 7.30 正式版 + 7-Zip 26.06 + bit7z 4.1.0 + Zip4j 2.12.0 + 静态 FFmpeg**，开箱即用。
-            - 高速原生 7-Zip 优先引擎、平滑准确进度条与 ETA、系统回收站集成、多文件勾选、复制/解压冲突处理弹窗（重命名/覆盖/跳过）、7z / ZIP（数字分卷 `.zip.001` & 传统 PKWare 分卷 `.z01/.zip`）/ TAR / WIM / GZ / BZ2 / XZ 及小数自定义分卷大小。
+            ### v2.0.9 更新重点（同步 Android v1.12.6 内核）
+            - **彻底解决超 15GB 加密多分卷 7z 解压输入错误密码需等待 30%～45% 才报错的问题**：
+              - 底层 C++ 新增 64 位零拷贝虚拟分卷流 `MultiVolumeStreamBuf` / `MultiVolumeIStream`（基于 Win32 `CreateFileW` + `SetFilePointerEx` 原生 64 位大文件寻址与长路径/中文路径支持），对接 `bit7z::BitStreamExtractor` 直接跨分卷连续读取 `.7z.001/.7z.002/...`、伪装改后缀 7z 分卷及数字字节切片 `.zip.001/...`，彻底取消解压前长达数十秒的 15GB+ 临时文件物理合并复制与额外双倍磁盘空间占用。
+              - 新增原生毫秒级密码预检接口 `verifyArchivePasswordMultiVolumeNative`：在解压 0% 阶段即完成加密文件头（`-mhe=on`）与加密数据流首块内存解密测试（`-mhe=off`），密码错误或缺失密码 **1 秒内在 0% 立即提示**，不再白白等待复制与解压。
+              - 同步升级单文件大体积 7z 密码秒级预检、多分卷 7z/ZIP 零合并列表预览，以及进度回调取消时底层 7-Zip 即时中断能力。
+            - **延续 v2.0.8 特性**：双向 Office ↔ 压缩包智能内容识别纠错、Windows 双击 `.exe`/`.msi` 原生 UAC 安装启动、`UnRAR 7.30 Final + 7-Zip 26.06 + bit7z 4.1.0 + Zip4j 2.12.0 + 静态 FFmpeg`。
           files: |
             AngiTQToolbox-Windows-arm64-Portable.zip
             release-arm64/*.exe

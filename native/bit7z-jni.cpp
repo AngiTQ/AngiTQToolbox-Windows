@@ -3,7 +3,14 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/stat.h>
 #endif
 #include <string>
 #include <vector>
@@ -11,13 +18,19 @@
 #include <chrono>
 #include <thread>
 #include <mutex>
+#include <atomic>
 #include <algorithm>
 #include <filesystem>
+#include <streambuf>
+#include <istream>
+#include <climits>
 #include <cmath>
 #include <cctype>
 #include <cstdio>
+#include <cstring>
 #include "bit7zlibrary.hpp"
 #include "bitfileextractor.hpp"
+#include "bitstreamextractor.hpp"
 #include "bitfilecompressor.hpp"
 #include "bitarchivereader.hpp"
 #include "bitexception.hpp"
@@ -265,6 +278,7 @@ struct Bit7zCallbackState {
     double lastProgress = 0.0;
     std::chrono::steady_clock::time_point lastUpdateTime{};
     bool hasEmitted = false;
+    std::atomic<bool> cancelled{false};
     std::mutex mutex;
 };
 
@@ -395,7 +409,10 @@ static void emitCallbackProgress(
 
                 if (statusMsg) {
                     threadEnv->CallObjectMethod(progressObj, state->invokeMethod, floatObj, statusMsg);
-                    if (threadEnv->ExceptionCheck()) threadEnv->ExceptionClear();
+                    if (threadEnv->ExceptionCheck()) {
+                        state->cancelled.store(true);
+                        threadEnv->ExceptionClear();
+                    }
                     threadEnv->DeleteLocalRef(statusMsg);
                 }
                 threadEnv->DeleteLocalRef(floatObj);
@@ -489,7 +506,7 @@ std::shared_ptr<Bit7zCallbackState> setupHandlerCallbacks(
             p = computeBlendedProgress(*state);
         }
         emitCallbackProgress(state, p, "", false);
-        return true;
+        return !state->cancelled.load();
     });
 
     return state;
@@ -879,4 +896,718 @@ Java_com_angitq_toolbox_core_archive_NativeArchiveBridge_is7zEncryptedNative(
     } catch (...) {
         return JNI_FALSE;
     }
+}
+namespace {
+
+static std::vector<std::string> jstringArrayToVector(JNIEnv* env, jobjectArray arr) {
+    std::vector<std::string> out;
+    if (!arr) return out;
+    jsize len = env->GetArrayLength(arr);
+    out.reserve(static_cast<size_t>(len));
+    for (jsize i = 0; i < len; ++i) {
+        jstring item = static_cast<jstring>(env->GetObjectArrayElement(arr, i));
+        out.push_back(jstringToString(env, item));
+        if (item) env->DeleteLocalRef(item);
+    }
+    return out;
+}
+
+#ifdef _WIN32
+static std::wstring utf8ToWinWidePath(const std::string& utf8) {
+    if (utf8.empty()) return std::wstring();
+    int needed = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+    if (needed <= 0) return std::wstring();
+    std::wstring wide(static_cast<size_t>(needed), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), &wide[0], needed);
+    for (wchar_t& ch : wide) {
+        if (ch == L'/') ch = L'\\';
+    }
+    if (wide.size() >= 248 && wide.rfind(L"\\\\?\\", 0) != 0) {
+        if (wide.rfind(L"\\\\", 0) == 0) {
+            wide = L"\\\\?\\UNC\\" + wide.substr(2);
+        } else {
+            wide = L"\\\\?\\" + wide;
+        }
+    }
+    return wide;
+}
+#endif
+
+/**
+ * Zero-copy 64-bit seekable std::streambuf presenting multiple split volume files
+ * (.7z.001/.7z.002/..., renamed/obfuscated splits, or raw byte-sliced .zip.001/...)
+ * as a single contiguous std::istream without creating any multi-GB temporary merged file.
+ */
+class MultiVolumeStreamBuf final : public std::streambuf {
+public:
+    explicit MultiVolumeStreamBuf(const std::vector<std::string>& partPaths) {
+        openVolumes(partPaths);
+    }
+
+    ~MultiVolumeStreamBuf() override {
+        closeAll();
+    }
+
+    MultiVolumeStreamBuf(const MultiVolumeStreamBuf&) = delete;
+    MultiVolumeStreamBuf& operator=(const MultiVolumeStreamBuf&) = delete;
+
+    bool isOpen() const { return !mVolumes.empty() && mTotalSize > 0; }
+    uint64_t totalSize() const { return mTotalSize; }
+
+protected:
+    int_type underflow() override {
+        if (gptr() < egptr()) {
+            return traits_type::to_int_type(*gptr());
+        }
+        if (mCurrentPos >= mTotalSize) {
+            return traits_type::eof();
+        }
+
+        size_t totalRead = 0;
+        while (totalRead < BUF_SIZE && mCurrentPos < mTotalSize) {
+            size_t volIdx = findVolumeIndex(mCurrentPos);
+            if (volIdx >= mVolumes.size()) break;
+
+            Volume& vol = mVolumes[volIdx];
+            uint64_t volOffset = mCurrentPos - vol.startOffset;
+            uint64_t volAvail = vol.size - volOffset;
+            size_t toRead = static_cast<size_t>((std::min)(
+                static_cast<uint64_t>(BUF_SIZE - totalRead),
+                volAvail
+            ));
+
+            if (!ensureVolumeOpen(volIdx)) {
+                break;
+            }
+
+            size_t got = readFromVolume(vol, volOffset, mBuffer + totalRead, toRead);
+            if (got == 0) {
+                break;
+            }
+            totalRead += got;
+            mCurrentPos += got;
+        }
+
+        if (totalRead == 0) {
+            return traits_type::eof();
+        }
+        setg(mBuffer, mBuffer, mBuffer + totalRead);
+        return traits_type::to_int_type(*gptr());
+    }
+
+    pos_type seekoff(off_type off, std::ios_base::seekdir dir, std::ios_base::openmode which) override {
+        if (!(which & std::ios_base::in)) {
+            return pos_type(off_type(-1));
+        }
+
+        int64_t curLogicalPos = static_cast<int64_t>(mCurrentPos) - static_cast<int64_t>(egptr() - gptr());
+        int64_t target = 0;
+        if (dir == std::ios_base::beg) {
+            target = static_cast<int64_t>(off);
+        } else if (dir == std::ios_base::cur) {
+            target = curLogicalPos + static_cast<int64_t>(off);
+        } else if (dir == std::ios_base::end) {
+            target = static_cast<int64_t>(mTotalSize) + static_cast<int64_t>(off);
+        } else {
+            return pos_type(off_type(-1));
+        }
+
+        if (target < 0 || static_cast<uint64_t>(target) > mTotalSize) {
+            return pos_type(off_type(-1));
+        }
+
+        const int64_t bufStart = static_cast<int64_t>(mCurrentPos) - static_cast<int64_t>(egptr() - eback());
+        const int64_t bufEnd = static_cast<int64_t>(mCurrentPos);
+        if (eback() != nullptr && target >= bufStart && target <= bufEnd) {
+            setg(eback(), eback() + (target - bufStart), egptr());
+            return pos_type(static_cast<off_type>(target));
+        }
+
+        mCurrentPos = static_cast<uint64_t>(target);
+        setg(mBuffer, mBuffer, mBuffer);
+        return pos_type(static_cast<off_type>(target));
+    }
+
+    pos_type seekpos(pos_type pos, std::ios_base::openmode which) override {
+        return seekoff(static_cast<off_type>(pos), std::ios_base::beg, which);
+    }
+
+    std::streamsize xsgetn(char* dest, std::streamsize count) override {
+        if (count <= 0) return 0;
+        std::streamsize copied = 0;
+
+        std::streamsize avail = egptr() - gptr();
+        if (avail > 0) {
+            std::streamsize take = (std::min)(avail, count);
+            std::memcpy(dest, gptr(), static_cast<size_t>(take));
+            gbump(static_cast<int>(take));
+            copied += take;
+            if (copied == count) return copied;
+        }
+
+        while (copied < count && mCurrentPos < mTotalSize) {
+            std::streamsize remaining = count - copied;
+            if (remaining < static_cast<std::streamsize>(BUF_SIZE)) {
+                if (underflow() == traits_type::eof()) break;
+                std::streamsize bufAvail = egptr() - gptr();
+                std::streamsize take = (std::min)(bufAvail, remaining);
+                std::memcpy(dest + copied, gptr(), static_cast<size_t>(take));
+                gbump(static_cast<int>(take));
+                copied += take;
+                break;
+            }
+
+            size_t volIdx = findVolumeIndex(mCurrentPos);
+            if (volIdx >= mVolumes.size()) break;
+            Volume& vol = mVolumes[volIdx];
+            uint64_t volOffset = mCurrentPos - vol.startOffset;
+            uint64_t volAvail = vol.size - volOffset;
+            size_t toRead = static_cast<size_t>((std::min)(
+                static_cast<uint64_t>(remaining),
+                (std::min)(volAvail, static_cast<uint64_t>(4ULL * 1024ULL * 1024ULL))
+            ));
+
+            if (!ensureVolumeOpen(volIdx)) break;
+            size_t got = readFromVolume(vol, volOffset, dest + copied, toRead);
+            if (got == 0) break;
+            copied += static_cast<std::streamsize>(got);
+            mCurrentPos += got;
+        }
+        return copied;
+    }
+
+private:
+    static constexpr size_t BUF_SIZE = 256 * 1024;
+    static constexpr size_t MAX_OPEN_HANDLES = 8;
+
+    struct Volume {
+        std::string path;
+        uint64_t startOffset = 0;
+        uint64_t size = 0;
+#ifdef _WIN32
+        HANDLE handle = INVALID_HANDLE_VALUE;
+#else
+        int fd = -1;
+#endif
+        uint64_t lastUsedTick = 0;
+    };
+
+    std::vector<Volume> mVolumes;
+    uint64_t mTotalSize = 0;
+    uint64_t mCurrentPos = 0;
+    uint64_t mTick = 0;
+    size_t mOpenCount = 0;
+    char mBuffer[BUF_SIZE]{};
+
+    static bool isVolumeHandleOpen(const Volume& v) {
+#ifdef _WIN32
+        return v.handle != INVALID_HANDLE_VALUE;
+#else
+        return v.fd >= 0;
+#endif
+    }
+
+    static void closeVolumeHandle(Volume& v) {
+#ifdef _WIN32
+        if (v.handle != INVALID_HANDLE_VALUE) {
+            CloseHandle(v.handle);
+            v.handle = INVALID_HANDLE_VALUE;
+        }
+#else
+        if (v.fd >= 0) {
+            ::close(v.fd);
+            v.fd = -1;
+        }
+#endif
+    }
+
+    static size_t readFromVolume(Volume& vol, uint64_t offset, char* outBuf, size_t toRead) {
+#ifdef _WIN32
+        LARGE_INTEGER li;
+        li.QuadPart = static_cast<LONGLONG>(offset);
+        if (!SetFilePointerEx(vol.handle, li, nullptr, FILE_BEGIN)) {
+            return 0;
+        }
+        size_t totalGot = 0;
+        while (totalGot < toRead) {
+            DWORD chunk = static_cast<DWORD>((std::min)(
+                static_cast<size_t>(toRead - totalGot),
+                static_cast<size_t>(16 * 1024 * 1024)
+            ));
+            DWORD bytesRead = 0;
+            if (!ReadFile(vol.handle, outBuf + totalGot, chunk, &bytesRead, nullptr) || bytesRead == 0) {
+                break;
+            }
+            totalGot += static_cast<size_t>(bytesRead);
+        }
+        return totalGot;
+#else
+        ssize_t n = ::pread(vol.fd, outBuf, toRead, static_cast<off_t>(offset));
+        return n > 0 ? static_cast<size_t>(n) : 0;
+#endif
+    }
+
+    void openVolumes(const std::vector<std::string>& partPaths) {
+        uint64_t offset = 0;
+        for (const auto& path : partPaths) {
+            uint64_t fileSize = 0;
+#ifdef _WIN32
+            std::wstring wpath = utf8ToWinWidePath(path);
+            if (wpath.empty()) {
+                closeAll();
+                mVolumes.clear();
+                mTotalSize = 0;
+                return;
+            }
+            WIN32_FILE_ATTRIBUTE_DATA fad{};
+            if (!GetFileAttributesExW(wpath.c_str(), GetFileExInfoStandard, &fad) ||
+                (fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+                closeAll();
+                mVolumes.clear();
+                mTotalSize = 0;
+                return;
+            }
+            LARGE_INTEGER liSize;
+            liSize.LowPart = fad.nFileSizeLow;
+            liSize.HighPart = static_cast<LONG>(fad.nFileSizeHigh);
+            if (liSize.QuadPart <= 0) continue;
+            fileSize = static_cast<uint64_t>(liSize.QuadPart);
+#else
+            struct stat st{};
+            if (::stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+                closeAll();
+                mVolumes.clear();
+                mTotalSize = 0;
+                return;
+            }
+            if (st.st_size <= 0) continue;
+            fileSize = static_cast<uint64_t>(st.st_size);
+#endif
+            Volume v;
+            v.path = path;
+            v.startOffset = offset;
+            v.size = fileSize;
+            offset += v.size;
+            mVolumes.push_back(std::move(v));
+        }
+        mTotalSize = offset;
+        setg(mBuffer, mBuffer, mBuffer);
+    }
+
+    void closeAll() {
+        for (auto& v : mVolumes) {
+            closeVolumeHandle(v);
+        }
+        mOpenCount = 0;
+    }
+
+    size_t findVolumeIndex(uint64_t pos) const {
+        size_t lo = 0;
+        size_t hi = mVolumes.size();
+        while (lo < hi) {
+            size_t mid = lo + (hi - lo) / 2;
+            const Volume& v = mVolumes[mid];
+            if (pos < v.startOffset) {
+                hi = mid;
+            } else if (pos >= v.startOffset + v.size) {
+                lo = mid + 1;
+            } else {
+                return mid;
+            }
+        }
+        return mVolumes.size();
+    }
+
+    bool ensureVolumeOpen(size_t idx) {
+        Volume& v = mVolumes[idx];
+        if (isVolumeHandleOpen(v)) {
+            v.lastUsedTick = ++mTick;
+            return true;
+        }
+        if (mOpenCount >= MAX_OPEN_HANDLES) {
+            size_t victim = SIZE_MAX;
+            uint64_t oldest = UINT64_MAX;
+            for (size_t i = 0; i < mVolumes.size(); ++i) {
+                if (isVolumeHandleOpen(mVolumes[i]) && mVolumes[i].lastUsedTick < oldest) {
+                    oldest = mVolumes[i].lastUsedTick;
+                    victim = i;
+                }
+            }
+            if (victim != SIZE_MAX) {
+                closeVolumeHandle(mVolumes[victim]);
+                if (mOpenCount > 0) mOpenCount--;
+            }
+        }
+#ifdef _WIN32
+        std::wstring wpath = utf8ToWinWidePath(v.path);
+        HANDLE h = CreateFileW(
+            wpath.c_str(),
+            GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            nullptr,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN,
+            nullptr
+        );
+        if (h == INVALID_HANDLE_VALUE) {
+            LOGE("MultiVolumeStreamBuf: CreateFileW failed for %s (err=%lu)", v.path.c_str(), GetLastError());
+            return false;
+        }
+        v.handle = h;
+#else
+        int fd = ::open(v.path.c_str(), O_RDONLY);
+        if (fd < 0) {
+            LOGE("MultiVolumeStreamBuf: failed to open %s", v.path.c_str());
+            return false;
+        }
+        v.fd = fd;
+#endif
+        v.lastUsedTick = ++mTick;
+        mOpenCount++;
+        return true;
+    }
+};
+
+class MultiVolumeIStream final : public std::istream {
+public:
+    explicit MultiVolumeIStream(const std::vector<std::string>& partPaths)
+        : std::istream(&mBuf), mBuf(partPaths) {}
+
+    bool isOpen() const { return mBuf.isOpen(); }
+    uint64_t totalSize() const { return mBuf.totalSize(); }
+
+private:
+    MultiVolumeStreamBuf mBuf;
+};
+
+static bool isPasswordRelatedErrorMessage(const std::string& rawMsg) {
+    std::string msg = rawMsg;
+    std::transform(msg.begin(), msg.end(), msg.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    return msg.find("wrong password") != std::string::npos ||
+        msg.find("password") != std::string::npos ||
+        msg.find("encrypted") != std::string::npos ||
+        msg.find("header error") != std::string::npos ||
+        msg.find("empty password") != std::string::npos ||
+        msg.find("data error in encrypted") != std::string::npos ||
+        msg.find("crc failed in encrypted") != std::string::npos;
+}
+
+static bool isStoreOnlyMethod(const std::string& methodProp) {
+    if (methodProp.empty()) return false;
+    std::string lower = methodProp;
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    const bool hasCompressor =
+        lower.find("lzma") != std::string::npos ||
+        lower.find("deflate") != std::string::npos ||
+        lower.find("bzip") != std::string::npos ||
+        lower.find("ppmd") != std::string::npos ||
+        lower.find("zstd") != std::string::npos ||
+        lower.find("brotli") != std::string::npos;
+    return !hasCompressor && (lower.find("aes") != std::string::npos || lower.find("copy") != std::string::npos || lower.find("store") != std::string::npos);
+}
+
+static jint verifyArchivePasswordStream(
+    const bit7z::Bit7zLibrary& lib,
+    MultiVolumeIStream& mvStream,
+    const bit7z::BitInFormat& format,
+    const std::string& passwordStr
+) {
+    try {
+        std::unique_ptr<bit7z::BitArchiveReader> reader;
+        try {
+            if (!passwordStr.empty()) {
+                reader = std::make_unique<bit7z::BitArchiveReader>(lib, mvStream, format, passwordStr);
+            } else {
+                reader = std::make_unique<bit7z::BitArchiveReader>(lib, mvStream, format);
+            }
+        } catch (const bit7z::BitException& ex) {
+            if (isPasswordRelatedErrorMessage(ex.what()) ||
+                isPasswordRelatedErrorMessage(ex.code().message())) {
+                return passwordStr.empty() ? 2 : 1;
+            }
+            mvStream.clear();
+            mvStream.seekg(0, std::ios::beg);
+            if (bit7z::BitArchiveReader::isHeaderEncrypted(lib, mvStream, format)) {
+                return passwordStr.empty() ? 2 : 1;
+            }
+            return -1;
+        }
+
+        const auto items = reader->items();
+        const bool isSolid = reader->isSolid();
+        bool anyEncrypted = false;
+        int64_t targetIdx = -1;
+        uint64_t targetSize = UINT64_MAX;
+        bool targetStoreOnly = false;
+
+        for (const auto& item : items) {
+            if (item.isDir()) continue;
+            if (!item.isEncrypted()) continue;
+            anyEncrypted = true;
+            const uint64_t sz = item.size();
+            if (sz == 0) continue;
+
+            if (isSolid) {
+                targetIdx = static_cast<int64_t>(item.index());
+                targetSize = sz;
+                try {
+                    targetStoreOnly = isStoreOnlyMethod(item.itemProperty(bit7z::BitProperty::Method).toString());
+                } catch (...) {
+                    targetStoreOnly = false;
+                }
+                break;
+            } else if (sz < targetSize) {
+                targetIdx = static_cast<int64_t>(item.index());
+                targetSize = sz;
+                try {
+                    targetStoreOnly = isStoreOnlyMethod(item.itemProperty(bit7z::BitProperty::Method).toString());
+                } catch (...) {
+                    targetStoreOnly = false;
+                }
+            }
+        }
+
+        if (!anyEncrypted) {
+            return 0;
+        }
+        if (passwordStr.empty()) {
+            return 2;
+        }
+        if (targetIdx < 0) {
+            return 0;
+        }
+
+        const uint64_t earlyStopBytes = targetStoreOnly
+            ? (64ULL * 1024ULL * 1024ULL)
+            : (2ULL * 1024ULL * 1024ULL);
+        bool abortedEarly = false;
+
+        reader->setProgressCallback([&abortedEarly, earlyStopBytes](uint64_t processed) -> bool {
+            if (processed >= earlyStopBytes) {
+                abortedEarly = true;
+                return false;
+            }
+            return true;
+        });
+
+        try {
+            reader->testItem(static_cast<uint32_t>(targetIdx));
+            return 0;
+        } catch (const bit7z::BitException& ex) {
+            if (abortedEarly) {
+                return 0;
+            }
+            if (isPasswordRelatedErrorMessage(ex.what()) ||
+                isPasswordRelatedErrorMessage(ex.code().message())) {
+                return 1;
+            }
+            std::string msg = ex.what();
+            std::transform(msg.begin(), msg.end(), msg.begin(), [](unsigned char c) {
+                return static_cast<char>(std::tolower(c));
+            });
+            if (msg.find("data error") != std::string::npos || msg.find("crc") != std::string::npos) {
+                return 1;
+            }
+            return -1;
+        }
+    } catch (...) {
+        return -1;
+    }
+}
+
+} // namespace
+
+extern "C"
+JNIEXPORT jint JNICALL
+Java_com_angitq_toolbox_core_archive_NativeArchiveBridge_verifyArchivePasswordMultiVolumeNative(
+        JNIEnv *env, jobject thiz,
+        jstring lib_path,
+        jobjectArray part_paths,
+        jstring password,
+        jstring format_name,
+        jint code_page) {
+    (void)thiz;
+    const std::string libPathStr = jstringToString(env, lib_path);
+    const std::vector<std::string> parts = jstringArrayToVector(env, part_paths);
+    const std::string passwordStr = jstringToString(env, password);
+    const std::string formatNameStr = jstringToString(env, format_name);
+
+    if (parts.empty()) return -1;
+
+    LegacyEncoding::ScopedCodePage scopedCodePage(static_cast<uint32_t>(code_page));
+
+    try {
+        auto lib = openBit7zLibrary(libPathStr);
+        const bit7z::BitInFormat* format = resolveBitInFormat(formatNameStr);
+
+        MultiVolumeIStream mvStream(parts);
+        if (!mvStream.isOpen()) {
+            return -1;
+        }
+        return verifyArchivePasswordStream(*lib, mvStream, *format, passwordStr);
+    } catch (...) {
+        return -1;
+    }
+}
+
+extern "C"
+JNIEXPORT jboolean JNICALL
+Java_com_angitq_toolbox_core_archive_NativeArchiveBridge_decompressMultiVolumeNativeWithCodePage(
+        JNIEnv *env, jobject thiz,
+        jstring lib_path,
+        jobjectArray part_paths,
+        jstring dest_dir,
+        jstring password,
+        jstring format_name,
+        jint code_page,
+        jobject on_progress) {
+    (void)thiz;
+    const std::string libPathStr = jstringToString(env, lib_path);
+    const std::vector<std::string> parts = jstringArrayToVector(env, part_paths);
+    const std::string destDirStr = jstringToString(env, dest_dir);
+    const std::string passwordStr = jstringToString(env, password);
+    const std::string formatNameStr = jstringToString(env, format_name);
+
+    if (parts.empty()) {
+        throwJavaException(env, "No archive volume parts provided");
+        return JNI_FALSE;
+    }
+
+    LegacyEncoding::ScopedCodePage scopedCodePage(static_cast<uint32_t>(code_page));
+
+    try {
+        auto lib = openBit7zLibrary(libPathStr);
+        const bit7z::BitInFormat* format = resolveBitInFormat(formatNameStr);
+
+        MultiVolumeIStream mvStream(parts);
+        if (!mvStream.isOpen()) {
+            throwJavaException(env, "Cannot open split archive volume files");
+            return JNI_FALSE;
+        }
+
+        uint64_t expectedItems = 0;
+        uint64_t expectedBytes = 0;
+        try {
+            if (!passwordStr.empty()) {
+                bit7z::BitArchiveReader metaReader{ *lib, mvStream, *format, passwordStr };
+                expectedItems = metaReader.filesCount() > 0 ? metaReader.filesCount() : metaReader.itemsCount();
+                expectedBytes = metaReader.size();
+            } else {
+                bit7z::BitArchiveReader metaReader{ *lib, mvStream, *format };
+                expectedItems = metaReader.filesCount() > 0 ? metaReader.filesCount() : metaReader.itemsCount();
+                expectedBytes = metaReader.size();
+            }
+        } catch (const bit7z::BitException& ex) {
+            if (isPasswordRelatedErrorMessage(ex.what()) ||
+                isPasswordRelatedErrorMessage(ex.code().message())) {
+                throwJavaException(env, passwordStr.empty() ? "需要密码 (Encrypted archive header)" : "密码错误 (Wrong password)");
+                return JNI_FALSE;
+            }
+        } catch (...) {
+        }
+
+        mvStream.clear();
+        mvStream.seekg(0, std::ios::beg);
+
+        bit7z::BitStreamExtractor extractor{ *lib, *format };
+        extractor.setOverwriteMode(bit7z::OverwriteMode::Overwrite);
+        if (!passwordStr.empty()) {
+            extractor.setPassword(passwordStr);
+        }
+
+        auto cbState = setupHandlerCallbacks(env, extractor, on_progress, "正在零拷贝极速解压分卷", expectedItems, expectedBytes);
+        if (cbState) {
+            std::string initMsg = expectedItems > 0
+                ? ("零拷贝分卷直读已就绪（共 " + std::to_string(parts.size()) + " 个分卷 / " + std::to_string(expectedItems) + " 项）...")
+                : ("零拷贝分卷直读已就绪（共 " + std::to_string(parts.size()) + " 个分卷）...");
+            emitCallbackProgress(cbState, 0.01, initMsg, true);
+        }
+
+        extractor.extract(mvStream, destDirStr);
+        if (cbState && !cbState->cancelled.load()) {
+            emitCallbackProgress(cbState, 1.0, "解压完成", true);
+        }
+        return JNI_TRUE;
+    } catch (const bit7z::BitException& ex) {
+        LOGE("bit7z multi-volume extraction exception: %s", ex.what());
+        throwJavaException(env, ex.what());
+        return JNI_FALSE;
+    } catch (const std::exception& ex) {
+        LOGE("Standard exception during multi-volume extraction: %s", ex.what());
+        throwJavaException(env, ex.what());
+        return JNI_FALSE;
+    } catch (...) {
+        LOGE("Unknown exception during multi-volume extraction");
+        throwJavaException(env, "Unknown C++ exception during multi-volume extraction");
+        return JNI_FALSE;
+    }
+}
+
+extern "C"
+JNIEXPORT jobject JNICALL
+Java_com_angitq_toolbox_core_archive_NativeArchiveBridge_listArchiveEntriesMultiVolumeNativeWithCodePage(
+        JNIEnv *env, jobject thiz,
+        jstring lib_path,
+        jobjectArray part_paths,
+        jstring password,
+        jstring format_name,
+        jint code_page) {
+    (void)thiz;
+    const std::string libPathStr = jstringToString(env, lib_path);
+    const std::vector<std::string> parts = jstringArrayToVector(env, part_paths);
+    const std::string passwordStr = jstringToString(env, password);
+    const std::string formatNameStr = jstringToString(env, format_name);
+
+    LegacyEncoding::ScopedCodePage scopedCodePage(static_cast<uint32_t>(code_page));
+
+    jclass listClass = env->FindClass("java/util/ArrayList");
+    jmethodID listInit = env->GetMethodID(listClass, "<init>", "()V");
+    jobject listObj = env->NewObject(listClass, listInit);
+    jmethodID listAdd = env->GetMethodID(listClass, "add", "(Ljava/lang/Object;)Z");
+
+    if (parts.empty()) return listObj;
+
+    jclass entryClass = env->FindClass("com/angitq/toolbox/core/archive/ArchivePreviewEntry");
+    if (!entryClass) return listObj;
+    jmethodID entryInit = env->GetMethodID(entryClass, "<init>", "(Ljava/lang/String;JZ)V");
+    if (!entryInit) return listObj;
+
+    try {
+        auto lib = openBit7zLibrary(libPathStr);
+        const bit7z::BitInFormat* format = resolveBitInFormat(formatNameStr);
+
+        MultiVolumeIStream mvStream(parts);
+        if (!mvStream.isOpen()) return listObj;
+
+        std::vector<bit7z::BitArchiveItemInfo> items;
+        if (!passwordStr.empty()) {
+            bit7z::BitArchiveReader pReader{ *lib, mvStream, *format, passwordStr };
+            items = pReader.items();
+        } else {
+            bit7z::BitArchiveReader reader{ *lib, mvStream, *format };
+            items = reader.items();
+        }
+
+        for (const auto& item : items) {
+            std::string itemPath = item.path();
+            jstring nameJStr = safeStringToJstring(env, itemPath);
+            jlong sizeLong = static_cast<jlong>(item.size());
+            jboolean isDir = item.isDir() ? JNI_TRUE : JNI_FALSE;
+
+            jobject entryObj = env->NewObject(entryClass, entryInit, nameJStr, sizeLong, isDir);
+            env->CallBooleanMethod(listObj, listAdd, entryObj);
+            env->DeleteLocalRef(nameJStr);
+            env->DeleteLocalRef(entryObj);
+        }
+    } catch (const bit7z::BitException& ex) {
+        LOGE("bit7z multi-volume preview exception: %s", ex.what());
+    } catch (...) {
+        LOGE("Unknown exception during multi-volume preview");
+    }
+
+    return listObj;
 }
