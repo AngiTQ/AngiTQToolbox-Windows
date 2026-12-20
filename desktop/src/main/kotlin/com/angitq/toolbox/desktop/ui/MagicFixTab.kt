@@ -29,8 +29,7 @@ import java.io.File
 private data class MagicFixItem(
     val file: File,
     val detectedExt: String?,
-    val suggestedName: String?,
-    val isEncryptedVideoPng: Boolean
+    val suggestedName: String?
 )
 
 @Composable
@@ -56,12 +55,10 @@ fun MagicFixTab(
                 val batchFixes = FileDetector.resolveBatchCorrectedFileNames(flat)
                 flat.map { f ->
                     val ext = runCatching { FileDetector.detectExtension(f) }.getOrNull()
-                    val enc = runCatching { FileDetector.isEncryptedVideoPng(f) }.getOrDefault(false)
                     MagicFixItem(
                         file = f,
                         detectedExt = ext,
-                        suggestedName = batchFixes[f.absolutePath],
-                        isEncryptedVideoPng = enc
+                        suggestedName = batchFixes[f.absolutePath]
                     )
                 }
             }
@@ -258,7 +255,6 @@ fun MagicFixTab(
                                 Column(Modifier.weight(1f)) {
                                     Text(item.file.name, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     val detLabel = when {
-                                        item.isEncryptedVideoPng -> "检测到 AngiTQ 加密伪装 PNG (_ANGITQ_MENC_)"
                                         item.detectedExt != null -> "真实魔数格式：.${item.detectedExt} · ${ArchiveEngine.formatFileSize(item.file.length())}"
                                         else -> "未识别到已知二进制魔数 · ${ArchiveEngine.formatFileSize(item.file.length())}"
                                     }

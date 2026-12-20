@@ -2,21 +2,12 @@ package com.angitq.toolbox.core.archive
 
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.RandomAccessFile
-import java.security.MessageDigest
-import java.security.SecureRandom
 import java.util.Locale
-import javax.crypto.Cipher
-import javax.crypto.CipherInputStream
-import javax.crypto.CipherOutputStream
-import javax.crypto.spec.IvParameterSpec
-import javax.crypto.spec.SecretKeySpec
 
 /**
- * Pure-JVM magic-byte file type detector, smart extension & split-volume filename corrector,
- * and `_ANGITQ_MENC_` AES-256-CBC video disguise PNG encryptor/decryptor
+ * Pure-JVM magic-byte file type detector and smart extension & split-volume filename corrector
  * (100% binary-interoperable with Android AngiTQ工具箱).
  */
 object FileDetector {
@@ -58,27 +49,6 @@ object FileDetector {
 
     private val NON_ALNUM_SEP_REGEX = Regex("""[^a-z0-9]+""")
     private val DELETE_NOISE_REGEX = Regex("""[\(（\[]?\s*删除?\s*[\)）\]]?""")
-
-    private val PNG_1X1_HEADER = byteArrayOf(
-        0x89.toByte(), 0x50.toByte(), 0x4E.toByte(), 0x47.toByte(),
-        0x0D.toByte(), 0x0A.toByte(), 0x1A.toByte(), 0x0A.toByte(),
-        0x00.toByte(), 0x00.toByte(), 0x00.toByte(), 0x0D.toByte(),
-        0x49.toByte(), 0x48.toByte(), 0x44.toByte(), 0x52.toByte(),
-        0x00.toByte(), 0x00.toByte(), 0x00.toByte(), 0x01.toByte(),
-        0x00.toByte(), 0x00.toByte(), 0x00.toByte(), 0x01.toByte(),
-        0x08.toByte(), 0x06.toByte(), 0x00.toByte(), 0x00.toByte(),
-        0x00.toByte(), 0x1F.toByte(), 0x15.toByte(), 0xC4.toByte(),
-        0x89.toByte(), 0x00.toByte(), 0x00.toByte(), 0x00.toByte(),
-        0x0B.toByte(), 0x49.toByte(), 0x44.toByte(), 0x41.toByte(),
-        0x54.toByte(), 0x78.toByte(), 0x9C.toByte(), 0x63.toByte(),
-        0x60.toByte(), 0x00.toByte(), 0x02.toByte(), 0x00.toByte(),
-        0x00.toByte(), 0x05.toByte(), 0x00.toByte(), 0x01.toByte(),
-        0xE7.toByte(), 0x26.toByte(), 0xEF.toByte(), 0xDE.toByte(),
-        0x00.toByte(), 0x00.toByte(), 0x00.toByte(), 0x00.toByte(),
-        0x49.toByte(), 0x45.toByte(), 0x4E.toByte(), 0x44.toByte(),
-        0xAE.toByte(), 0x42.toByte(), 0x60.toByte(), 0x82.toByte()
-    )
-    private const val MENC_SIGNATURE = "_ANGITQ_MENC_"
 
     fun isDetectedArchiveExtension(ext: String?): Boolean =
         ext?.lowercase(Locale.ROOT)?.trimStart('.') in ARCHIVE_MAGIC_EXTS
@@ -880,121 +850,4 @@ object FileDetector {
         return result
     }
 
-    /**
-     * Checks whether [file] is an `_ANGITQ_MENC_` AES-256-CBC encrypted disguised PNG created by AngiTQ工具箱.
-     */
-    fun isEncryptedVideoPng(file: File): Boolean {
-        if (!file.exists() || file.isDirectory || file.length() < 81) return false
-        return try {
-            FileInputStream(file).use { fis ->
-                val buffer = ByteArray(81)
-                if (fis.read(buffer) < 81) return false
-                for (i in 0 until 68) {
-                    if (buffer[i] != PNG_1X1_HEADER[i]) return false
-                }
-                val sigBytes = MENC_SIGNATURE.toByteArray(Charsets.UTF_8)
-                for (i in 0 until 13) {
-                    if (buffer[68 + i] != sigBytes[i]) return false
-                }
-                true
-            }
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    /**
-     * Encrypts any file into an `_ANGITQ_MENC_` AES-256-CBC disguised PNG (100% compatible with Android AngiTQ工具箱).
-     */
-    fun encryptVideoDisguise(sourceFile: File, password: String, outFile: File): File {
-        require(sourceFile.exists() && sourceFile.isFile) { "源文件不存在" }
-        require(password.isNotEmpty()) { "加密密码不能为空" }
-        val nameBytes = sourceFile.name.toByteArray(Charsets.UTF_8)
-        require(nameBytes.size in 1..255) { "文件名过长（UTF-8 需不超过 255 字节）" }
-
-        val iv = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        val keyBytes = MessageDigest.getInstance("SHA-256").digest(password.toByteArray(Charsets.UTF_8))
-        val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding").apply {
-            init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), IvParameterSpec(iv))
-        }
-
-        outFile.parentFile?.mkdirs()
-        FileOutputStream(outFile).use { fos ->
-            fos.write(PNG_1X1_HEADER)
-            fos.write(MENC_SIGNATURE.toByteArray(Charsets.UTF_8))
-            fos.write(nameBytes.size)
-            fos.write(nameBytes)
-            fos.write(iv)
-            CipherOutputStream(fos, cipher).use { cos ->
-                FileInputStream(sourceFile).use { fis ->
-                    val buffer = ByteArray(65536)
-                    var read: Int
-                    while (fis.read(buffer).also { read = it } != -1) {
-                        cos.write(buffer, 0, read)
-                    }
-                }
-            }
-        }
-        return outFile
-    }
-
-    /**
-     * Decrypts an `_ANGITQ_MENC_` AES-256-CBC disguised PNG back to its original filename and content.
-     */
-    fun decryptVideoDisguise(sourceFile: File, password: String, outDir: File): File? {
-        if (!sourceFile.exists() || sourceFile.isDirectory) return null
-        FileInputStream(sourceFile).use { fis ->
-            val headerBuffer = ByteArray(81)
-            if (fis.read(headerBuffer) < 81) return null
-            val sigBytes = MENC_SIGNATURE.toByteArray(Charsets.UTF_8)
-            for (i in 0 until 13) {
-                if (headerBuffer[68 + i] != sigBytes[i]) return null
-            }
-            val fileLen = fis.read()
-            if (fileLen <= 0 || fileLen > 255) return null
-            val filenameBytes = ByteArray(fileLen)
-            if (fis.read(filenameBytes) < fileLen) return null
-            val rawName = String(filenameBytes, Charsets.UTF_8)
-            val safeName = File(rawName).name.ifBlank { "restored_file.bin" }
-
-            val iv = ByteArray(16)
-            if (fis.read(iv) < 16) return null
-
-            val keyBytes = MessageDigest.getInstance("SHA-256").digest(password.toByteArray(Charsets.UTF_8))
-            val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding").apply {
-                init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), IvParameterSpec(iv))
-            }
-
-            if (!outDir.exists()) outDir.mkdirs()
-            var finalDestFile = File(outDir, safeName)
-            if (finalDestFile.exists()) {
-                val base = safeName.substringBeforeLast('.')
-                val ext = safeName.substringAfterLast('.', "")
-                val extDot = if (ext.isNotEmpty() && ext != safeName) ".$ext" else ""
-                var count = 1
-                while (finalDestFile.exists()) {
-                    finalDestFile = File(outDir, "${base}_$count$extDot")
-                    count++
-                }
-            }
-
-            FileOutputStream(finalDestFile).use { fos ->
-                CipherInputStream(fis, cipher).use { cis ->
-                    val buffer = ByteArray(65536)
-                    var bytesRead: Int
-                    try {
-                        while (cis.read(buffer).also { bytesRead = it } != -1) {
-                            fos.write(buffer, 0, bytesRead)
-                        }
-                    } catch (e: Exception) {
-                        runCatching { fos.close() }
-                        runCatching { cis.close() }
-                        finalDestFile.delete()
-                        throw e
-                    }
-                }
-            }
-            return finalDestFile
-        }
-    }
 }

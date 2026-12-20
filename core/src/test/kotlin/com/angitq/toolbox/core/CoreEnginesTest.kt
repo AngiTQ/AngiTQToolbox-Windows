@@ -127,38 +127,92 @@ class CoreEnginesTest {
     }
 
     @Test
-    fun fileCamouflage_polyglotZip_and_mencEncryptedPng_roundTrip() {
+    fun fileCamouflage_polyglotZip7zRar_directAppend_and_probe() {
         val work = tempFolder.newFolder("camo")
         val coverPng = File(work, "cover.png")
         val img = BufferedImage(2, 2, BufferedImage.TYPE_INT_ARGB)
         ImageIO.write(img, "png", coverPng)
 
-        val secretFile = File(work, "secret_note.txt")
-        secretFile.writeText("Hello AngiTQ Windows Desktop 2026!", Charsets.UTF_8)
-
-        val disguised = File(work, "disguised_cover.png")
-        FileCamouflageEngine.createPolyglotDisguise(
+        // 1. Existing ZIP direct append + probe + restore
+        val existingZip = File(work, "payload.zip")
+        java.util.zip.ZipOutputStream(existingZip.outputStream()).use { zos ->
+            zos.putNextEntry(java.util.zip.ZipEntry("secret_note.txt"))
+            zos.write("Hello AngiTQ Windows Desktop 2026!".toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+        }
+        val disguisedZip = File(work, "disguised_zip.png")
+        FileCamouflageEngine.createPolyglotFromExistingArchive(
             coverFile = coverPng,
-            payloadFiles = listOf(secretFile),
-            outputFile = disguised,
-            password = "pass123"
+            archiveFile = existingZip,
+            outputFile = disguisedZip,
+            expectedFormat = "zip"
+        )
+        val probeZip = FileCamouflageEngine.probeFile(disguisedZip)
+        assertTrue(
+            "Expected EmbeddedArchive(zip, ${coverPng.length()}), got $probeZip",
+            probeZip is CamouflageProbe.EmbeddedArchive && probeZip.format == "zip" && probeZip.offset == coverPng.length()
+        )
+        val outZip = tempFolder.newFolder("camo_out_zip")
+        FileCamouflageEngine.restoreDisguisedFile(disguisedZip, outZip)
+        assertEquals("Hello AngiTQ Windows Desktop 2026!", File(outZip, "secret_note.txt").readText(Charsets.UTF_8))
+
+        // 2. Existing 7Z (valid 32-byte StartHeader with CRC32) direct append + probe
+        val header7z = ByteArray(32).apply {
+            this[0] = 0x37; this[1] = 0x7A; this[2] = 0xBC.toByte()
+            this[3] = 0xAF.toByte(); this[4] = 0x27; this[5] = 0x1C
+            this[6] = 0x00; this[7] = 0x04
+            val hBuf = this
+            val crc = java.util.zip.CRC32().apply { update(hBuf, 12, 20) }.value
+            this[8] = (crc and 0xFF).toByte()
+            this[9] = ((crc ushr 8) and 0xFF).toByte()
+            this[10] = ((crc ushr 16) and 0xFF).toByte()
+            this[11] = ((crc ushr 24) and 0xFF).toByte()
+        }
+        val fake7z = File(work, "payload.7z").apply { writeBytes(header7z + ByteArray(32)) }
+        val disguised7z = File(work, "disguised_7z.png")
+        FileCamouflageEngine.createPolyglotFromExistingArchive(
+            coverFile = coverPng,
+            archiveFile = fake7z,
+            outputFile = disguised7z,
+            expectedFormat = "7z"
+        )
+        val probe7z = FileCamouflageEngine.probeFile(disguised7z)
+        assertTrue(
+            "Expected EmbeddedArchive(7z, ${coverPng.length()}), got $probe7z",
+            probe7z is CamouflageProbe.EmbeddedArchive && probe7z.format == "7z" && probe7z.offset == coverPng.length()
         )
 
-        val probe1 = FileCamouflageEngine.probeFile(disguised)
-        assertTrue("Expected EmbeddedArchive(zip), got $probe1", probe1 is CamouflageProbe.EmbeddedArchive && probe1.format == "zip")
+        // 3. Official RAR5 (encrypted -hp HeaderType=4) direct append + probe
+        val rar5Bytes = byteArrayOf(
+            0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00, // RAR5 signature
+            0x11, 0x22, 0x33, 0x44,                         // HeaderCRC
+            0x08,                                           // HeaderSize vint = 8
+            0x04                                            // HeaderType = 4 (Archive encryption header)
+        ) + ByteArray(32)
+        val fakeRar5 = File(work, "payload.rar").apply { writeBytes(rar5Bytes) }
+        val disguisedRar = File(work, "disguised_rar.png")
+        FileCamouflageEngine.createPolyglotFromExistingArchive(
+            coverFile = coverPng,
+            archiveFile = fakeRar5,
+            outputFile = disguisedRar,
+            expectedFormat = "rar"
+        )
+        val probeRar = FileCamouflageEngine.probeFile(disguisedRar)
+        assertTrue(
+            "Expected EmbeddedArchive(rar, ${coverPng.length()}), got $probeRar",
+            probeRar is CamouflageProbe.EmbeddedArchive && probeRar.format == "rar" && probeRar.offset == coverPng.length()
+        )
 
-        val out1 = tempFolder.newFolder("camo_out1")
-        FileCamouflageEngine.restoreDisguisedFile(disguised, out1, password = "pass123")
-        assertEquals("Hello AngiTQ Windows Desktop 2026!", File(out1, "secret_note.txt").readText(Charsets.UTF_8))
-
-        val mencPng = File(work, "encrypted_video.png")
-        FileCamouflageEngine.createEncryptedPngDisguise(secretFile, "mySecretPwd", mencPng)
-        assertTrue(FileDetector.isEncryptedVideoPng(mencPng))
-        assertEquals(CamouflageProbe.EncryptedVideoPng, FileCamouflageEngine.probeFile(mencPng))
-
-        val out2 = tempFolder.newFolder("camo_out2")
-        FileCamouflageEngine.restoreDisguisedFile(mencPng, out2, password = "mySecretPwd")
-        assertEquals("Hello AngiTQ Windows Desktop 2026!", File(out2, "secret_note.txt").readText(Charsets.UTF_8))
+        // 4. Strict validation: passing ZIP in RAR mode must be rejected
+        val mismatchRejected = runCatching {
+            FileCamouflageEngine.createPolyglotFromExistingArchive(
+                coverFile = coverPng,
+                archiveFile = existingZip,
+                outputFile = File(work, "should_fail.png"),
+                expectedFormat = "rar"
+            )
+        }.exceptionOrNull()
+        assertTrue("Expected IllegalArgumentException for format mismatch", mismatchRejected is IllegalArgumentException)
     }
 
     @Test
