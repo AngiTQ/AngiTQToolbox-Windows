@@ -1,7 +1,6 @@
 package com.angitq.toolbox.desktop.ui
 
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -35,12 +34,15 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.awt.awtEventOrNull
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -1024,6 +1026,7 @@ private fun LiquidGlassFilePickerDialog(
                                                 if (downEv.type != PointerEventType.Press || !downEv.buttons.isPrimaryPressed) continue
                                                 val firstChange = downEv.changes.firstOrNull() ?: continue
                                                 if (firstChange.isConsumed) continue
+                                                if (firstChange.type == PointerType.Touch) continue
                                                 val downPos = firstChange.position
                                                 if (downPos.x >= size.width - scrollbarGuardPx) continue
 
@@ -1033,14 +1036,17 @@ private fun LiquidGlassFilePickerDialog(
                                                 val startedOnItem = itemBounds.values.any { rect ->
                                                     rect.width > 1f && rect.height > 1f && rect.contains(downPos)
                                                 }
-                                                // Windows Explorer parity: clicking blank space immediately clears selection
-                                                if (!startedOnItem && !ctrlHeld && !shiftHeld) {
+                                                // Windows Explorer parity: marquee box-selection ONLY starts on blank space
+                                                if (startedOnItem) continue
+                                                if (!ctrlHeld && !shiftHeld) {
                                                     if (selectedPaths.isNotEmpty()) {
                                                         selectedPaths = emptySet()
                                                         lastClickedIndex = -1
                                                     }
                                                 }
                                                 var dragging = false
+                                                val marqueeSlopPx = 10.dp.toPx()
+                                                val marqueeSlopSq = marqueeSlopPx * marqueeSlopPx
 
                                                 while (true) {
                                                     val ev = awaitPointerEvent(PointerEventPass.Initial)
@@ -1051,7 +1057,7 @@ private fun LiquidGlassFilePickerDialog(
                                                             if (!dragging) {
                                                                 val dx = pos.x - downPos.x
                                                                 val dy = pos.y - downPos.y
-                                                                if (dx * dx + dy * dy >= 36f) {
+                                                                if (dx * dx + dy * dy >= marqueeSlopSq) {
                                                                     dragging = true
                                                                 }
                                                             }
@@ -1433,6 +1439,22 @@ private fun PickerFileItem(
     onDoubleClick: () -> Unit
 ) {
     var hovered by remember { mutableStateOf(false) }
+    var lastPrimaryTapAtMs by remember(file.absolutePath) { mutableStateOf(0L) }
+    var lastDoubleClickAtMs by remember(file.absolutePath) { mutableStateOf(0L) }
+    var activePrimaryDownPos by remember(file.absolutePath) { mutableStateOf<Offset?>(null) }
+    var activePrimaryDownCtrl by remember(file.absolutePath) { mutableStateOf(false) }
+    var activePrimaryDownShift by remember(file.absolutePath) { mutableStateOf(false) }
+    var activePrimaryHandledAsDouble by remember(file.absolutePath) { mutableStateOf(false) }
+    var activePrimaryDragged by remember(file.absolutePath) { mutableStateOf(false) }
+    val density = LocalDensity.current
+    val mouseTapSlopSq = remember(density) {
+        val px = with(density) { 18.dp.toPx() }
+        px * px
+    }
+    val touchTapSlopSq = remember(density) {
+        val px = with(density) { 28.dp.toPx() }
+        px * px
+    }
     val isArchive = remember(file.absolutePath) { !file.isDirectory && ArchiveEngine.isArchiveOrSplitFile(file) }
     val bg = when {
         isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.68f)
@@ -1461,12 +1483,74 @@ private fun PickerFileItem(
                 .onPointerEvent(PointerEventType.Exit) { hovered = false }
                 .onPointerEvent(PointerEventType.Press) { ev ->
                     if (ev.changes.any { it.isConsumed }) return@onPointerEvent
-                    if (ev.buttons.isPrimaryPressed) {
-                        onClick(ev.keyboardModifiers.isCtrlPressed, ev.keyboardModifiers.isShiftPressed)
+                    val firstCh = ev.changes.firstOrNull() ?: return@onPointerEvent
+                    if (ev.buttons.isPrimaryPressed || (firstCh.type == PointerType.Touch && !ev.buttons.isSecondaryPressed)) {
+                        val change = firstCh
+                        val now = System.currentTimeMillis()
+                        val ctrl = ev.keyboardModifiers.isCtrlPressed
+                        val shift = ev.keyboardModifiers.isShiftPressed
+                        val awtClickCount = ev.awtEventOrNull?.clickCount ?: 1
+                        val canDouble = !ctrl && !shift && (now - lastDoubleClickAtMs) > 250L
+                        val isSystemDouble = canDouble && awtClickCount >= 2
+                        val isTimedDouble = canDouble && lastPrimaryTapAtMs > 0L && (now - lastPrimaryTapAtMs) in 1L..550L
+                        if (isSystemDouble || isTimedDouble) {
+                            lastPrimaryTapAtMs = 0L
+                            lastDoubleClickAtMs = now
+                            activePrimaryDownPos = null
+                            activePrimaryHandledAsDouble = true
+                            activePrimaryDragged = false
+                            ev.changes.forEach { it.consume() }
+                            onDoubleClick()
+                        } else {
+                            activePrimaryDownPos = change.position
+                            activePrimaryDownCtrl = ctrl
+                            activePrimaryDownShift = shift
+                            activePrimaryHandledAsDouble = false
+                            activePrimaryDragged = false
+                        }
                     }
                 }
-                .pointerInput(file.absolutePath) {
-                    detectTapGestures(onDoubleTap = { onDoubleClick() })
+                .onPointerEvent(PointerEventType.Move) { ev ->
+                    val down = activePrimaryDownPos ?: return@onPointerEvent
+                    if (!activePrimaryDragged) {
+                        val ch = ev.changes.firstOrNull() ?: return@onPointerEvent
+                        val pos = ch.position
+                        val slopSq = if (ch.type == PointerType.Touch) touchTapSlopSq else mouseTapSlopSq
+                        val dx = pos.x - down.x
+                        val dy = pos.y - down.y
+                        if (dx * dx + dy * dy > slopSq) {
+                            activePrimaryDragged = true
+                            lastPrimaryTapAtMs = 0L
+                        }
+                    }
+                }
+                .onPointerEvent(PointerEventType.Release) { ev ->
+                    if (activePrimaryHandledAsDouble) {
+                        activePrimaryHandledAsDouble = false
+                        activePrimaryDownPos = null
+                        return@onPointerEvent
+                    }
+                    val down = activePrimaryDownPos ?: return@onPointerEvent
+                    activePrimaryDownPos = null
+                    if (ev.changes.any { it.isConsumed }) return@onPointerEvent
+                    val ch = ev.changes.firstOrNull()
+                    val pos = ch?.position ?: down
+                    val slopSq = if (ch?.type == PointerType.Touch) touchTapSlopSq else mouseTapSlopSq
+                    val dx = pos.x - down.x
+                    val dy = pos.y - down.y
+                    val movedTooFar = activePrimaryDragged || (dx * dx + dy * dy > slopSq)
+                    activePrimaryDragged = false
+                    if (!movedTooFar) {
+                        val now = System.currentTimeMillis()
+                        if (!activePrimaryDownCtrl && !activePrimaryDownShift) {
+                            lastPrimaryTapAtMs = now
+                        } else {
+                            lastPrimaryTapAtMs = 0L
+                        }
+                        onClick(activePrimaryDownCtrl, activePrimaryDownShift)
+                    } else {
+                        lastPrimaryTapAtMs = 0L
+                    }
                 }
         ) {
             if (isGrid) {
@@ -1501,14 +1585,19 @@ private fun PickerFileItem(
                                 .align(Alignment.TopStart)
                                 .padding(2.dp)
                                 .onPointerEvent(PointerEventType.Press) { ev ->
-                                    if (ev.buttons.isPrimaryPressed) ev.changes.forEach { it.consume() }
+                                    if (ev.buttons.isPrimaryPressed || (ev.changes.firstOrNull()?.type == PointerType.Touch && !ev.buttons.isSecondaryPressed)) ev.changes.forEach { it.consume() }
+                                }
+                                .onPointerEvent(PointerEventType.Release) { ev ->
+                                    ev.changes.forEach { it.consume() }
                                 }
                         ) {
-                            Checkbox(
-                                checked = isSelected,
-                                onCheckedChange = { onToggleCheck() },
-                                modifier = Modifier.size(26.dp)
-                            )
+                            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                                Checkbox(
+                                    checked = isSelected,
+                                    onCheckedChange = { onToggleCheck() },
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1520,15 +1609,21 @@ private fun PickerFileItem(
                 ) {
                     if (showCheckbox) {
                         Box(
-                            modifier = Modifier.onPointerEvent(PointerEventType.Press) { ev ->
-                                if (ev.buttons.isPrimaryPressed) ev.changes.forEach { it.consume() }
-                            }
+                            modifier = Modifier
+                                .onPointerEvent(PointerEventType.Press) { ev ->
+                                    if (ev.buttons.isPrimaryPressed || (ev.changes.firstOrNull()?.type == PointerType.Touch && !ev.buttons.isSecondaryPressed)) ev.changes.forEach { it.consume() }
+                                }
+                                .onPointerEvent(PointerEventType.Release) { ev ->
+                                    ev.changes.forEach { it.consume() }
+                                }
                         ) {
-                            Checkbox(
-                                checked = isSelected,
-                                onCheckedChange = { onToggleCheck() },
-                                modifier = Modifier.size(22.dp)
-                            )
+                            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                                Checkbox(
+                                    checked = isSelected,
+                                    onCheckedChange = { onToggleCheck() },
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
                         }
                     }
                     Box(Modifier.size(30.dp), contentAlignment = Alignment.Center) {
