@@ -137,13 +137,36 @@ afterEvaluate {
 
                 val appRoot = layout.buildDirectory.dir("compose/binaries/main-release/app/AngiTQToolbox").get().asFile
                 val appDir = appRoot.resolve("app")
-                val javaExe = appRoot.resolve("runtime/bin/java.exe")
+                val runtimeBinDir = appRoot.resolve("runtime/bin")
+                val javaExe = runtimeBinDir.resolve("java.exe")
                 val launcherExe = appRoot.resolve("AngiTQToolbox.exe")
                 val cfgFile = appDir.resolve("AngiTQToolbox.cfg")
-                if (!javaExe.exists() || !appDir.exists() || !cfgFile.exists()) {
-                    logger.warn("Skipping AppCDS generation: missing runtime/cfg under $appRoot")
+                if (!runtimeBinDir.exists() || !appDir.exists() || !cfgFile.exists()) {
+                    logger.warn("Skipping AppCDS generation: missing runtimeBin/appDir/cfg under $appRoot")
                     return@doLast
                 }
+
+                // jpackage runs jlink with --strip-native-commands, so runtime/bin has jvm.dll & lib/modules
+                // but omits java.exe. Temporarily stage the matching build JDK's java.exe into runtime/bin so
+                // -Xshare:dump targets the EXACT jlinked runtime/lib/modules jimage, then delete java.exe afterward.
+                val jdkBinDir = File(System.getProperty("java.home"), "bin")
+                val hostJavaExe = jdkBinDir.resolve("java.exe")
+                val stagedFiles = mutableListOf<File>()
+                if (!javaExe.exists()) {
+                    if (!hostJavaExe.exists()) {
+                        logger.warn("Skipping AppCDS generation: host java.exe not found at $hostJavaExe")
+                        return@doLast
+                    }
+                    hostJavaExe.copyTo(javaExe, overwrite = true)
+                    stagedFiles.add(javaExe)
+                    val hostJli = jdkBinDir.resolve("jli.dll")
+                    val dstJli = runtimeBinDir.resolve("jli.dll")
+                    if (!dstJli.exists() && hostJli.exists()) {
+                        hostJli.copyTo(dstJli, overwrite = true)
+                        stagedFiles.add(dstJli)
+                    }
+                }
+                try {
 
                 // Extract exact ordered classpath from jpackage's generated AngiTQToolbox.cfg
                 // so -Xshare:dump matches runtime classpath 100% identically.
@@ -224,6 +247,10 @@ afterEvaluate {
                     logger.warn("AppCDS -Xshare:on verification failed (exit=$verifyCdsExit); removing archive")
                     cdsArchiveFile.delete()
                     return@doLast
+                }
+
+                } finally {
+                    stagedFiles.forEach { f -> runCatching { f.delete() } }
                 }
 
                 // Smoke-test the actual jpackage native launcher EXE with all jvmArgs from AngiTQToolbox.cfg
