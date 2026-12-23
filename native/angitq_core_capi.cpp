@@ -141,7 +141,7 @@ static std::shared_ptr<bit7z::Bit7zLibrary> getSelfBit7zLibrary() {
 static const bit7z::BitInFormat* resolveBitInFormat(const std::string& rawFmt) {
     std::string f = rawFmt;
     std::transform(f.begin(), f.end(), f.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (f == "auto" || f.empty()) return &bit7z::BitFormat::Auto;
+    if (f == "auto" || f.empty()) return &bit7z::BitFormat::SevenZip;
     if (f == "7z") return &bit7z::BitFormat::SevenZip;
     if (f == "zip" || f == "apk" || f == "jar" || f == "docx" || f == "xlsx" || f == "pptx") return &bit7z::BitFormat::Zip;
     if (f == "tar") return &bit7z::BitFormat::Tar;
@@ -164,18 +164,18 @@ static const bit7z::BitInFormat* resolveBitInFormat(const std::string& rawFmt) {
     if (f == "z") return &bit7z::BitFormat::Z;
     if (f == "vhd") return &bit7z::BitFormat::Vhd;
     if (f == "vhdx") return &bit7z::BitFormat::Vhdx;
-    if (f == "vmdk") return &bit7z::BitFormat::Vmdk;
-    if (f == "vdi") return &bit7z::BitFormat::Vdi;
+    if (f == "vmdk") return &bit7z::BitFormat::VMDK;
+    if (f == "vdi") return &bit7z::BitFormat::VDI;
     if (f == "qcow" || f == "qcow2") return &bit7z::BitFormat::QCow;
     if (f == "ext" || f == "ext4") return &bit7z::BitFormat::Ext;
     if (f == "fat") return &bit7z::BitFormat::Fat;
     if (f == "ntfs") return &bit7z::BitFormat::Ntfs;
     if (f == "squashfs") return &bit7z::BitFormat::SquashFS;
     if (f == "gpt") return &bit7z::BitFormat::GPT;
-    if (f == "mbr") return &bit7z::BitFormat::MBR;
+    if (f == "mbr") return &bit7z::BitFormat::Mbr;
     if (f == "split" || f == "001") return &bit7z::BitFormat::Split;
     if (f == "lzma") return &bit7z::BitFormat::Lzma;
-    return &bit7z::BitFormat::Auto;
+    return &bit7z::BitFormat::SevenZip;
 }
 
 static const bit7z::BitInOutFormat* resolveBitOutFormat(const std::string& rawFmt) {
@@ -603,7 +603,7 @@ ANGITQ_API const char* ANGITQ_CALL angitq_get_unrar_version(void) {
 }
 
 ANGITQ_API void ANGITQ_CALL angitq_set_zip_codepage(uint32_t codepage) {
-    LegacyEncoding::setZipCodePage(codepage);
+    LegacyEncoding::SetGlobalZipCodePage(codepage);
 }
 
 ANGITQ_API int ANGITQ_CALL angitq_decompress(
