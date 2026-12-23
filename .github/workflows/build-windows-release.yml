@@ -2,8 +2,7 @@ name: Build Windows Desktop (.exe)
 
 on:
   push:
-    branches: [ main ]
-    tags: [ 'v*' ]
+    tags: [ 'v2*' ]
   workflow_dispatch:
     inputs:
       arch:

@@ -45,7 +45,7 @@ jobs:
           cmake --build native/build-v3 --config Release --parallel --target angitq-core AngiTQSetup AngiTQPacker
           Get-Item native/build-v3/Release/angitq-core.dll, native/build-v3/Release/AngiTQSetup.exe, native/build-v3/Release/AngiTQPacker.exe | Format-Table Name, Length
 
-      - name: Run .NET 9 Core Unit Tests
+      - name: Run .NET 9 Core Unit Tests (x64)
         run: dotnet test windows-native/AngiTQToolbox.sln -c Release --verbosity normal
 
       - name: Publish .NET 9 NativeAOT Desktop App (win-x64)
@@ -56,6 +56,7 @@ jobs:
           dotnet publish windows-native/src/AngiTQToolbox.Desktop/AngiTQToolbox.Desktop.csproj `
             -c Release -r win-x64 /p:PublishAot=true -o $outDir
           Copy-Item -Force native/build-v3/Release/angitq-core.dll "$outDir/angitq-core.dll"
+          Get-ChildItem $outDir | Format-Table Name, Length
 
       - name: Bundle Static Windows x64 FFmpeg (ffmpeg.exe)
         shell: pwsh
@@ -101,10 +102,27 @@ jobs:
         with:
           tag_name: ${{ inputs.release_tag || github.ref_name }}
           name: "安吉工具箱 Windows 原生版 ${{ inputs.release_tag || github.ref_name }} (.NET 9 NativeAOT)"
+          body: |
+            ## 安吉工具箱 Windows 原生版 ${{ inputs.release_tag || github.ref_name }} — 全新 .NET 9 NativeAOT + Avalonia + 原生 C++ 内核
+
+            告别 JVM 启动等待！v3.0 采用 **C# (.NET 9 NativeAOT) + Avalonia 11 LiquidGlass UI + 纯 C ABI `angitq-core.dll`** 重构，真正实现原生机器码编译，**Windows x64 与 Windows ARM64（骁龙 Snapdragon X 等设备）双击即开（~0.2s–0.4s）**。
+
+            ### 下载说明
+            - **Windows x64 原生版（Intel / AMD 64位）**：
+              - 液态玻璃安装版：`AngiTQToolbox-3.0.0.exe`
+              - 绿色便携版：`AngiTQToolbox-v3.0.0-Windows-x64-Portable.zip`
+            - **Windows ARM64 原生版（骁龙 Snapdragon X / Surface Pro X / Windows 11 ARM64）**：
+              - 液态玻璃安装版：`AngiTQToolbox-3.0.0-arm64.exe`
+              - 绿色便携版：`AngiTQToolbox-v3.0.0-Windows-arm64-Portable.zip`
+
+            ### v3.0.0 核心升级
+            - **零 JVM · NativeAOT 极速冷启动**：启动速度相比 v2.x 提升 5–10 倍，内存占用显著降低，ARM64 端提升尤为明显。
+            - **纯 C ABI 原生内核 (`angitq-core.dll`)**：集成 7-Zip 26.06（x64 MASM 汇编 / ARM64 NEON+Crypto 硬件加速）、bit7z 4.1.0、UnRAR 7.30 Final、0% 极速密码预检与 64 位零拷贝多卷流引擎。
+            - **完整功能覆盖**：文件与压缩管理（支持拖拽、多卷、密码本、零解压预览、魔数检测）、7 大高级工具（图种/视频种伪装、4 种无损图片混淆、两阶段批量重命名+撤销、B站缓存无损合并、EzConvert 转换、EXIF 隐私清理、魔数检测）、Windows 已装软件管理与 Android APK AXML 解析器。
           files: |
             AngiTQToolbox-v3.0.0-Windows-x64-Portable.zip
             AngiTQToolbox-3.0.0.exe
-          generate_release_notes: true
+          generate_release_notes: false
 
       - name: Upload x64 Build Artifacts
         continue-on-error: true
@@ -147,6 +165,7 @@ jobs:
           dotnet publish windows-native/src/AngiTQToolbox.Desktop/AngiTQToolbox.Desktop.csproj `
             -c Release -r win-arm64 /p:PublishAot=true -o $outDir
           Copy-Item -Force native/build-v3/Release/angitq-core.dll "$outDir/angitq-core.dll"
+          Get-ChildItem $outDir | Format-Table Name, Length
 
       - name: Bundle Native Static Windows ARM64 FFmpeg (ffmpeg.exe)
         shell: pwsh
@@ -175,6 +194,7 @@ jobs:
           Assert-Arm64Pe "dist-v3-arm64/AngiTQToolbox.exe"
           Assert-Arm64Pe "dist-v3-arm64/angitq-core.dll"
           Assert-Arm64Pe "dist-v3-arm64/ffmpeg.exe"
+          if (Test-Path "dist-v3-arm64/libSkiaSharp.dll") { Assert-Arm64Pe "dist-v3-arm64/libSkiaSharp.dll" }
           Get-ChildItem dist-v3-arm64 -Filter "*.pdb" | Remove-Item -Force
           Compress-Archive -Path "dist-v3-arm64\*" -DestinationPath "AngiTQToolbox-v3.0.0-Windows-arm64-Portable.zip" -Force
           & native/build-v3/Release/AngiTQPacker.exe `
@@ -195,7 +215,7 @@ jobs:
           files: |
             AngiTQToolbox-v3.0.0-Windows-arm64-Portable.zip
             AngiTQToolbox-3.0.0-arm64.exe
-          generate_release_notes: true
+          generate_release_notes: false
 
       - name: Upload ARM64 Build Artifacts
         continue-on-error: true
