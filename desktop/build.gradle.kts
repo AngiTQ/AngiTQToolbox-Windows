@@ -141,6 +141,7 @@ afterEvaluate {
                 val javaExe = runtimeBinDir.resolve("java.exe")
                 val launcherExe = appRoot.resolve("AngiTQToolbox.exe")
                 val cfgFile = appDir.resolve("AngiTQToolbox.cfg")
+                val cdsArchiveFile = appDir.resolve("app-cds.jsa")
                 if (!runtimeBinDir.exists() || !appDir.exists() || !cfgFile.exists()) {
                     logger.warn("Skipping AppCDS generation: missing runtimeBin/appDir/cfg under $appRoot")
                     return@doLast
@@ -194,7 +195,6 @@ afterEvaluate {
 
                 val cdsTmpDir = layout.buildDirectory.dir("tmp/appcds").get().asFile.apply { mkdirs() }
                 val classListFile = cdsTmpDir.resolve("classes.lst")
-                val cdsArchiveFile = appDir.resolve("app-cds.jsa")
                 if (cdsArchiveFile.exists()) cdsArchiveFile.delete()
 
                 logger.lifecycle("Generating JVM AppCDS class list for fast Windows cold start...")
