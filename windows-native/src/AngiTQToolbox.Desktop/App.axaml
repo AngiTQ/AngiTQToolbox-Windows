@@ -1,0 +1,117 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="AngiTQToolbox.Desktop.App"
+             RequestedThemeVariant="Default">
+  <Application.Styles>
+    <FluentTheme />
+
+    <!-- Global Typography & LiquidGlass Controls -->
+    <Style Selector="Window">
+      <Setter Property="FontFamily" Value="Microsoft YaHei UI, Segoe UI, Noto Sans CJK SC, sans-serif" />
+      <Setter Property="Background" Value="{DynamicResource AppCanvasBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
+
+    <Style Selector="Border.glass-card">
+      <Setter Property="Background" Value="{DynamicResource GlassSurfaceBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource GlassBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="14" />
+    </Style>
+
+    <Style Selector="Border.glass-sidebar">
+      <Setter Property="Background" Value="{DynamicResource SidebarSurfaceBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource GlassBorderBrush}" />
+      <Setter Property="BorderThickness" Value="0,0,1,0" />
+    </Style>
+
+    <Style Selector="Button.primary">
+      <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+      <Setter Property="Foreground" Value="#FFFFFF" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="14,8" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Button.primary:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource AccentHoverBrush}" />
+      <Setter Property="Foreground" Value="#FFFFFF" />
+    </Style>
+
+    <Style Selector="Button.glass-btn">
+      <Setter Property="Background" Value="{DynamicResource GlassControlBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource GlassBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="12,7" />
+    </Style>
+    <Style Selector="Button.glass-btn:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource GlassControlHoverBrush}" />
+    </Style>
+
+    <Style Selector="Button.nav-item">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="12,10" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+    </Style>
+    <Style Selector="Button.nav-item.active">
+      <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+
+    <Style Selector="TextBox">
+      <Setter Property="CornerRadius" Value="10" />
+    </Style>
+    <Style Selector="ComboBox">
+      <Setter Property="CornerRadius" Value="10" />
+    </Style>
+  </Application.Styles>
+
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <!-- LiquidGlass Light Indigo -->
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="AppCanvasBrush" Color="#F4F6FB" />
+          <SolidColorBrush x:Key="SidebarSurfaceBrush" Color="#FBFDFE" />
+          <SolidColorBrush x:Key="GlassSurfaceBrush" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="GlassControlBrush" Color="#F1F4FA" />
+          <SolidColorBrush x:Key="GlassControlHoverBrush" Color="#E6ECF7" />
+          <SolidColorBrush x:Key="GlassBorderBrush" Color="#E2E8F0" />
+          <SolidColorBrush x:Key="AccentBrush" Color="#4F46E5" />
+          <SolidColorBrush x:Key="AccentHoverBrush" Color="#4338CA" />
+          <SolidColorBrush x:Key="AccentSoftBrush" Color="#EEF2FF" />
+          <SolidColorBrush x:Key="SuccessBrush" Color="#059669" />
+          <SolidColorBrush x:Key="DangerBrush" Color="#DC2626" />
+          <SolidColorBrush x:Key="WarningBrush" Color="#D97706" />
+          <SolidColorBrush x:Key="TextPrimaryBrush" Color="#0F172A" />
+          <SolidColorBrush x:Key="TextSecondaryBrush" Color="#64748B" />
+          <SolidColorBrush x:Key="OverlayBackdropBrush" Color="#660F172A" />
+        </ResourceDictionary>
+
+        <!-- LiquidGlass OLED Dark Indigo -->
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="AppCanvasBrush" Color="#060811" />
+          <SolidColorBrush x:Key="SidebarSurfaceBrush" Color="#0B0F1E" />
+          <SolidColorBrush x:Key="GlassSurfaceBrush" Color="#11162A" />
+          <SolidColorBrush x:Key="GlassControlBrush" Color="#192038" />
+          <SolidColorBrush x:Key="GlassControlHoverBrush" Color="#232D4D" />
+          <SolidColorBrush x:Key="GlassBorderBrush" Color="#252E4A" />
+          <SolidColorBrush x:Key="AccentBrush" Color="#686DF5" />
+          <SolidColorBrush x:Key="AccentHoverBrush" Color="#7C80FF" />
+          <SolidColorBrush x:Key="AccentSoftBrush" Color="#1D2246" />
+          <SolidColorBrush x:Key="SuccessBrush" Color="#10B981" />
+          <SolidColorBrush x:Key="DangerBrush" Color="#EF4444" />
+          <SolidColorBrush x:Key="WarningBrush" Color="#F59E0B" />
+          <SolidColorBrush x:Key="TextPrimaryBrush" Color="#F8FAFC" />
+          <SolidColorBrush x:Key="TextSecondaryBrush" Color="#94A3B8" />
+          <SolidColorBrush x:Key="OverlayBackdropBrush" Color="#88020617" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
+</Application>

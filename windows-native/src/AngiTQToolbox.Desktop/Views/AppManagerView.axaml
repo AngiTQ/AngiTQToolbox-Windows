@@ -1,0 +1,106 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AngiTQToolbox.Desktop.ViewModels"
+             xmlns:tools="using:AngiTQToolbox.Core.Tools"
+             x:Class="AngiTQToolbox.Desktop.Views.AppManagerView"
+             x:DataType="vm:AppManagerViewModel">
+
+  <Grid RowDefinitions="Auto,*" Margin="20">
+    <!-- Top Sub-tab Switcher -->
+    <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="10" Margin="0,0,0,16">
+      <Button Classes="nav-item" Classes.active="{Binding IsWindowsAppsTab}" Width="180"
+              Command="{Binding SelectSubTabCommand}" CommandParameter="0" Content="🪟 Windows 已装软件" />
+      <Button Classes="nav-item" Classes.active="{Binding IsApkAnalyzerTab}" Width="180"
+              Command="{Binding SelectSubTabCommand}" CommandParameter="1" Content="🤖 Android APK 解析" />
+    </StackPanel>
+
+    <!-- Windows Installed Apps Pane -->
+    <Grid Grid.Row="1" RowDefinitions="Auto,*" IsVisible="{Binding IsWindowsAppsTab}">
+      <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" Margin="0,0,0,12">
+        <TextBox Grid.Column="0" Watermark="🔍 按软件名称或发布者搜索..." Text="{Binding AppSearchQuery}" Margin="0,0,10,0" />
+        <TextBlock Grid.Column="1" Text="{Binding AppsSummary}" VerticalAlignment="Center"
+                   Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,12,0" />
+        <Button Grid.Column="2" Classes="primary" Content="↻ 刷新列表" Command="{Binding RefreshAppsCommand}" />
+      </Grid>
+
+      <Border Grid.Row="1" Classes="glass-card" Padding="6">
+        <ListBox ItemsSource="{Binding InstalledApps}" Background="Transparent">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="tools:InstalledWindowsApp">
+              <Grid ColumnDefinitions="*,140,120,Auto,Auto" Margin="6,5">
+                <StackPanel Grid.Column="0" Spacing="2">
+                  <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Text="{Binding Publisher}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <TextBlock Grid.Column="1" Text="{Binding DisplayVersion}" VerticalAlignment="Center"
+                           Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" />
+                <TextBlock Grid.Column="2" Text="{Binding Scope}" VerticalAlignment="Center"
+                           Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" />
+                <Button Grid.Column="3" Classes="glass-btn" Content="目录" Padding="10,4" Margin="0,0,6,0"
+                        Command="{Binding $parent[UserControl].((vm:AppManagerViewModel)DataContext).OpenInstallFolderCommand}"
+                        CommandParameter="{Binding}" />
+                <Button Grid.Column="4" Classes="glass-btn" Content="卸载" Padding="10,4"
+                        Command="{Binding $parent[UserControl].((vm:AppManagerViewModel)DataContext).UninstallAppCommand}"
+                        CommandParameter="{Binding}" />
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Border>
+    </Grid>
+
+    <!-- Android APK Analyzer Pane -->
+    <ScrollViewer Grid.Row="1" IsVisible="{Binding IsApkAnalyzerTab}">
+      <StackPanel Spacing="16" MaxWidth="820" HorizontalAlignment="Left">
+        <Border Classes="glass-card" Padding="18">
+          <StackPanel Spacing="12">
+            <TextBlock Text="Android APK 二进制清单 (AXML) 深度解析器" FontSize="16" FontWeight="Bold" />
+            <Grid ColumnDefinitions="*,Auto,Auto">
+              <TextBox Grid.Column="0" Watermark="选择 .apk 安装包文件..." Text="{Binding ApkFilePath}" Margin="0,0,8,0" />
+              <Button Grid.Column="1" Classes="glass-btn" Content="浏览..." Click="PickApk_Click" Margin="0,0,8,0" />
+              <Button Grid.Column="2" Classes="primary" Content="解析 APK" Command="{Binding AnalyzeApkCommand}" />
+            </Grid>
+          </StackPanel>
+        </Border>
+
+        <Border Classes="glass-card" Padding="20" IsVisible="{Binding HasApkInfo}">
+          <StackPanel Spacing="14">
+            <Grid ColumnDefinitions="72,*">
+              <Border Grid.Column="0" Width="64" Height="64" CornerRadius="14" ClipToBounds="True"
+                      Background="{DynamicResource AccentSoftBrush}" HorizontalAlignment="Left">
+                <Image Source="{Binding ApkIconBitmap}" Stretch="UniformToFill" />
+              </Border>
+              <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                <TextBlock Text="{Binding ApkInfo.FileName}" FontSize="17" FontWeight="Bold" />
+                <TextBlock Text="{Binding ApkInfo.PackageName, StringFormat='包名: {0}'}" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" />
+                <TextBlock Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12.5">
+                  <Run Text="版本: " />
+                  <Run Text="{Binding ApkInfo.VersionName}" />
+                  <Run Text=" (" />
+                  <Run Text="{Binding ApkInfo.VersionCode}" />
+                  <Run Text=") · 大小: " />
+                  <Run Text="{Binding ApkSizeText}" />
+                  <Run Text=" · SDK: " />
+                  <Run Text="{Binding ApkInfo.MinSdk}" />
+                  <Run Text=" → " />
+                  <Run Text="{Binding ApkInfo.TargetSdk}" />
+                </TextBlock>
+              </StackPanel>
+            </Grid>
+
+            <TextBlock Text="声明权限列表" FontWeight="SemiBold" Margin="0,6,0,0" />
+            <Border Background="{DynamicResource GlassControlBrush}" CornerRadius="10" Padding="10" MaxHeight="260">
+              <ListBox ItemsSource="{Binding ApkPermissions}" Background="Transparent">
+                <ListBox.ItemTemplate>
+                  <DataTemplate x:DataType="x:String">
+                    <TextBlock Text="{Binding}" FontFamily="Consolas, Microsoft YaHei UI" FontSize="12" />
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+            </Border>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+  </Grid>
+</UserControl>

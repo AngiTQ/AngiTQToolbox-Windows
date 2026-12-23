@@ -9,3 +9,9 @@ native/build/
 Thumbs.db
 desktop/resources/windows-x64/*.dll
 desktop/resources/windows-x64/ffmpeg.exe
+
+# .NET NativeAOT build outputs
+windows-native/**/bin/
+windows-native/**/obj/
+.vs/
+dist-v3-*/

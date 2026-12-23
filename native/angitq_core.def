@@ -1,0 +1,42 @@
+LIBRARY angitq-core
+EXPORTS
+    ; 7-Zip COM / bit7z self-load exports
+    CreateObject
+    CreateArchiver
+    CreateCoder
+    CreateDecoder
+    CreateEncoder
+    CreateHasher
+    GetHandlerProperty
+    GetHandlerProperty2
+    GetNumberOfFormats
+    GetIsArc
+    GetMethodProperty
+    GetNumberOfMethods
+    GetHasherProp
+    GetHashers
+    GetModuleProp
+    SetLargePageMode
+    SetLargePageMode2
+    SetCaseSensitive
+    SetCodecs
+    ; AngiTQ Pure C ABI exports for .NET 9 NativeAOT P/Invoke
+    angitq_get_7z_version
+    angitq_get_bit7z_version
+    angitq_get_unrar_version
+    angitq_set_zip_codepage
+    angitq_decompress
+    angitq_compress
+    angitq_list_entries
+    angitq_is_7z_encrypted
+    angitq_verify_password_multivolume
+    angitq_decompress_multivolume
+    angitq_list_entries_multivolume
+    angitq_rar_is_encrypted
+    angitq_rar_list_entries
+    angitq_rar_extract
+    angitq_win_extract_icon_argb
+    angitq_win_extract_shell_thumbnail_argb
+    angitq_free_buffer
+    angitq_win_shell_execute_open
+    angitq_win_is_dark_mode

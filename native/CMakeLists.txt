@@ -9,7 +9,10 @@ if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
-find_package(JNI REQUIRED)
+option(BUILD_JNI_BRIDGE "Build legacy JVM JNI bridge (unrar-jni.dll)" ON)
+if(BUILD_JNI_BRIDGE)
+    find_package(JNI QUIET)
+endif()
 
 if(WIN32)
     add_definitions(
@@ -469,46 +472,31 @@ set(BIT7Z_SOURCES
     ${BIT7Z_SRC_DIR}/internal/windows.cpp
 )
 
-set(EXTRA_WIN_SOURCES "")
+set(EXTRA_ASM_SOURCES "")
 set(USE_X64_LZMA_ASM OFF)
-if(WIN32)
-    set(EXTRA_WIN_SOURCES exports.def)
-    if(MSVC AND CMAKE_GENERATOR_PLATFORM STREQUAL "x64")
-        enable_language(ASM_MASM)
-        set(USE_X64_LZMA_ASM ON)
-        list(APPEND EXTRA_WIN_SOURCES lzma/Asm/x86/LzmaDecOpt.asm)
-    endif()
+if(WIN32 AND MSVC AND CMAKE_GENERATOR_PLATFORM STREQUAL "x64")
+    enable_language(ASM_MASM)
+    set(USE_X64_LZMA_ASM ON)
+    list(APPEND EXTRA_ASM_SOURCES lzma/Asm/x86/LzmaDecOpt.asm)
 endif()
 
-add_library(unrar-jni SHARED
-    unrar-jni.cpp
-    lzma-jni.cpp
-    bit7z-jni.cpp
-    win_icon_jni.cpp
+# Compile shared 7-Zip + bit7z + UnRAR + LegacyEncoding + x64 MASM objects ONCE
+add_library(angitq_native_objs OBJECT
     LegacyEncoding.cpp
     ${UNRAR_SOURCES}
     ${Z7_SOURCES}
     ${LZMA_C_SOURCES}
     ${BIT7Z_SOURCES}
-    ${EXTRA_WIN_SOURCES}
+    ${EXTRA_ASM_SOURCES}
 )
 
 if(USE_X64_LZMA_ASM)
     # Enable 7-Zip's hand-tuned x64 MASM LZMA/LZMA2 assembly decoder (LzmaDec_DecodeReal_3)
-    target_compile_definitions(unrar-jni PRIVATE Z7_LZMA_DEC_OPT)
+    target_compile_definitions(angitq_native_objs PRIVATE Z7_LZMA_DEC_OPT)
 endif()
 
-if(MSVC)
-    target_link_options(unrar-jni PRIVATE
-        $<$<CONFIG:Release>:/LTCG>
-        $<$<CONFIG:Release>:/OPT:REF>
-        $<$<CONFIG:Release>:/OPT:ICF>
-    )
-endif()
-
-target_include_directories(unrar-jni PRIVATE
+target_include_directories(angitq_native_objs PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
-    ${JNI_INCLUDE_DIRS}
     ${UNRAR_SRC_DIR}
     ${LZMA_C_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/lzma/Asm/x86
@@ -518,23 +506,88 @@ target_include_directories(unrar-jni PRIVATE
     bit7z/src
 )
 
+# 1. Pure C ABI native core DLL for .NET 9 NativeAOT + Avalonia Desktop (zero JVM/JNI dependency)
+set(CORE_WIN_DEF "")
 if(WIN32)
-    target_link_libraries(unrar-jni PRIVATE
-        shlwapi
-        powrprof
-        psapi
-        bcrypt
-        wbemuuid
-        shell32
-        advapi32
-        ole32
-        oleaut32
-        uuid
-        user32
-        gdi32
+    set(CORE_WIN_DEF angitq_core.def)
+endif()
+
+add_library(angitq-core SHARED
+    angitq_core_capi.cpp
+    $<TARGET_OBJECTS:angitq_native_objs>
+    ${CORE_WIN_DEF}
+)
+
+if(MSVC)
+    target_link_options(angitq-core PRIVATE
+        $<$<CONFIG:Release>:/LTCG>
+        $<$<CONFIG:Release>:/OPT:REF>
+        $<$<CONFIG:Release>:/OPT:ICF>
+    )
+endif()
+
+target_include_directories(angitq-core PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${UNRAR_SRC_DIR}
+    ${LZMA_C_DIR}
+    ${Z7_SRC_DIR}
+    bit7z/include
+    bit7z/include/bit7z
+    bit7z/src
+)
+
+if(WIN32)
+    target_link_libraries(angitq-core PRIVATE
+        shlwapi powrprof psapi bcrypt wbemuuid
+        shell32 advapi32 ole32 oleaut32 uuid user32 gdi32
     )
 else()
-    target_link_libraries(unrar-jni PRIVATE dl pthread)
+    target_link_libraries(angitq-core PRIVATE dl pthread)
+endif()
+
+# 2. Legacy JNI bridge DLL (built automatically when JDK/JNI is present)
+if(BUILD_JNI_BRIDGE AND JNI_FOUND)
+    set(JNI_WIN_DEF "")
+    if(WIN32)
+        set(JNI_WIN_DEF exports.def)
+    endif()
+
+    add_library(unrar-jni SHARED
+        unrar-jni.cpp
+        lzma-jni.cpp
+        bit7z-jni.cpp
+        win_icon_jni.cpp
+        $<TARGET_OBJECTS:angitq_native_objs>
+        ${JNI_WIN_DEF}
+    )
+
+    if(MSVC)
+        target_link_options(unrar-jni PRIVATE
+            $<$<CONFIG:Release>:/LTCG>
+            $<$<CONFIG:Release>:/OPT:REF>
+            $<$<CONFIG:Release>:/OPT:ICF>
+        )
+    endif()
+
+    target_include_directories(unrar-jni PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${JNI_INCLUDE_DIRS}
+        ${UNRAR_SRC_DIR}
+        ${LZMA_C_DIR}
+        ${Z7_SRC_DIR}
+        bit7z/include
+        bit7z/include/bit7z
+        bit7z/src
+    )
+
+    if(WIN32)
+        target_link_libraries(unrar-jni PRIVATE
+            shlwapi powrprof psapi bcrypt wbemuuid
+            shell32 advapi32 ole32 oleaut32 uuid user32 gdi32
+        )
+    else()
+        target_link_libraries(unrar-jni PRIVATE dl pthread)
+    endif()
 endif()
 
 # ==============================================================================
