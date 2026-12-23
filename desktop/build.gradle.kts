@@ -37,7 +37,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "AngiTQToolbox"
-            packageVersion = "2.0.9"
+            packageVersion = "2.0.10"
             description = "AngiTQToolbox Windows Desktop v2.0 - Full LiquidGlass Suite with Archive Split, Camouflage, Image Confusion, Bili Merge, EzConvert, EXIF, App Manager & APK Analyzer"
             vendor = "AngiTQ"
             copyright = "Copyright (c) 2026 AngiTQ"
@@ -144,7 +144,7 @@ afterEvaluate {
 
                 val stubExe = rootProject.file("native/build/Release/AngiTQSetup.exe")
                 val packerExe = rootProject.file("native/build/Release/AngiTQPacker.exe")
-                val outExe = dstDir.resolve("AngiTQToolbox-2.0.9.exe")
+                val outExe = dstDir.resolve("AngiTQToolbox-2.0.10.exe")
 
                 if (!stubExe.exists() || !packerExe.exists()) {
                     throw GradleException(

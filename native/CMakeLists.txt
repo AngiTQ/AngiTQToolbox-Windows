@@ -21,7 +21,21 @@ if(WIN32)
         -D_CRT_SECURE_NO_WARNINGS
     )
     if(MSVC)
-        add_compile_options(/O2 /EHsc /utf-8 /bigobj /wd4244 /wd4267 /wd4996 /wd4018 /wd4101)
+        add_compile_options(
+            $<$<COMPILE_LANGUAGE:C,CXX>:/O2>
+            $<$<COMPILE_LANGUAGE:C,CXX>:/Oi>
+            $<$<COMPILE_LANGUAGE:C,CXX>:/Ot>
+            $<$<COMPILE_LANGUAGE:C,CXX>:/Gw>
+            $<$<AND:$<COMPILE_LANGUAGE:C,CXX>,$<CONFIG:Release>>:/GL>
+            $<$<COMPILE_LANGUAGE:CXX>:/EHsc>
+            $<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>
+            $<$<COMPILE_LANGUAGE:C,CXX>:/bigobj>
+            $<$<COMPILE_LANGUAGE:C,CXX>:/wd4244>
+            $<$<COMPILE_LANGUAGE:C,CXX>:/wd4267>
+            $<$<COMPILE_LANGUAGE:C,CXX>:/wd4996>
+            $<$<COMPILE_LANGUAGE:C,CXX>:/wd4018>
+            $<$<COMPILE_LANGUAGE:C,CXX>:/wd4101>
+        )
     endif()
 else()
     add_compile_options(
@@ -219,11 +233,9 @@ set(Z7_SOURCES
     ${Z7_SRC_DIR}/7zip/Archive/IhexHandler.cpp
     ${Z7_SRC_DIR}/7zip/Archive/PpmdHandler.cpp
     ${Z7_SRC_DIR}/7zip/Archive/SparseHandler.cpp
-    ${Z7_SRC_DIR}/7zip/Archive/MubHandler.cpp
     ${Z7_SRC_DIR}/7zip/Archive/LvmHandler.cpp
     ${Z7_SRC_DIR}/7zip/Archive/AvbHandler.cpp
     ${Z7_SRC_DIR}/7zip/Archive/LpHandler.cpp
-    ${Z7_SRC_DIR}/7zip/Archive/ApmHandler.cpp
     ${Z7_SRC_DIR}/7zip/Archive/UefiHandler.cpp
     ${Z7_SRC_DIR}/7zip/Archive/Base64Handler.cpp
     ${Z7_SRC_DIR}/7zip/Archive/HandlerCont.cpp
@@ -458,8 +470,14 @@ set(BIT7Z_SOURCES
 )
 
 set(EXTRA_WIN_SOURCES "")
+set(USE_X64_LZMA_ASM OFF)
 if(WIN32)
     set(EXTRA_WIN_SOURCES exports.def)
+    if(MSVC AND CMAKE_GENERATOR_PLATFORM STREQUAL "x64")
+        enable_language(ASM_MASM)
+        set(USE_X64_LZMA_ASM ON)
+        list(APPEND EXTRA_WIN_SOURCES lzma/Asm/x86/LzmaDecOpt.asm)
+    endif()
 endif()
 
 add_library(unrar-jni SHARED
@@ -475,11 +493,25 @@ add_library(unrar-jni SHARED
     ${EXTRA_WIN_SOURCES}
 )
 
+if(USE_X64_LZMA_ASM)
+    # Enable 7-Zip's hand-tuned x64 MASM LZMA/LZMA2 assembly decoder (LzmaDec_DecodeReal_3)
+    target_compile_definitions(unrar-jni PRIVATE Z7_LZMA_DEC_OPT)
+endif()
+
+if(MSVC)
+    target_link_options(unrar-jni PRIVATE
+        $<$<CONFIG:Release>:/LTCG>
+        $<$<CONFIG:Release>:/OPT:REF>
+        $<$<CONFIG:Release>:/OPT:ICF>
+    )
+endif()
+
 target_include_directories(unrar-jni PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${JNI_INCLUDE_DIRS}
     ${UNRAR_SRC_DIR}
     ${LZMA_C_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/lzma/Asm/x86
     ${Z7_SRC_DIR}
     bit7z/include
     bit7z/include/bit7z
@@ -557,7 +589,12 @@ if(WIN32)
     )
     if(MSVC)
         # Manifest is embedded directly via AngiTQSetup.rc (RT_MANIFEST) -> disable duplicate linker manifest
-        target_link_options(AngiTQSetup PRIVATE /MANIFEST:NO)
+        target_link_options(AngiTQSetup PRIVATE
+            /MANIFEST:NO
+            $<$<CONFIG:Release>:/LTCG>
+            $<$<CONFIG:Release>:/OPT:REF>
+            $<$<CONFIG:Release>:/OPT:ICF>
+        )
     endif()
 
     add_executable(AngiTQPacker
@@ -568,4 +605,11 @@ if(WIN32)
         ${CMAKE_CURRENT_SOURCE_DIR}/installer
         ${LZMA_C_DIR}
     )
+    if(MSVC)
+        target_link_options(AngiTQPacker PRIVATE
+            $<$<CONFIG:Release>:/LTCG>
+            $<$<CONFIG:Release>:/OPT:REF>
+            $<$<CONFIG:Release>:/OPT:ICF>
+        )
+    endif()
 endif()

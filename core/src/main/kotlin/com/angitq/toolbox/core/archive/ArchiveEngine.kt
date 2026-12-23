@@ -1730,7 +1730,15 @@ object ArchiveEngine {
             else -> level
         }
         val effectiveMethod = when (fmt) {
-            "zip" -> if (level <= 0) "Copy" else "Deflate"
+            "zip" -> {
+                val base = if (level <= 0) "Copy" else "Deflate"
+                if (password.isNotEmpty()) {
+                    val encHint = if (zipEncryptionMode == ZipEncryptionMode.ZIP_STANDARD) "ZipCrypto" else "AES256"
+                    "$base|$encHint"
+                } else {
+                    base
+                }
+            }
             "7z" -> if (level <= 0) "Copy" else methodAlgo
             else -> ""
         }
@@ -1777,8 +1785,8 @@ object ArchiveEngine {
     }
 
     private fun splitFileIntoNumberedVolumes(source: File, baseDest: File, chunkSize: Long) {
-        val buf = ByteArray(256 * 1024)
-        BufferedInputStream(FileInputStream(source), 256 * 1024).use { ins ->
+        val buf = ByteArray(1024 * 1024)
+        BufferedInputStream(FileInputStream(source), 1024 * 1024).use { ins ->
             var partIndex = 1
             var remainingInFile = source.length()
             while (remainingInFile > 0L) {

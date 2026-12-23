@@ -28,7 +28,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.io.File
 import java.util.Locale
 
 /**
@@ -75,9 +74,6 @@ fun resolveDocumentFileIconType(extensionOrName: String): DocumentFileIconType? 
 
 fun isDedicatedDocumentFileExt(extensionOrName: String): Boolean =
     resolveDocumentFileIconType(extensionOrName) != null
-
-fun isDedicatedDocumentFile(file: File): Boolean =
-    !file.isDirectory && resolveDocumentFileIconType(file.extension) != null
 
 internal data class DocumentIconPalette(
     val backSheetTop: Color,

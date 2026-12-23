@@ -17,6 +17,8 @@
 #include "internal/macros.hpp"
 
 #include <7zip/IStream.h>
+#include <cstdint>
+#include <vector>
 
 namespace bit7z {
 
@@ -32,7 +34,7 @@ class CFileOutStream : public IOutStream, public CMyUnknownImp {
 
         auto operator=( CFileOutStream&& ) -> CFileOutStream& = delete;
 
-        MY_UNKNOWN_VIRTUAL_DESTRUCTOR( ~CFileOutStream() ) = default;
+        MY_UNKNOWN_VIRTUAL_DESTRUCTOR( ~CFileOutStream() );
 
 #ifdef _WIN32
         void setFileTime( FILETIME creation, FILETIME access, FILETIME modified ) const noexcept;
@@ -55,8 +57,13 @@ class CFileOutStream : public IOutStream, public CMyUnknownImp {
         MY_UNKNOWN_IMP1( IOutStream ) //-V2507 //-V2511 //-V835 //-V3504
 
     private:
+        static constexpr std::size_t kWriteBufferSize = 256 * 1024;
+        auto flushBuffer() const noexcept -> HRESULT;
+
         OutputFile mFile;
         fs::path mFilePath;
+        mutable std::vector< std::uint8_t > mWriteBuffer;
+        mutable std::size_t mBufferedBytes{ 0 };
 };
 
 } // namespace bit7z

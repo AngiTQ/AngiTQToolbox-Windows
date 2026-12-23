@@ -20,6 +20,7 @@
 #ifdef _WIN32
 #include "bitwindows.hpp" // For FILE_ATTRIBUTE_TAG_INFO and GetFileInformationByHandleEx.
 #else
+#include <fcntl.h>
 #include <sys/stat.h> // For S_IRUSR and S_IWUSR
 #include <unistd.h>
 
@@ -37,6 +38,10 @@ BIT7Z_ALWAYS_INLINE
 auto openFile( const native_string& filePath, OpenFlags openFlags ) -> handle_t {
 #ifdef _WIN32
     DWORD flagsAndAttributes = FILE_ATTRIBUTE_NORMAL;
+    if ( openFlags.accessFlag == AccessFlag::ReadOnly ) {
+        // Hint Windows Cache Manager to double sequential read-ahead prefetch windows on NVMe/NTFS.
+        flagsAndAttributes |= FILE_FLAG_SEQUENTIAL_SCAN;
+    }
     if ( hasFlag( openFlags.extraFlag, ExtraFlag::NoFollow ) ) {
         // Open the reparse point itself so CreateFileW doesn't traverse it.
         flagsAndAttributes |= FILE_FLAG_OPEN_REPARSE_POINT;
@@ -227,10 +232,18 @@ constexpr auto inputOpenFlags( BIT7Z_MAYBE_UNUSED bool storeOpenFiles ) noexcept
 } // namespace
 
 InputFile::InputFile( const native_string& filePath, bool storeOpenFiles )
-    : FileHandle{ filePath, inputOpenFlags( storeOpenFiles ) } {}
+    : FileHandle{ filePath, inputOpenFlags( storeOpenFiles ) } {
+#if !defined( _WIN32 ) && ( defined( __linux__ ) || defined( __ANDROID__ ) )
+    ( void )posix_fadvise( mHandle, 0, 0, POSIX_FADV_SEQUENTIAL );
+#endif
+}
 
 InputFile::InputFile( const native_string& filePath, ExtraFlag extraFlag )
-    : FileHandle{ filePath, makeOpenFlags( AccessFlag::ReadOnly, FileFlag::Existing, extraFlag ) } {}
+    : FileHandle{ filePath, makeOpenFlags( AccessFlag::ReadOnly, FileFlag::Existing, extraFlag ) } {
+#if !defined( _WIN32 ) && ( defined( __linux__ ) || defined( __ANDROID__ ) )
+    ( void )posix_fadvise( mHandle, 0, 0, POSIX_FADV_SEQUENTIAL );
+#endif
+}
 
 namespace {
 BIT7Z_ALWAYS_INLINE

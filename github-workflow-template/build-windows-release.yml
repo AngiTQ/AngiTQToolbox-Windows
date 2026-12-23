@@ -16,7 +16,7 @@ on:
           - arm64
           - x64
       release_tag:
-        description: 'Optional existing tag (e.g. v2.0.9) to attach release assets to'
+        description: 'Optional existing tag (e.g. v2.0.10) to attach release assets to'
         required: false
         default: ''
         type: string
@@ -343,23 +343,31 @@ jobs:
           tag_name: ${{ inputs.release_tag || github.ref_name }}
           name: "AngiTQ工具箱 Windows 桌面版 ${{ inputs.release_tag || github.ref_name }}"
           body: |
-            ## AngiTQ工具箱 Windows 桌面版 ${{ inputs.release_tag || github.ref_name }} — 大体积多分卷零拷贝直读与秒级密码校验（原生支持 Windows x64 与 Windows ARM64）
+            ## AngiTQ工具箱 Windows 桌面版 ${{ inputs.release_tag || github.ref_name }} — 压缩/解压全链路性能加速（原生支持 Windows x64 与 Windows ARM64）
 
             ### 下载版本说明
             - **Windows ARM64 原生版（骁龙 Snapdragon X / Surface Pro X / Windows 11 ARM64）**：
-              - 安装版：`AngiTQToolbox-2.0.9-arm64.exe`
+              - 安装版：`AngiTQToolbox-2.0.10-arm64.exe`
               - 绿色便携版：`AngiTQToolbox-Windows-arm64-Portable.zip`
-              - 全链路原生 ARM64 编译：**ARM64 JDK 21 运行时 + Compose Skiko Windows ARM64 原生渲染 + ARM64/NEON 硬件加速 `unrar-jni.dll`（7-Zip 26.06 / bit7z 4.1.0 / UnRAR 7.30 Final / Win32 图标提取）+ 原生静态 ARM64 FFmpeg (`ffmpeg.exe` / `ffprobe.exe`)**，零转译原生全速运行。
+              - 全链路原生 ARM64 编译：**ARM64 JDK 21 运行时 + Compose Skiko Windows ARM64 原生渲染 + ARM64/NEON/Crypto 硬件加速 `unrar-jni.dll`（MSVC `/GL` + `/LTCG` 全局优化、7-Zip 26.06 / bit7z 4.1.0 / UnRAR 7.30 Final）+ 原生静态 ARM64 FFmpeg (`ffmpeg.exe` / `ffprobe.exe`)**，零转译原生全速运行。
             - **Windows x64 原生版（传统 Intel / AMD 64 位电脑）**：
-              - 安装版：`AngiTQToolbox-2.0.9.exe`
+              - 安装版：`AngiTQToolbox-2.0.10.exe`
               - 绿色便携版：`AngiTQToolbox-Windows-x64-Portable.zip`
+              - 原生 x64 深度优化：**7-Zip 官方 x64 MASM 汇编 LZMA/LZMA2 解码器（`LzmaDecOpt.asm`）+ AES-NI 硬件加速 + MSVC `/GL` + `/LTCG` 链接时全局优化**。
 
-            ### v2.0.9 更新重点（同步 Android v1.12.6 内核）
-            - **彻底解决超 15GB 加密多分卷 7z 解压输入错误密码需等待 30%～45% 才报错的问题**：
-              - 底层 C++ 新增 64 位零拷贝虚拟分卷流 `MultiVolumeStreamBuf` / `MultiVolumeIStream`（基于 Win32 `CreateFileW` + `SetFilePointerEx` 原生 64 位大文件寻址与长路径/中文路径支持），对接 `bit7z::BitStreamExtractor` 直接跨分卷连续读取 `.7z.001/.7z.002/...`、伪装改后缀 7z 分卷及数字字节切片 `.zip.001/...`，彻底取消解压前长达数十秒的 15GB+ 临时文件物理合并复制与额外双倍磁盘空间占用。
-              - 新增原生毫秒级密码预检接口 `verifyArchivePasswordMultiVolumeNative`：在解压 0% 阶段即完成加密文件头（`-mhe=on`）与加密数据流首块内存解密测试（`-mhe=off`），密码错误或缺失密码 **1 秒内在 0% 立即提示**，不再白白等待复制与解压。
-              - 同步升级单文件大体积 7z 密码秒级预检、多分卷 7z/ZIP 零合并列表预览，以及进度回调取消时底层 7-Zip 即时中断能力。
-            - **延续 v2.0.8 特性**：双向 Office ↔ 压缩包智能内容识别纠错、Windows 双击 `.exe`/`.msi` 原生 UAC 安装启动、`UnRAR 7.30 Final + 7-Zip 26.06 + bit7z 4.1.0 + Zip4j 2.12.0 + 静态 FFmpeg`。
+            ### v2.0.10 更新重点（同步 Android v1.12.7 内核优化并针对 Windows x64 / ARM64 专项调优）
+            - **原生压缩/解压编译与汇编级加速**：
+              - **x64 & ARM64 双架构**：MSVC 全面启用 `/O2 /Oi /Ot /Gw /GL` 与 `/LTCG /OPT:REF /OPT:ICF` 全程序链接时优化（覆盖核心引擎 `unrar-jni.dll` 与安装程序）。
+              - **Windows x64 专项**：启用 7-Zip 官方手写 x64 MASM 汇编解码内核 `LzmaDecOpt.asm`（`Z7_LZMA_DEC_OPT`），显著提升 `.7z` / `.xz` LZMA2 解压吞吐。
+              - **Windows ARM64 专项**：充分发挥 NEON / ARMv8 Crypto AES / CRC32 硬件指令与多核并发性能，避免跨架构转译开销。
+            - **NTFS 文件 I/O 缓冲与顺序预读优化**：
+              - 底层 `CFileOutStream` 新增 **256 KB 懒分配写入缓冲**（大块 `>= 128 KB` 直写，Seek / SetSize / 修改文件时间戳前自动精确刷盘），大幅减少解压海量小文件时的内核系统调用次数。
+              - `InputFile` 只读打开自动附加 Win32 `FILE_FLAG_SEQUENTIAL_SCAN` 标志，提升 Windows 缓存管理器 NVMe/SSD 顺序预读吞吐；多分卷直读流与分卷切片缓冲升级至 **1 MB**（堆分配避免栈压力）。
+            - **加密 ZIP 硬件加速透传 & 桌面多核线程上限调优**：
+              - 原生压缩加密 ZIP 自动透传 `em=AES256` / `em=ZipCrypto`，默认调用 **AES-NI（x64）** 与 **ARMv8 Crypto（ARM64）** 硬件指令加速加密。
+              - 针对 Windows 桌面多核 CPU 与骁龙 X ARM64 平台调优线程上限（`7z`/`xz` 上限 12 线程避免字典内存暴涨与大小核长尾拖累，`zip`/`bz2`/`wim` 上限 16 线程）。
+            - **同步 Android 端精简冗余代码**：清理不可达归档处理器（`MubHandler` / `ApmHandler`）、无效 RAR 映射分支与冗余桌面 UI 辅助函数，进一步精简体积。
+            - **延续 v2.0.9 特性**：超 15GB 加密多分卷零拷贝直读 & 0% 毫秒级密码预检、双向 Office ↔ 压缩包智能识别、Windows 双击 `.exe`/`.msi` 原生启动、`UnRAR 7.30 Final + 7-Zip 26.06 + bit7z 4.1.0 + Zip4j 2.12.0 + 静态 FFmpeg`。
           files: |
             AngiTQToolbox-Windows-arm64-Portable.zip
             release-arm64/*.exe

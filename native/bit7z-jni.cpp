@@ -520,8 +520,6 @@ static const bit7z::BitInFormat* resolveBitInFormat(const std::string& fmt) {
 
     if (f == "7z") return &bit7z::BitFormat::SevenZip;
     if (f == "zip" || f == "jar" || f == "apk" || f == "cbz" || f == "zipx") return &bit7z::BitFormat::Zip;
-    if (f == "rar") return &bit7z::BitFormat::Rar;
-    if (f == "rar5") return &bit7z::BitFormat::Rar5;
     if (f == "tar") return &bit7z::BitFormat::Tar;
     if (f == "gz" || f == "gzip" || f == "tar.gz" || f == "tgz") return &bit7z::BitFormat::GZip;
     if (f == "bz2" || f == "bzip2" || f == "tar.bz2" || f == "tbz" || f == "tbz2") return &bit7z::BitFormat::BZip2;
@@ -699,8 +697,24 @@ Java_com_angitq_toolbox_core_archive_NativeArchiveBridge_compressNative(
         bit7z::BitFileCompressor compressor{ *lib, *format };
         compressor.setOverwriteMode(bit7z::OverwriteMode::Overwrite);
 
-        unsigned int threads = std::thread::hardware_concurrency();
-        if (threads == 0) threads = 4;
+        // Parse optional encryption hint appended to methodAlgoStr (e.g. "Deflate|AES256", "Copy|ZipCrypto").
+        std::string parsedMethod = methodAlgoStr;
+        std::string parsedZipEnc;
+        const size_t pipePos = methodAlgoStr.find('|');
+        if (pipePos != std::string::npos) {
+            parsedMethod = methodAlgoStr.substr(0, pipePos);
+            parsedZipEnc = methodAlgoStr.substr(pipePos + 1);
+        }
+
+        unsigned int hwThreads = std::thread::hardware_concurrency();
+        if (hwThreads == 0) hwThreads = 4;
+        // On Windows x64 / ARM64 desktops (incl. Snapdragon X 12-core & Intel Hybrid P+E), cap heavy
+        // block-parallel LZMA2 codecs to 12 threads (avoiding excessive RAM & small-core stalls) and
+        // lightweight Deflate/BZip2/WIM codecs to 16 threads.
+        const bool isHeavyLzmaFormat =
+            (format == &bit7z::BitFormat::SevenZip || format == &bit7z::BitFormat::Xz);
+        const unsigned int maxThreads = isHeavyLzmaFormat ? 12u : 16u;
+        const unsigned int threads = (std::min)(hwThreads, maxThreads);
         compressor.setThreadsCount(threads);
 
         if (!passwordStr.empty()) {
@@ -708,6 +722,16 @@ Java_com_angitq_toolbox_core_archive_NativeArchiveBridge_compressNative(
                 compressor.setPassword(passwordStr, bit7z::EncryptionScope::DataAndHeaders);
             } else if (format->hasFeature(bit7z::FormatFeatures::Encryption)) {
                 compressor.setPassword(passwordStr, bit7z::EncryptionScope::DataOnly);
+            }
+            if (format == &bit7z::BitFormat::Zip) {
+                // Use hardware-accelerated AES-256 (AES-NI on x64 / ARMv8 Crypto on ARM64) by default.
+                if (parsedZipEnc == "STANDARD" || parsedZipEnc == "ZipCrypto" || parsedZipEnc == "zipcrypto") {
+                    compressor.setFormatProperty(L"em", L"ZipCrypto");
+                } else if (parsedZipEnc == "AES-128" || parsedZipEnc == "AES128") {
+                    compressor.setFormatProperty(L"em", L"AES128");
+                } else {
+                    compressor.setFormatProperty(L"em", L"AES256");
+                }
             }
         }
 
@@ -731,14 +755,14 @@ Java_com_angitq_toolbox_core_archive_NativeArchiveBridge_compressNative(
             compressor.setCompressionLevel(compLevel);
         }
 
-        if (!methodAlgoStr.empty() && format->hasFeature(bit7z::FormatFeatures::MultipleMethods)) {
+        if (!parsedMethod.empty() && format->hasFeature(bit7z::FormatFeatures::MultipleMethods)) {
             bit7z::BitCompressionMethod method = bit7z::BitCompressionMethod::Lzma2;
-            if (methodAlgoStr == "LZMA2" || methodAlgoStr == "lzma2") method = bit7z::BitCompressionMethod::Lzma2;
-            else if (methodAlgoStr == "LZMA" || methodAlgoStr == "lzma") method = bit7z::BitCompressionMethod::Lzma;
-            else if (methodAlgoStr == "PPMd" || methodAlgoStr == "ppmd") method = bit7z::BitCompressionMethod::Ppmd;
-            else if (methodAlgoStr == "BZip2" || methodAlgoStr == "bzip2") method = bit7z::BitCompressionMethod::BZip2;
-            else if (methodAlgoStr == "Deflate" || methodAlgoStr == "deflate") method = bit7z::BitCompressionMethod::Deflate;
-            else if (methodAlgoStr == "Copy" || methodAlgoStr == "copy" || methodAlgoStr == "Store" || methodAlgoStr == "store") method = bit7z::BitCompressionMethod::Copy;
+            if (parsedMethod == "LZMA2" || parsedMethod == "lzma2") method = bit7z::BitCompressionMethod::Lzma2;
+            else if (parsedMethod == "LZMA" || parsedMethod == "lzma") method = bit7z::BitCompressionMethod::Lzma;
+            else if (parsedMethod == "PPMd" || parsedMethod == "ppmd") method = bit7z::BitCompressionMethod::Ppmd;
+            else if (parsedMethod == "BZip2" || parsedMethod == "bzip2") method = bit7z::BitCompressionMethod::BZip2;
+            else if (parsedMethod == "Deflate" || parsedMethod == "deflate") method = bit7z::BitCompressionMethod::Deflate;
+            else if (parsedMethod == "Copy" || parsedMethod == "copy" || parsedMethod == "Store" || parsedMethod == "store") method = bit7z::BitCompressionMethod::Copy;
             try {
                 compressor.setCompressionMethod(method);
             } catch (...) {}
@@ -940,7 +964,8 @@ static std::wstring utf8ToWinWidePath(const std::string& utf8) {
  */
 class MultiVolumeStreamBuf final : public std::streambuf {
 public:
-    explicit MultiVolumeStreamBuf(const std::vector<std::string>& partPaths) {
+    explicit MultiVolumeStreamBuf(const std::vector<std::string>& partPaths)
+        : mBuffer(BUF_SIZE) {
         openVolumes(partPaths);
     }
 
@@ -980,7 +1005,7 @@ protected:
                 break;
             }
 
-            size_t got = readFromVolume(vol, volOffset, mBuffer + totalRead, toRead);
+            size_t got = readFromVolume(vol, volOffset, mBuffer.data() + totalRead, toRead);
             if (got == 0) {
                 break;
             }
@@ -991,7 +1016,7 @@ protected:
         if (totalRead == 0) {
             return traits_type::eof();
         }
-        setg(mBuffer, mBuffer, mBuffer + totalRead);
+        setg(mBuffer.data(), mBuffer.data(), mBuffer.data() + totalRead);
         return traits_type::to_int_type(*gptr());
     }
 
@@ -1024,7 +1049,7 @@ protected:
         }
 
         mCurrentPos = static_cast<uint64_t>(target);
-        setg(mBuffer, mBuffer, mBuffer);
+        setg(mBuffer.data(), mBuffer.data(), mBuffer.data());
         return pos_type(static_cast<off_type>(target));
     }
 
@@ -1077,7 +1102,7 @@ protected:
     }
 
 private:
-    static constexpr size_t BUF_SIZE = 256 * 1024;
+    static constexpr size_t BUF_SIZE = 1024 * 1024;
     static constexpr size_t MAX_OPEN_HANDLES = 8;
 
     struct Volume {
@@ -1097,7 +1122,7 @@ private:
     uint64_t mCurrentPos = 0;
     uint64_t mTick = 0;
     size_t mOpenCount = 0;
-    char mBuffer[BUF_SIZE]{};
+    std::vector<char> mBuffer;
 
     static bool isVolumeHandleOpen(const Volume& v) {
 #ifdef _WIN32
@@ -1191,7 +1216,7 @@ private:
             mVolumes.push_back(std::move(v));
         }
         mTotalSize = offset;
-        setg(mBuffer, mBuffer, mBuffer);
+        setg(mBuffer.data(), mBuffer.data(), mBuffer.data());
     }
 
     void closeAll() {
