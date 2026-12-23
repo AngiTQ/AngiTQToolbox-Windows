@@ -92,17 +92,43 @@ object AppSettingsStore {
         File(appData, "AngiTQToolbox").apply { mkdirs() }
     }
     private val configFile: File get() = File(configDir, "settings.properties")
+    private val propsLock = Any()
+
+    @Volatile
+    private var cachedProps: Properties? = null
 
     private fun loadProps(): Properties {
-        val p = Properties()
-        if (configFile.exists()) {
-            runCatching { FileInputStream(configFile).use { p.load(it) } }
+        cachedProps?.let { existing ->
+            return Properties().apply { putAll(existing) }
         }
-        return p
+        synchronized(propsLock) {
+            cachedProps?.let { existing ->
+                return Properties().apply { putAll(existing) }
+            }
+            val p = Properties()
+            if (configFile.exists()) {
+                runCatching { FileInputStream(configFile).use { p.load(it) } }
+            }
+            cachedProps = p
+            return Properties().apply { putAll(p) }
+        }
     }
 
     private fun saveProps(p: Properties) {
-        runCatching { FileOutputStream(configFile).use { p.store(it, "AngiTQToolbox Desktop Settings") } }
+        synchronized(propsLock) {
+            val copy = Properties().apply { putAll(p) }
+            cachedProps = copy
+            runCatching { FileOutputStream(configFile).use { copy.store(it, "AngiTQToolbox Desktop Settings") } }
+        }
+    }
+
+    fun getCachedSystemDarkMode(): Boolean = loadProps().getProperty("last_sys_dark", "false").toBoolean()
+
+    fun setCachedSystemDarkMode(dark: Boolean) {
+        val p = loadProps()
+        if (p.getProperty("last_sys_dark", "false").toBoolean() == dark && p.containsKey("last_sys_dark")) return
+        p.setProperty("last_sys_dark", dark.toString())
+        saveProps(p)
     }
 
     // 0 = System, 1 = Light, 2 = Dark
@@ -231,9 +257,13 @@ object AppSettingsStore {
         saveProps(p)
     }
 
-    fun getFavorites(): List<String> {
+    fun getFavoritesRaw(): List<String> {
         val raw = loadProps().getProperty("favorites", "")
-        return raw.split("|").map { it.trim() }.filter { it.isNotEmpty() && File(it).exists() }
+        return raw.split("|").map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    fun getFavorites(): List<String> {
+        return getFavoritesRaw().filter { File(it).exists() }
     }
 
     fun toggleFavorite(path: String): List<String> {

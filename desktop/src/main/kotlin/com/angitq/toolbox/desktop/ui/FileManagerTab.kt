@@ -97,10 +97,12 @@ fun FileManagerTab(
     val focusRequester = remember { FocusRequester() }
 
     val homeDir = remember { File(System.getProperty("user.home", ".")) }
-    val drives = remember { DesktopHelpers.getSystemDrives() }
-    val quickDirs = remember { DesktopHelpers.getQuickAccessDirs() }
+    var drives by remember { mutableStateOf<List<File>>(emptyList()) }
+    var quickDirs by remember {
+        mutableStateOf(listOf("桌面" to File(homeDir, "Desktop"), "用户主目录" to homeDir))
+    }
 
-    var currentDir by remember { mutableStateOf(File(homeDir, "Desktop").takeIf { it.exists() } ?: homeDir) }
+    var currentDir by remember { mutableStateOf(File(homeDir, "Desktop")) }
     var dirHistory by remember { mutableStateOf<List<File>>(emptyList()) }
     var files by remember { mutableStateOf<List<File>>(emptyList()) }
     var refreshNonce by remember { mutableStateOf(0) }
@@ -112,7 +114,27 @@ fun FileManagerTab(
 
     var isGridView by remember { mutableStateOf(AppSettingsStore.isGridView()) }
     var showHidden by remember { mutableStateOf(AppSettingsStore.isShowHidden()) }
-    var favorites by remember { mutableStateOf(AppSettingsStore.getFavorites()) }
+    var favorites by remember { mutableStateOf(AppSettingsStore.getFavoritesRaw()) }
+
+    // Probe drives, quick-access folders, and saved favorites asynchronously on IO so offline/network drives never stall startup
+    LaunchedEffect(Unit) {
+        var loadedDrives: List<File> = emptyList()
+        var loadedQuick: List<Pair<String, File>> = emptyList()
+        var loadedFavs: List<String> = emptyList()
+        var desktopExists = true
+        withContext(Dispatchers.IO) {
+            loadedDrives = DesktopHelpers.getSystemDrives()
+            loadedQuick = DesktopHelpers.getQuickAccessDirs()
+            loadedFavs = AppSettingsStore.getFavorites()
+            desktopExists = File(homeDir, "Desktop").let { it.exists() && it.isDirectory }
+        }
+        drives = loadedDrives
+        if (loadedQuick.isNotEmpty()) quickDirs = loadedQuick
+        favorites = loadedFavs
+        if (!desktopExists && currentDir == File(homeDir, "Desktop")) {
+            currentDir = homeDir
+        }
+    }
 
     var editingPath by remember { mutableStateOf(false) }
     var pathInput by remember { mutableStateOf(currentDir.absolutePath) }

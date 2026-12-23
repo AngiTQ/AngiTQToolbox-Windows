@@ -16,7 +16,7 @@ on:
           - arm64
           - x64
       release_tag:
-        description: 'Optional existing tag (e.g. v2.0.10) to attach release assets to'
+        description: 'Optional existing tag (e.g. v2.0.11) to attach release assets to'
         required: false
         default: ''
         type: string
@@ -347,15 +347,15 @@ jobs:
 
             ### 下载版本说明
             - **Windows ARM64 原生版（骁龙 Snapdragon X / Surface Pro X / Windows 11 ARM64）**：
-              - 安装版：`AngiTQToolbox-2.0.10-arm64.exe`
+              - 安装版：`AngiTQToolbox-2.0.11-arm64.exe`
               - 绿色便携版：`AngiTQToolbox-Windows-arm64-Portable.zip`
               - 全链路原生 ARM64 编译：**ARM64 JDK 21 运行时 + Compose Skiko Windows ARM64 原生渲染 + ARM64/NEON/Crypto 硬件加速 `unrar-jni.dll`（MSVC `/GL` + `/LTCG` 全局优化、7-Zip 26.06 / bit7z 4.1.0 / UnRAR 7.30 Final）+ 原生静态 ARM64 FFmpeg (`ffmpeg.exe` / `ffprobe.exe`)**，零转译原生全速运行。
             - **Windows x64 原生版（传统 Intel / AMD 64 位电脑）**：
-              - 安装版：`AngiTQToolbox-2.0.10.exe`
+              - 安装版：`AngiTQToolbox-2.0.11.exe`
               - 绿色便携版：`AngiTQToolbox-Windows-x64-Portable.zip`
               - 原生 x64 深度优化：**7-Zip 官方 x64 MASM 汇编 LZMA/LZMA2 解码器（`LzmaDecOpt.asm`）+ AES-NI 硬件加速 + MSVC `/GL` + `/LTCG` 链接时全局优化**。
 
-            ### v2.0.10 更新重点（同步 Android v1.12.7 内核优化并针对 Windows x64 / ARM64 专项调优）
+            ### v2.0.11 更新重点（同步 Android v1.12.7 内核优化并针对 Windows x64 / ARM64 专项调优）
             - **原生压缩/解压编译与汇编级加速**：
               - **x64 & ARM64 双架构**：MSVC 全面启用 `/O2 /Oi /Ot /Gw /GL` 与 `/LTCG /OPT:REF /OPT:ICF` 全程序链接时优化（覆盖核心引擎 `unrar-jni.dll` 与安装程序）。
               - **Windows x64 专项**：启用 7-Zip 官方手写 x64 MASM 汇编解码内核 `LzmaDecOpt.asm`（`Z7_LZMA_DEC_OPT`），显著提升 `.7z` / `.xz` LZMA2 解压吞吐。

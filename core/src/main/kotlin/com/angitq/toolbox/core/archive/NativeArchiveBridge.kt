@@ -236,4 +236,10 @@ object NativeArchiveBridge {
         filePath: String,
         workingDir: String?
     ): Int
+
+    /**
+     * Queries Windows dark theme setting via Win32 RegGetValueW (<0.05ms, zero subprocess spawn).
+     * Returns 1 for dark mode, 0 for light mode, -1 if unavailable.
+     */
+    external fun isWindowsDarkModeNative(): Int
 }

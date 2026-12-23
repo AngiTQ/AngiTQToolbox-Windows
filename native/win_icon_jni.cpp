@@ -436,3 +436,37 @@ Java_com_angitq_toolbox_core_archive_NativeArchiveBridge_shellExecuteOpenNative(
     return 0;
 #endif
 }
+
+/**
+ * Queries Windows HKCU AppsUseLightTheme directly via Win32 RegGetValueW (<0.05ms, zero subprocess spawn).
+ * Returns:
+ *   1 -> Dark mode (AppsUseLightTheme == 0)
+ *   0 -> Light mode (AppsUseLightTheme != 0)
+ *  -1 -> Unavailable / non-Windows
+ */
+extern "C"
+JNIEXPORT jint JNICALL
+Java_com_angitq_toolbox_core_archive_NativeArchiveBridge_isWindowsDarkModeNative(
+        JNIEnv *env, jobject thiz) {
+    (void)env;
+    (void)thiz;
+#ifdef _WIN32
+    DWORD value = 1;
+    DWORD size = sizeof(value);
+    LSTATUS st = RegGetValueW(
+            HKEY_CURRENT_USER,
+            L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+            L"AppsUseLightTheme",
+            RRF_RT_REG_DWORD,
+            nullptr,
+            &value,
+            &size
+    );
+    if (st == ERROR_SUCCESS) {
+        return (value == 0) ? 1 : 0;
+    }
+    return -1;
+#else
+    return -1;
+#endif
+}

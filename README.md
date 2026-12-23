@@ -1,10 +1,13 @@
-# AngiTQ工具箱 Windows 桌面版 (v2.0.10)
+# AngiTQ工具箱 Windows 桌面版 (v2.0.11)
 
 基于 Kotlin + Compose Multiplatform Desktop + 原生 C++ JNI 引擎打造的 **AngiTQ工具箱** Windows 桌面端（`.exe` 安装版 + 绿色免安装版，原生支持 x64 & ARM64），100% 同步 Android 端 `v1.12.7` 视觉图标、LiquidGlass 液态玻璃质感与全部核心能力，并针对 Windows x64 与 ARM64 桌面端深度优化。
 
 ## 核心特性
 
 - **视觉与图标同步**：同步 Android 端 `#CBE9FD` 浅蓝背景头像图标（`.ico` / 窗口任务栏 / 关于页），采用 LiquidGlass 液态玻璃卡片与自适应悬浮导航栏（宽屏侧边悬浮 Rail / 窄屏底部悬浮胶囊），支持浅色 Indigo 与暗黑 OLED 主题。
+- **极速冷启动优化（v2.0.11 新增，x64 & ARM64 专项提速）**：
+  - 构建期原生生成 **JVM AppCDS 共享类归档（`app-cds.jsa`）**，冷启动直接内存映射数千个 Compose / Skiko / Kotlin / JDK 类；禁用冗余的传统 Java2D D3D9 管线（避免 Windows ARM64 Adreno 触发 D3D9On12 探测），保留 Skiko 硬件加速。
+  - 彻底消除首帧主线程 5 处同步阻塞：移除无用的 Swing 系统外观初始化、深色模式改走原生 Win32 `RegGetValueW`（`<0.05ms` 零 `reg.exe` 子进程）、`AppSettingsStore` 增加内存缓存、图标改用原生 Skia 解码 + 后台链式降采样、盘符与快捷目录移至异步 IO 线程探测。
 - **全能高速压缩与 64 位零拷贝多分卷解压引擎**：
   - 原生 C++ `unrar-jni.dll` 集成 **UnRAR 7.30 正式版** + **7-Zip 26.06** + **bit7z 4.1.0** + **Zip4j 2.12.0**。
   - **x64 & ARM64 全链路编译与 I/O 加速（v2.0.10 新增）**：

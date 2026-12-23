@@ -1,4 +1,5 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.zip.GZIPInputStream
@@ -26,6 +27,18 @@ compose.desktop {
     application {
         mainClass = "com.angitq.toolbox.desktop.MainKt"
 
+        // Cold-start JVM tuning for Windows x64 & ARM64:
+        // - AppCDS (-Xshare:auto + app-cds.jsa) memory-maps thousands of pre-parsed Compose/Skiko/JDK classes
+        // - -Dsun.java2d.d3d=false / noddraw skips legacy AWT Direct3D 9 (D3D9On12 on ARM64) without affecting Skiko D3D12
+        // - -Xms64m avoids repeated initial heap expansions during first-frame composition
+        jvmArgs += listOf(
+            "-Xshare:auto",
+            "-XX:SharedArchiveFile=\$APPDIR/app-cds.jsa",
+            "-Xms64m",
+            "-Dsun.java2d.d3d=false",
+            "-Dsun.java2d.noddraw=true"
+        )
+
         buildTypes.release.proguard {
             version.set("7.10.0")
             isEnabled.set(true)
@@ -37,7 +50,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "AngiTQToolbox"
-            packageVersion = "2.0.10"
+            packageVersion = "2.0.11"
             description = "AngiTQToolbox Windows Desktop v2.0 - Full LiquidGlass Suite with Archive Split, Camouflage, Image Confusion, Bili Merge, EzConvert, EXIF, App Manager & APK Analyzer"
             vendor = "AngiTQ"
             copyright = "Copyright (c) 2026 AngiTQ"
@@ -116,6 +129,119 @@ afterEvaluate {
 
     // Redirect standard createDistributable / packageExe tasks to ProGuard-shrunk release tasks
     // so both local build-windows.bat and GitHub Actions automatically ship slimmed release packages.
+    if (tasks.names.contains("createReleaseDistributable")) {
+        tasks.named("createReleaseDistributable").configure {
+            doLast {
+                val osName = System.getProperty("os.name", "").lowercase()
+                if (!osName.contains("win")) return@doLast
+
+                val appRoot = layout.buildDirectory.dir("compose/binaries/main-release/app/AngiTQToolbox").get().asFile
+                val appDir = appRoot.resolve("app")
+                val javaExe = appRoot.resolve("runtime/bin/java.exe")
+                val launcherExe = appRoot.resolve("AngiTQToolbox.exe")
+                val cfgFile = appDir.resolve("AngiTQToolbox.cfg")
+                if (!javaExe.exists() || !appDir.exists() || !cfgFile.exists()) {
+                    logger.warn("Skipping AppCDS generation: missing runtime/cfg under $appRoot")
+                    return@doLast
+                }
+
+                // Extract exact ordered classpath from jpackage's generated AngiTQToolbox.cfg
+                // so -Xshare:dump matches runtime classpath 100% identically.
+                val cfgLines = cfgFile.readLines()
+                val cpEntries = cfgLines
+                    .filter { it.startsWith("app.classpath=") }
+                    .map { line ->
+                        line.removePrefix("app.classpath=")
+                            .replace("\$APPDIR", appDir.absolutePath)
+                            .trim()
+                    }
+                    .filter { it.isNotEmpty() }
+                val classpathArg = if (cpEntries.isNotEmpty()) {
+                    cpEntries.joinToString(File.pathSeparator)
+                } else {
+                    appDir.listFiles { f -> f.isFile && f.extension.equals("jar", ignoreCase = true) }
+                        ?.sortedBy { it.name }
+                        ?.joinToString(File.pathSeparator) { it.absolutePath }
+                        .orEmpty()
+                }
+                if (classpathArg.isBlank()) {
+                    logger.warn("Skipping AppCDS generation: empty classpath in $cfgFile")
+                    return@doLast
+                }
+
+                val cdsTmpDir = layout.buildDirectory.dir("tmp/appcds").get().asFile.apply { mkdirs() }
+                val classListFile = cdsTmpDir.resolve("classes.lst")
+                val cdsArchiveFile = appDir.resolve("app-cds.jsa")
+                if (cdsArchiveFile.exists()) cdsArchiveFile.delete()
+
+                logger.lifecycle("Generating JVM AppCDS class list for fast Windows cold start...")
+                val listProc = ProcessBuilder(
+                    javaExe.absolutePath,
+                    "-Xms64m",
+                    "-Dsun.java2d.d3d=false",
+                    "-Dsun.java2d.noddraw=true",
+                    "-XX:DumpLoadedClassList=${classListFile.absolutePath}",
+                    "-cp", classpathArg,
+                    "com.angitq.toolbox.desktop.MainKt",
+                    "--cds-warmup"
+                ).inheritIO().start()
+                val listExit = listProc.waitFor()
+                if (listExit != 0 || !classListFile.exists() || classListFile.length() == 0L) {
+                    logger.warn("AppCDS class list generation exited with $listExit; continuing without app-cds.jsa")
+                    return@doLast
+                }
+
+                logger.lifecycle("Dumping AppCDS shared archive -> ${cdsArchiveFile.name} (${classListFile.readLines().size} classes)...")
+                val dumpProc = ProcessBuilder(
+                    javaExe.absolutePath,
+                    "-Xms64m",
+                    "-Xshare:dump",
+                    "-XX:SharedClassListFile=${classListFile.absolutePath}",
+                    "-XX:SharedArchiveFile=${cdsArchiveFile.absolutePath}",
+                    "-cp", classpathArg
+                ).inheritIO().start()
+                val dumpExit = dumpProc.waitFor()
+                if (dumpExit != 0 || !cdsArchiveFile.exists() || cdsArchiveFile.length() == 0L) {
+                    logger.warn("AppCDS archive dump exited with $dumpExit; cleaning up and continuing safely")
+                    cdsArchiveFile.delete()
+                    return@doLast
+                }
+
+                // Verify the generated AppCDS archive actually maps cleanly with -Xshare:on
+                val verifyCdsProc = ProcessBuilder(
+                    javaExe.absolutePath,
+                    "-Xms64m",
+                    "-Xshare:on",
+                    "-XX:SharedArchiveFile=${cdsArchiveFile.absolutePath}",
+                    "-Dsun.java2d.d3d=false",
+                    "-Dsun.java2d.noddraw=true",
+                    "-cp", classpathArg,
+                    "com.angitq.toolbox.desktop.MainKt",
+                    "--cds-verify"
+                ).inheritIO().start()
+                val verifyCdsExit = verifyCdsProc.waitFor()
+                if (verifyCdsExit != 0) {
+                    logger.warn("AppCDS -Xshare:on verification failed (exit=$verifyCdsExit); removing archive")
+                    cdsArchiveFile.delete()
+                    return@doLast
+                }
+
+                // Smoke-test the actual jpackage native launcher EXE with all jvmArgs from AngiTQToolbox.cfg
+                if (launcherExe.exists()) {
+                    val launchProc = ProcessBuilder(
+                        launcherExe.absolutePath,
+                        "--cds-verify"
+                    ).inheritIO().start()
+                    val launchExit = launchProc.waitFor()
+                    if (launchExit != 0) {
+                        throw GradleException("Native launcher smoke test (${launcherExe.name} --cds-verify) failed with exit code $launchExit")
+                    }
+                    logger.lifecycle("Verified native launcher + AppCDS OK: ${cdsArchiveFile.name} (${cdsArchiveFile.length()} bytes)")
+                }
+            }
+        }
+    }
+
     if (tasks.names.contains("createReleaseDistributable") && tasks.names.contains("createDistributable")) {
         val releaseDist = tasks.named("createReleaseDistributable")
         tasks.named("createDistributable").configure {
@@ -144,7 +270,7 @@ afterEvaluate {
 
                 val stubExe = rootProject.file("native/build/Release/AngiTQSetup.exe")
                 val packerExe = rootProject.file("native/build/Release/AngiTQPacker.exe")
-                val outExe = dstDir.resolve("AngiTQToolbox-2.0.10.exe")
+                val outExe = dstDir.resolve("AngiTQToolbox-2.0.11.exe")
 
                 if (!stubExe.exists() || !packerExe.exists()) {
                     throw GradleException(

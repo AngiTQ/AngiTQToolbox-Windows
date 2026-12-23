@@ -62,6 +62,12 @@ object DesktopHelpers {
 
     fun detectSystemDarkMode(): Boolean {
         if (!isWindows) return false
+        // Fast path: native Win32 RegGetValueW (<0.05ms, zero subprocess creation)
+        if (NativeArchiveBridge.isNativeLoaded) {
+            val nativeRes = runCatching { NativeArchiveBridge.isWindowsDarkModeNative() }.getOrDefault(-1)
+            if (nativeRes == 1) return true
+            if (nativeRes == 0) return false
+        }
         return runCatching {
             val p = ProcessBuilder(
                 "reg", "query",

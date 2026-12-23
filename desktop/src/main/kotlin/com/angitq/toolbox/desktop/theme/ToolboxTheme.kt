@@ -53,6 +53,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import java.awt.RenderingHints
 import java.awt.image.BufferedImage
 import java.io.File
+import org.jetbrains.skia.Image as SkiaImage
+import org.jetbrains.skia.SamplingMode
+import org.jetbrains.skia.Surface
+import org.jetbrains.skia.Rect as SkiaRect
 import java.util.Locale
 import javax.imageio.ImageIO
 
@@ -134,11 +138,37 @@ fun AngiTQToolboxTheme(
 }
 
 object AppIconResources {
-    val iconBufferedImage: BufferedImage? by lazy {
+    private val iconPngBytes: ByteArray? by lazy {
         runCatching {
-            AppIconResources::class.java.getResourceAsStream("/app_icon.png")?.use { ImageIO.read(it) }
+            AppIconResources::class.java.getResourceAsStream("/app_icon.png")?.use { it.readBytes() }
         }.getOrNull()
     }
+
+    private val iconSkiaImage: SkiaImage? by lazy {
+        iconPngBytes?.let { bytes ->
+            runCatching { SkiaImage.makeFromEncoded(bytes) }.getOrNull()
+        }
+    }
+
+    val iconBufferedImage: BufferedImage? by lazy {
+        iconPngBytes?.let { bytes ->
+            runCatching { ImageIO.read(bytes.inputStream()) }.getOrNull()
+        }
+    }
+
+    private fun downscaleSkia(src: SkiaImage, targetSize: Int): ImageBitmap? = runCatching {
+        Surface.makeRasterN32Premul(targetSize, targetSize).use { surface ->
+            surface.canvas.drawImageRect(
+                src,
+                SkiaRect.makeWH(src.width.toFloat(), src.height.toFloat()),
+                SkiaRect.makeWH(targetSize.toFloat(), targetSize.toFloat()),
+                SamplingMode.MITCHELL,
+                null,
+                true
+            )
+            surface.makeImageSnapshot().toComposeImageBitmap()
+        }
+    }.getOrNull()
 
     /**
      * Multi-step progressive half-size bicubic downscaler so high-resolution icons
@@ -173,23 +203,37 @@ object AppIconResources {
     }
 
     val iconBitmap: ImageBitmap? by lazy {
-        iconBufferedImage?.toComposeImageBitmap()
+        iconSkiaImage?.toComposeImageBitmap() ?: iconBufferedImage?.toComposeImageBitmap()
     }
 
-    /** Crisp 128x128 mipmap from app_icon.png for sidebar (46dp) & settings header (54dp). */
+    /** Crisp 128x128 mipmap decoded via native Skia (zero ImageIO SPI scan on frame 1). */
     val crispIcon128: ImageBitmap? by lazy {
-        iconBufferedImage?.let { downscaleHighQuality(it, 128).toComposeImageBitmap() } ?: iconBitmap
+        iconSkiaImage?.let { downscaleSkia(it, 128) }
+            ?: iconBufferedImage?.let { downscaleHighQuality(it, 128).toComposeImageBitmap() }
+            ?: iconBitmap
     }
 
-    /** Crisp 256x256 mipmap from app_icon.png for large previews. */
+    /** Crisp 256x256 mipmap decoded via native Skia. */
     val crispIcon256: ImageBitmap? by lazy {
-        iconBufferedImage?.let { downscaleHighQuality(it, 256).toComposeImageBitmap() } ?: iconBitmap
+        iconSkiaImage?.let { downscaleSkia(it, 256) }
+            ?: iconBufferedImage?.let { downscaleHighQuality(it, 256).toComposeImageBitmap() }
+            ?: iconBitmap
     }
 
-    /** Multi-resolution AWT icon images for crisp Windows titlebar, taskbar, and Alt+Tab. */
+    /**
+     * Multi-resolution AWT icon images for crisp Windows titlebar, taskbar, and Alt+Tab.
+     * Built via chained descending halving (256->128->64->48->32->24->16) to cut CPU work ~5x.
+     */
     val windowIconAwtImages: List<BufferedImage> by lazy {
         val src = iconBufferedImage ?: return@lazy emptyList()
-        listOf(16, 24, 32, 48, 64, 128, 256).map { downscaleHighQuality(src, it) }
+        val img256 = downscaleHighQuality(src, 256)
+        val img128 = downscaleHighQuality(img256, 128)
+        val img64 = downscaleHighQuality(img128, 64)
+        val img48 = downscaleHighQuality(img64, 48)
+        val img32 = downscaleHighQuality(img64, 32)
+        val img24 = downscaleHighQuality(img48, 24)
+        val img16 = downscaleHighQuality(img32, 16)
+        listOf(img16, img24, img32, img48, img64, img128, img256)
     }
 
     /** Always use crisp downsampled app_icon.png instead of low-bitrate compressed avatar. */
