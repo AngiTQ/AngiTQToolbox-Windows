@@ -101,9 +101,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.release_tag || github.ref_name }}
-          name: "安吉工具箱 Windows 原生版 ${{ inputs.release_tag || github.ref_name }} (.NET 9 NativeAOT)"
+          name: "AngiTQ工具箱 Windows 原生版 ${{ inputs.release_tag || github.ref_name }} (.NET 9 NativeAOT)"
           body: |
-            ## 安吉工具箱 Windows 原生版 ${{ inputs.release_tag || github.ref_name }} — 全新 .NET 9 NativeAOT + Avalonia + 原生 C++ 内核
+            ## AngiTQ工具箱 Windows 原生版 ${{ inputs.release_tag || github.ref_name }} — 全新 .NET 9 NativeAOT + Avalonia + 原生 C++ 内核
 
             告别 JVM 启动等待！v3.0 采用 **C# (.NET 9 NativeAOT) + Avalonia 11 LiquidGlass UI + 纯 C ABI `angitq-core.dll`** 重构，真正实现原生机器码编译，**Windows x64 与 Windows ARM64（骁龙 Snapdragon X 等设备）双击即开（~0.2s–0.4s）**。
 
@@ -211,7 +211,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.release_tag || github.ref_name }}
-          name: "安吉工具箱 Windows 原生版 ${{ inputs.release_tag || github.ref_name }} (.NET 9 NativeAOT)"
+          name: "AngiTQ工具箱 Windows 原生版 ${{ inputs.release_tag || github.ref_name }} (.NET 9 NativeAOT)"
           files: |
             AngiTQToolbox-v3.0.0-Windows-arm64-Portable.zip
             AngiTQToolbox-3.0.0-arm64.exe

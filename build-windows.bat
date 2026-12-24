@@ -2,7 +2,7 @@
 setlocal enabledelayedexpansion
 chcp 65001 >nul
 echo ========================================================
-echo   安吉工具箱 v3.0 Windows 原生构建脚本 (.NET 9 NativeAOT)
+echo   AngiTQ工具箱 v3.0 Windows 原生构建脚本 (.NET 9 NativeAOT)
 echo ========================================================
 
 set ARCH=x64

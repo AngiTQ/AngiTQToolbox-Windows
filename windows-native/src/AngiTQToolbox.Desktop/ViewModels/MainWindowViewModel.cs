@@ -55,7 +55,7 @@ public sealed class MainWindowViewModel : ViewModelBase
     public AdvancedToolsViewModel AdvancedTools { get; }
     public AppManagerViewModel AppManager { get; }
 
-    public string AppTitle => "安吉工具箱 v3.0.0 NativeAOT";
+    public string AppTitle => "AngiTQ工具箱 v3.0.0 NativeAOT";
     public string ArchBadge => $"Windows {RuntimeInformation.OSArchitecture} · .NET 9 NativeAOT";
 
     public ObservableCollection<string> CommonPasswords { get; }

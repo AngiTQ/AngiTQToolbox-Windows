@@ -1,6 +1,6 @@
-# 安吉工具箱 Windows 原生版 v3.0 (.NET 9 NativeAOT + Avalonia + C++ Core)
+# AngiTQ工具箱 Windows 原生版 v3.0 (.NET 9 NativeAOT + Avalonia + C++ Core)
 
-安吉工具箱桌面端 v3.0 全面采用 **C# (.NET 9 NativeAOT) + Avalonia 11 LiquidGlass UI + 原生 C++ 内核 (`angitq-core.dll`)** 架构，零 JVM 依赖、原生机器码直出，完美支持 **Windows x64** 与 **Windows ARM64（骁龙 Snapdragon X 等设备）**，实现 ~0.2s–0.4s 毫秒级冷启动。
+AngiTQ工具箱桌面端 v3.0 全面采用 **C# (.NET 9 NativeAOT) + Avalonia 11 LiquidGlass UI + 原生 C++ 内核 (`angitq-core.dll`)** 架构，零 JVM 依赖、原生机器码直出，完美支持 **Windows x64** 与 **Windows ARM64（骁龙 Snapdragon X 等设备）**，实现 ~0.2s–0.4s 毫秒级冷启动。
 
 ## 仓库结构
 
