@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(unrar-jni LANGUAGES C CXX)
+project(angitq-core LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,10 +9,6 @@ if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
-option(BUILD_JNI_BRIDGE "Build legacy JVM JNI bridge (unrar-jni.dll)" ON)
-if(BUILD_JNI_BRIDGE)
-    find_package(JNI QUIET)
-endif()
 
 if(WIN32)
     add_definitions(
@@ -545,54 +541,10 @@ else()
     target_link_libraries(angitq-core PRIVATE dl pthread)
 endif()
 
-# 2. Legacy JNI bridge DLL (built automatically when JDK/JNI is present)
-if(BUILD_JNI_BRIDGE AND JNI_FOUND)
-    set(JNI_WIN_DEF "")
-    if(WIN32)
-        set(JNI_WIN_DEF exports.def)
-    endif()
-
-    add_library(unrar-jni SHARED
-        unrar-jni.cpp
-        lzma-jni.cpp
-        bit7z-jni.cpp
-        win_icon_jni.cpp
-        $<TARGET_OBJECTS:angitq_native_objs>
-        ${JNI_WIN_DEF}
-    )
-
-    if(MSVC)
-        target_link_options(unrar-jni PRIVATE
-            $<$<CONFIG:Release>:/LTCG>
-            $<$<CONFIG:Release>:/OPT:REF>
-            $<$<CONFIG:Release>:/OPT:ICF>
-        )
-    endif()
-
-    target_include_directories(unrar-jni PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}
-        ${JNI_INCLUDE_DIRS}
-        ${UNRAR_SRC_DIR}
-        ${LZMA_C_DIR}
-        ${Z7_SRC_DIR}
-        bit7z/include
-        bit7z/include/bit7z
-        bit7z/src
-    )
-
-    if(WIN32)
-        target_link_libraries(unrar-jni PRIVATE
-            shlwapi powrprof psapi bcrypt wbemuuid
-            shell32 advapi32 ole32 oleaut32 uuid user32 gdi32
-        )
-    else()
-        target_link_libraries(unrar-jni PRIVATE dl pthread)
-    endif()
-endif()
 
 # ==============================================================================
 # Native Win32 + GDI+ LiquidGlass Chinese Installer / Uninstaller & LZMA2 Packer
-# Built natively for both Windows x64 and Windows ARM64 alongside unrar-jni.dll
+# Built natively for both Windows x64 and Windows ARM64 alongside angitq-core.dll
 # ==============================================================================
 if(WIN32)
     set(INSTALLER_LZMA_DEC_SOURCES

@@ -1,42 +1,53 @@
 @echo off
 setlocal enabledelayedexpansion
 chcp 65001 >nul
+echo ========================================================
+echo   安吉工具箱 v3.0 Windows 原生构建脚本 (.NET 9 NativeAOT)
+echo ========================================================
 
-echo ========================================================
-echo   AngiTQToolbox Windows 一键构建脚本 (.dll + .exe)
-echo ========================================================
+set ARCH=x64
+set RID=win-x64
+if /I "%1"=="arm64" (
+    set ARCH=ARM64
+    set RID=win-arm64
+)
 
 where cmake >nul 2>nul
 if errorlevel 1 (
     echo [错误] 未检测到 cmake，请安装 CMake 3.22+ 并加入 PATH。
     exit /b 1
 )
-
-if "%JAVA_HOME%"=="" (
-    echo [提示] 未设置 JAVA_HOME，请确保已安装 JDK 21+ 并配置 JAVA_HOME。
+where dotnet >nul 2>nul
+if errorlevel 1 (
+    echo [错误] 未检测到 .NET 9 SDK，请安装 .NET 9 SDK 并加入 PATH。
+    exit /b 1
 )
 
-echo [1/4] 使用 CMake + MSVC 编译原生引擎 unrar-jni.dll (7-Zip 26.06 + bit7z 4.1.0 + UnRAR 7.30)...
-cmake -S native -B native\build -A x64
+echo [1/4] 编译原生 C++ 内核 angitq-core.dll 与安装器 (%ARCH%)...
+cmake -S native -B native\build-v3 -A %ARCH%
 if errorlevel 1 exit /b 1
-cmake --build native\build --config Release --parallel
-if errorlevel 1 exit /b 1
-
-echo [2/4] 复制 unrar-jni.dll 到桌面打包资源目录...
-if not exist desktop\resources\windows-x64 mkdir desktop\resources\windows-x64
-copy /Y native\build\Release\unrar-jni.dll desktop\resources\windows-x64\unrar-jni.dll
+cmake --build native\build-v3 --config Release --parallel --target angitq-core AngiTQSetup AngiTQPacker
 if errorlevel 1 exit /b 1
 
-echo [3/4] 运行核心单元测试...
-call gradlew.bat :core:test
+echo [2/4] 运行 .NET 9 核心单元测试...
+dotnet test windows-native\AngiTQToolbox.sln -c Release
 if errorlevel 1 exit /b 1
 
-echo [4/4] 打包 Windows 便携版 (.exe) 与安装程序...
-call gradlew.bat :desktop:createDistributable :desktop:packageExe
+echo [3/4] 发布 .NET 9 NativeAOT 桌面应用 (%RID%)...
+set OUT_DIR=dist-v3-%RID%
+dotnet publish windows-native\src\AngiTQToolbox.Desktop\AngiTQToolbox.Desktop.csproj -c Release -r %RID% /p:PublishAot=true -o %OUT_DIR%
+if errorlevel 1 exit /b 1
+copy /Y native\build-v3\Release\angitq-core.dll %OUT_DIR%\angitq-core.dll
+if errorlevel 1 exit /b 1
+
+echo [4/4] 打包液态玻璃单文件安装程序...
+native\build-v3\Release\AngiTQPacker.exe native\build-v3\Release\AngiTQSetup.exe %CD%\%OUT_DIR% %CD%\AngiTQToolbox-3.0.0-%RID%.exe
+if errorlevel 1 exit /b 1
+%CD%\AngiTQToolbox-3.0.0-%RID%.exe --verify-payload
 if errorlevel 1 exit /b 1
 
 echo.
-echo [完成] 构建成功！产物位置：
-echo   - 免安装便携版: desktop\build\compose\binaries\main\app\AngiTQToolbox\AngiTQToolbox.exe
-echo   - Windows 安装包: desktop\build\compose\binaries\main\exe\
+echo [完成] 构建成功！
+echo   - 免安装便携目录: %OUT_DIR%\AngiTQToolbox.exe
+echo   - 单文件安装程序: AngiTQToolbox-3.0.0-%RID%.exe
 endlocal

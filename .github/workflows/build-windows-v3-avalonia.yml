@@ -41,7 +41,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          cmake -S native -B native/build-v3 -A x64 -DBUILD_JNI_BRIDGE=OFF
+          cmake -S native -B native/build-v3 -A x64
           cmake --build native/build-v3 --config Release --parallel --target angitq-core AngiTQSetup AngiTQPacker
           Get-Item native/build-v3/Release/angitq-core.dll, native/build-v3/Release/AngiTQSetup.exe, native/build-v3/Release/AngiTQPacker.exe | Format-Table Name, Length
 
@@ -150,7 +150,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          cmake -S native -B native/build-v3 -A ARM64 -DBUILD_JNI_BRIDGE=OFF
+          cmake -S native -B native/build-v3 -A ARM64
           cmake --build native/build-v3 --config Release --parallel --target angitq-core AngiTQSetup AngiTQPacker
           Get-Item native/build-v3/Release/angitq-core.dll, native/build-v3/Release/AngiTQSetup.exe, native/build-v3/Release/AngiTQPacker.exe | Format-Table Name, Length
 

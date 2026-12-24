@@ -1,17 +1,21 @@
-.gradle/
-build/
-**/build/
+# CMake & C++ build outputs
 native/build/
-.idea/
-*.iml
-*.log
-.DS_Store
-Thumbs.db
-desktop/resources/windows-x64/*.dll
-desktop/resources/windows-x64/ffmpeg.exe
+native/build-*/
+*.user
+*.suo
 
-# .NET NativeAOT build outputs
+# .NET 9 NativeAOT build outputs
 windows-native/**/bin/
 windows-native/**/obj/
 .vs/
 dist-v3-*/
+*.zip
+*.exe
+!windows-native/**/Assets/*
+
+# IDE & OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+.avalonia-build-tasks/

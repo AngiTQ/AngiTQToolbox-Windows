@@ -3,8 +3,8 @@
 #define IDI_APPICON     101
 #define IDR_APPICON_PNG 102
 
-IDI_APPICON     ICON    "../../desktop/icons/app_icon.ico"
-IDR_APPICON_PNG RCDATA  "../../desktop/src/main/resources/app_icon.png"
+IDI_APPICON     ICON    "../../windows-native/src/AngiTQToolbox.Desktop/Assets/app_icon.ico"
+IDR_APPICON_PNG RCDATA  "../../windows-native/src/AngiTQToolbox.Desktop/Assets/app_icon.png"
 1               RT_MANIFEST "AngiTQSetup.manifest"
 
 VS_VERSION_INFO VERSIONINFO

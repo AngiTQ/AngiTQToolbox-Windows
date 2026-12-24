@@ -17,13 +17,11 @@ public static class FfmpegLocator
             return _cached;
 
         string exeName = OperatingSystem.IsWindows() ? "ffmpeg.exe" : "ffmpeg";
-        string arch = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "windows-arm64" : "windows-x64";
 
         var candidates = new List<string>();
         if (!string.IsNullOrWhiteSpace(customPath)) candidates.Add(customPath);
         candidates.Add(Path.Combine(AppContext.BaseDirectory, exeName));
         candidates.Add(Path.Combine(AppContext.BaseDirectory, "resources", exeName));
-        candidates.Add(Path.Combine(Environment.CurrentDirectory, "desktop", "resources", arch, exeName));
         candidates.Add(exeName);
 
         foreach (string cand in candidates)

@@ -53,7 +53,6 @@ public static unsafe partial class NativeCoreBridge
 
             string fileName = OperatingSystem.IsWindows() ? "angitq-core.dll" : "libangitq-core.so";
             string baseDir = AppContext.BaseDirectory;
-            string archFolder = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "windows-arm64" : "windows-x64";
 
             string[] candidates =
             [
@@ -61,8 +60,8 @@ public static unsafe partial class NativeCoreBridge
                 Path.Combine(baseDir, "resources", fileName),
                 Path.Combine(baseDir, "native", fileName),
                 Path.Combine(Environment.CurrentDirectory, fileName),
-                Path.Combine(Environment.CurrentDirectory, "native", "build", "Release", fileName),
-                Path.Combine(Environment.CurrentDirectory, "desktop", "resources", archFolder, fileName)
+                Path.Combine(Environment.CurrentDirectory, "native", "build-v3", "Release", fileName),
+                Path.Combine(Environment.CurrentDirectory, "native", "build", "Release", fileName)
             ];
 
             foreach (string candidate in candidates)
