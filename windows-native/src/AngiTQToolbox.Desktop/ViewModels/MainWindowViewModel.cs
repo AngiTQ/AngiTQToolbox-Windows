@@ -8,12 +8,51 @@ using AngiTQToolbox.Core.Tools;
 
 namespace AngiTQToolbox.Desktop.ViewModels;
 
+public sealed class BackgroundTaskItem : ViewModelBase
+{
+    private readonly CancellationTokenSource _cts = new();
+    private string _title;
+    private string _status = "准备中...";
+    private string _eta = string.Empty;
+    private double _progress;
+
+    public BackgroundTaskItem(string title)
+    {
+        _title = title;
+        CancelCommand = new RelayCommand(Cancel);
+    }
+
+    public CancellationToken Token => _cts.Token;
+    public ICommand CancelCommand { get; }
+
+    public string Title { get => _title; set => SetProperty(ref _title, value); }
+    public string Status { get => _status; set => SetProperty(ref _status, value); }
+    public string Eta { get => _eta; set => SetProperty(ref _eta, value); }
+    public double Progress { get => _progress; set => SetProperty(ref _progress, value); }
+
+    public void Cancel()
+    {
+        try
+        {
+            if (!_cts.IsCancellationRequested)
+            {
+                _cts.Cancel();
+                Status = "正在取消...";
+            }
+        }
+        catch { }
+    }
+
+    public void Dispose()
+    {
+        try { _cts.Dispose(); } catch { }
+    }
+}
+
 public sealed class MainWindowViewModel : ViewModelBase
 {
     private readonly Action<int> _onThemeChanged;
-    private CancellationTokenSource? _activeTaskCts;
     private CancellationTokenSource? _toastCts;
-    private Stopwatch? _taskWatch;
 
     private int _selectedTabIndex;
     private int _themeModeIndex;
@@ -118,11 +157,13 @@ public sealed class MainWindowViewModel : ViewModelBase
     public AdvancedToolsViewModel AdvancedTools { get; }
     public AppManagerViewModel AppManager { get; }
 
-    public string AppTitle => "AngiTQ工具箱 v3.2.0";
-    public string VersionTag => "v3.2.0";
+    public string AppTitle => "AngiTQ工具箱 v3.0.1";
+    public string VersionTag => "v3.0.1";
     public string ArchBadge => $"Windows {RuntimeInformation.OSArchitecture} · .NET 9 NativeAOT";
 
     public ObservableCollection<string> CommonPasswords { get; }
+    public ObservableCollection<BackgroundTaskItem> ActiveTasks { get; } = new();
+    public bool HasActiveTasks => ActiveTasks.Count > 0;
 
     public ICommand SelectTabCommand { get; }
     public ICommand ToggleQuickThemeCommand { get; }
@@ -326,22 +367,30 @@ public sealed class MainWindowViewModel : ViewModelBase
         });
     }
 
+    public void OnStorageDevicesChanged()
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            FileManager.RefreshDrives(checkCurrentPath: true);
+            FilePicker.RefreshDrives(checkCurrentDir: true);
+        });
+    }
+
     public async Task RunGlobalTaskAsync(string title, Func<Action<float, string>, CancellationToken, Task> work)
     {
-        if (IsTaskRunning)
-        {
-            ShowToast("已有后台任务正在执行，请等待完成或取消", isError: true);
-            return;
-        }
+        var taskItem = new BackgroundTaskItem(title);
+        var watch = Stopwatch.StartNew();
 
-        using var cts = new CancellationTokenSource();
-        _activeTaskCts = cts;
-        _taskWatch = Stopwatch.StartNew();
-        IsTaskRunning = true;
-        TaskTitle = title;
-        TaskStatus = "准备中...";
-        TaskEta = string.Empty;
-        TaskProgress = 0;
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            ActiveTasks.Add(taskItem);
+            IsTaskRunning = ActiveTasks.Count > 0;
+            RaisePropertyChanged(nameof(HasActiveTasks));
+            TaskTitle = title;
+            TaskStatus = "准备中...";
+            TaskEta = string.Empty;
+            TaskProgress = 0;
+        });
 
         try
         {
@@ -349,39 +398,50 @@ public sealed class MainWindowViewModel : ViewModelBase
             {
                 double clamped = Math.Clamp(progress, 0f, 1f);
                 string eta = string.Empty;
-                if (_taskWatch != null && clamped > 0.03 && clamped < 0.995)
+                if (clamped > 0.03 && clamped < 0.995)
                 {
-                    double remSec = _taskWatch.Elapsed.TotalSeconds * (1.0 - clamped) / clamped;
+                    double remSec = watch.Elapsed.TotalSeconds * (1.0 - clamped) / clamped;
                     eta = remSec >= 60 ? $"预计剩余 {(int)(remSec / 60)}分{(int)(remSec % 60)}秒" : $"预计剩余 {Math.Max(1, (int)remSec)}秒";
                 }
                 Dispatcher.UIThread.Post(() =>
                 {
-                    TaskProgress = clamped * 100.0;
-                    if (!string.IsNullOrEmpty(status)) TaskStatus = status;
-                    TaskEta = eta;
+                    taskItem.Progress = clamped * 100.0;
+                    if (!string.IsNullOrEmpty(status)) taskItem.Status = status;
+                    taskItem.Eta = eta;
+                    if (ActiveTasks.Count == 1)
+                    {
+                        TaskProgress = taskItem.Progress;
+                        TaskStatus = taskItem.Status;
+                        TaskEta = eta;
+                    }
                 });
-            }, cts.Token);
+            }, taskItem.Token);
         }
         catch (OperationCanceledException)
         {
-            ShowToast("任务已取消");
+            ShowToast($"已取消：{title}");
         }
         catch (Exception ex)
         {
-            ShowToast($"操作失败: {ex.Message}", isError: true);
+            ShowToast($"操作失败 ({title}): {ex.Message}", isError: true);
         }
         finally
         {
-            _taskWatch?.Stop();
-            _activeTaskCts = null;
-            IsTaskRunning = false;
+            watch.Stop();
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                ActiveTasks.Remove(taskItem);
+                IsTaskRunning = ActiveTasks.Count > 0;
+                RaisePropertyChanged(nameof(HasActiveTasks));
+            });
+            taskItem.Dispose();
         }
     }
 
     private void CancelActiveTask()
     {
-        _activeTaskCts?.Cancel();
-        TaskStatus = "正在取消...";
+        foreach (var t in ActiveTasks.ToList())
+            t.Cancel();
     }
 
     public void ShowToast(string message, bool isError = false, int durationMs = 3600, bool isSuccess = false, string? actionPath = null)

@@ -502,6 +502,7 @@ public static unsafe partial class WindowsAppManagerEngine
             result = ExtractSingleIconPng(path, idx, size);
             if (result is { Length: > 0 }) break;
         }
+        if (IconPngCache.Count >= 256) IconPngCache.Clear();
         IconPngCache[cacheKey] = result;
         return result;
     });

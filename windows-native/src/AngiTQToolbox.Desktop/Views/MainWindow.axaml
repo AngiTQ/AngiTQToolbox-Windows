@@ -8,9 +8,10 @@
         Title="{Binding AppTitle}"
         Icon="avares://AngiTQToolbox/Assets/app_icon.ico"
         MinWidth="760" MinHeight="540"
+        Background="{DynamicResource AppBgBrush}"
         DragDrop.AllowDrop="True">
 
-  <Grid>
+  <Grid x:Name="RootShellGrid" Opacity="0" RenderTransformOrigin="50%,50%">
     <Grid ColumnDefinitions="Auto,*">
       <!-- Exact v2.0.11 Floating 86dp LiquidGlassCapsule Navigation Rail -->
       <Border Grid.Column="0" Classes="glass-capsule" Width="86" Margin="12,12,0,12" Padding="6,14">
@@ -81,23 +82,32 @@
       </Grid>
     </Grid>
 
-    <!-- Exact v2.0.11 Bottom-Right Persistent Floating Task Progress Card (Non-blocking!) -->
-    <Border IsVisible="{Binding IsTaskRunning}"
-            Classes="glass-capsule" CornerRadius="18" Width="360" Padding="14"
-            HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,18,18">
-      <Grid ColumnDefinitions="56,*,Auto">
-        <ctrl:CircularProgressRing Grid.Column="0" Width="48" Height="48" StrokeThickness="5"
-                                   Value="{Binding TaskProgress}"
-                                   AccentBrush="{DynamicResource AccentBrush}" />
-        <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center" Margin="8,0">
-          <TextBlock Text="{Binding TaskTitle}" FontSize="13.5" FontWeight="Bold" TextTrimming="CharacterEllipsis" />
-          <TextBlock Text="{Binding TaskStatus}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
-          <TextBlock Text="{Binding TaskEta}" FontSize="11" Foreground="{DynamicResource AccentBrush}" IsVisible="{Binding TaskEta.Length}" />
-        </StackPanel>
-        <Button Grid.Column="2" Classes="glass-btn" Content="取消" Padding="10,5" VerticalAlignment="Center"
-                Command="{Binding CancelTaskCommand}" />
-      </Grid>
-    </Border>
+    <!-- Concurrent Non-Blocking Floating Task Progress Stack (Supports Parallel Operations) -->
+    <ItemsControl IsVisible="{Binding HasActiveTasks}"
+                  ItemsSource="{Binding ActiveTasks}"
+                  HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,18,18">
+      <ItemsControl.ItemsPanel>
+        <ItemsPanelTemplate><StackPanel Spacing="10" /></ItemsPanelTemplate>
+      </ItemsControl.ItemsPanel>
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="vm:BackgroundTaskItem">
+          <Border Classes="glass-capsule" CornerRadius="18" Width="368" Padding="14">
+            <Grid ColumnDefinitions="54,*,Auto">
+              <ctrl:CircularProgressRing Grid.Column="0" Width="46" Height="46" StrokeThickness="5"
+                                         Value="{Binding Progress}"
+                                         AccentBrush="{DynamicResource AccentBrush}" />
+              <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center" Margin="10,0">
+                <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="Bold" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding Status}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding Eta}" FontSize="11" Foreground="{DynamicResource AccentBrush}" IsVisible="{Binding Eta.Length}" />
+              </StackPanel>
+              <Button Grid.Column="2" Classes="glass-btn" Content="取消" Padding="10,5" VerticalAlignment="Center"
+                      Command="{Binding CancelCommand}" />
+            </Grid>
+          </Border>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
 
     <!-- Floating Color-Coded Toast with One-Click Jump-to-File & Explorer Reveal -->
     <Border IsVisible="{Binding IsToastVisible}"
@@ -252,7 +262,7 @@
                 <StackPanel Spacing="6">
                   <TextBlock Text="关于工具箱" FontWeight="Bold" FontSize="14" />
                   <TextBlock Text="软件名称：AngiTQ工具箱" FontSize="12.5" FontWeight="SemiBold" />
-                  <TextBlock Text="当前版本：v3.2.0 (稳定版)" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                  <TextBlock Text="当前版本：v3.0.1 (稳定版)" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                   <TextBlock Text="支持压缩格式：ZIP、7Z、TAR、TAR.GZ、TAR.BZ2、TAR.XZ、GZ、BZ2、XZ、WIM"
                              FontSize="12" FontWeight="Medium" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap" />
                   <TextBlock Text="支持解压缩格式：7z、AR、ARJ、BZIP2、CAB、CHM、CPIO、CRAMFS、DEB、DMG、EXT、FAT、GPT、GZIP、HFS、HXS、IHEX、ISO、LZH、LZMA、MBR、MSI、NSIS、NTFS、QCOW2、RAR、RAR5、RPM、SquashFS、TAR、UDF、UEFI、VDI、VHD、VMDK、WIM、XAR、XZ、Z 和 ZIP 等。支持丰富的实用功能等。"
@@ -271,7 +281,7 @@
             </StackPanel>
           </ScrollViewer>
 
-          <TextBlock Grid.Row="2" Text="AngiTQ工具箱 v3.2.0 · .NET 9 NativeAOT + Avalonia + C++ Core (7-Zip 26.06 / UnRAR 7.30)"
+          <TextBlock Grid.Row="2" Text="AngiTQ工具箱 v3.0.1 · .NET 9 NativeAOT + Avalonia + C++ Core (7-Zip 26.06 / UnRAR 7.30)"
                      FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" Margin="0,12,0,0" />
         </Grid>
       </Border>

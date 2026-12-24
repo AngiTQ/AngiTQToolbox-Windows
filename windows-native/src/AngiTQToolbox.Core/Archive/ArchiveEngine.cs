@@ -551,6 +551,24 @@ public static class ArchiveEngine
         }
     }
 
+    public static string BuildEffectiveMethodHint(string format, CompressOptions options)
+    {
+        string fmt = format.ToLowerInvariant();
+        if (fmt == "zip")
+        {
+            string m = string.IsNullOrWhiteSpace(options.Method) ? string.Empty : options.Method.Trim();
+            if (!string.IsNullOrEmpty(options.Password))
+            {
+                string enc = string.IsNullOrWhiteSpace(options.ZipEncryptionMode) ? "AES-256" : options.ZipEncryptionMode.Trim();
+                return $"{m}|{enc}";
+            }
+            return m;
+        }
+        if (fmt == "7z")
+            return string.IsNullOrWhiteSpace(options.Method) ? string.Empty : options.Method.Trim();
+        return string.Empty;
+    }
+
     public static Task<OperationResult> CompressAsync(
         IReadOnlyList<string> inputPaths,
         string destArchivePath,
@@ -612,9 +630,7 @@ public static class ArchiveEngine
 
             if (NativeCoreBridge.IsLoaded)
             {
-                string methodHint = options.Method;
-                if (fmt == "zip" && string.IsNullOrEmpty(methodHint) && !string.IsNullOrEmpty(options.Password))
-                    methodHint = options.ZipEncryptionMode;
+                string methodHint = BuildEffectiveMethodHint(fmt, options);
 
                 var (rc, err) = NativeCoreBridge.Compress(
                     inputPaths,

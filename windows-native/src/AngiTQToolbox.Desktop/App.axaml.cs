@@ -1,8 +1,8 @@
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Styling;
-using Avalonia.Threading;
 using AngiTQToolbox.Core.Native;
 using AngiTQToolbox.Core.Tools;
 using AngiTQToolbox.Desktop.ViewModels;
@@ -10,8 +10,10 @@ using AngiTQToolbox.Desktop.Views;
 
 namespace AngiTQToolbox.Desktop;
 
-public sealed class App : Application
+public sealed partial class App : Application
 {
+    private MainWindow? _mainWindow;
+
     public override void Initialize()
     {
         AvaloniaXamlLoader.Load(this);
@@ -20,7 +22,14 @@ public sealed class App : Application
     public override void OnFrameworkInitializationCompleted()
     {
         var settings = AppSettingsStore.Current;
-        ApplyThemeMode(settings.ThemeMode, settings.LastSystemDark);
+
+        // Read Windows AppsUseLightTheme synchronously (~0.1ms) BEFORE creating MainWindow
+        // so the very first frame uses the exact right theme with zero Light->Dark flash!
+        bool systemDark = ReadWindowsDarkModeFast(settings.LastSystemDark);
+        if (systemDark != settings.LastSystemDark)
+            AppSettingsStore.Update(s => s.LastSystemDark = systemDark);
+
+        ApplyThemeMode(settings.ThemeMode, systemDark);
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
@@ -41,36 +50,64 @@ public sealed class App : Application
             {
                 mainWindow.WindowState = Avalonia.Controls.WindowState.Maximized;
             }
-
+            _mainWindow = mainWindow;
             desktop.MainWindow = mainWindow;
 
-            // Async post-first-frame warmup: detect native DLL, refresh Windows dark mode & FFmpeg without blocking startup
+            // Async post-first-frame warmup: preload native DLL & FFmpeg status without blocking UI
             _ = Task.Run(() =>
             {
                 NativeCoreBridge.EnsureLoaded();
-                bool? sysDark = NativeCoreBridge.IsWindowsDarkMode();
-                if (sysDark.HasValue && sysDark.Value != AppSettingsStore.Current.LastSystemDark)
-                {
-                    AppSettingsStore.Update(s => s.LastSystemDark = sysDark.Value);
-                    if (AppSettingsStore.Current.ThemeMode == 0)
-                    {
-                        Dispatcher.UIThread.Post(() => ApplyThemeMode(0, sysDark.Value));
-                    }
-                }
                 mainVm.RefreshRuntimeInfoAsync();
             });
         }
-
         base.OnFrameworkInitializationCompleted();
     }
 
     public void ApplyThemeMode(int mode, bool fallbackSystemDark)
     {
-        RequestedThemeVariant = mode switch
+        bool useDark = mode switch
         {
-            1 => ThemeVariant.Light,
-            2 => ThemeVariant.Dark,
-            _ => fallbackSystemDark ? ThemeVariant.Dark : ThemeVariant.Light
+            1 => false,
+            2 => true,
+            _ => fallbackSystemDark
         };
+        RequestedThemeVariant = useDark ? ThemeVariant.Dark : ThemeVariant.Light;
+        _mainWindow?.SyncNativeTitleBarTheme(useDark);
     }
+
+    public bool IsCurrentlyDarkTheme() => RequestedThemeVariant == ThemeVariant.Dark;
+
+    private static bool ReadWindowsDarkModeFast(bool fallback)
+    {
+        if (!OperatingSystem.IsWindows()) return fallback;
+        try
+        {
+            const nuint HKEY_CURRENT_USER = 0x80000001;
+            const uint RRF_RT_REG_DWORD = 0x00000010;
+            uint value = 1;
+            uint size = sizeof(uint);
+            int rc = RegGetValueW(
+                HKEY_CURRENT_USER,
+                @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                "AppsUseLightTheme",
+                RRF_RT_REG_DWORD,
+                out _,
+                ref value,
+                ref size);
+            if (rc == 0)
+                return value == 0;
+        }
+        catch { }
+        return fallback;
+    }
+
+    [LibraryImport("advapi32.dll", EntryPoint = "RegGetValueW", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial int RegGetValueW(
+        nuint hkey,
+        string lpSubKey,
+        string lpValue,
+        uint dwFlags,
+        out uint pdwType,
+        ref uint pvData,
+        ref uint pcbData);
 }

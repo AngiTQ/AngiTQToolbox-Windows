@@ -744,15 +744,29 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
                 AppSettingsStore.Update(st => st.BatchCompressFormat = value);
                 RaisePropertyChanged(nameof(IsBatchZip));
                 RaisePropertyChanged(nameof(IsBatch7z));
+                RaisePropertyChanged(nameof(IsBatchTar));
                 RaisePropertyChanged(nameof(IsBatchTarGz));
+                RaisePropertyChanged(nameof(IsBatchTarBz2));
                 RaisePropertyChanged(nameof(IsBatchTarXz));
+                RaisePropertyChanged(nameof(IsBatchGz));
+                RaisePropertyChanged(nameof(IsBatchBz2));
+                RaisePropertyChanged(nameof(IsBatchXz));
+                RaisePropertyChanged(nameof(IsBatchWim));
+                RaisePropertyChanged(nameof(IsBatchPasswordSupported));
             }
         }
     }
     public bool IsBatchZip => BatchFormat == "zip";
     public bool IsBatch7z => BatchFormat == "7z";
+    public bool IsBatchTar => BatchFormat == "tar";
     public bool IsBatchTarGz => BatchFormat == "tar.gz";
+    public bool IsBatchTarBz2 => BatchFormat == "tar.bz2";
     public bool IsBatchTarXz => BatchFormat == "tar.xz";
+    public bool IsBatchGz => BatchFormat == "gz";
+    public bool IsBatchBz2 => BatchFormat == "bz2";
+    public bool IsBatchXz => BatchFormat == "xz";
+    public bool IsBatchWim => BatchFormat == "wim";
+    public bool IsBatchPasswordSupported => BatchFormat is "zip" or "7z";
     public bool BatchMergeSingle
     {
         get => _batchMergeSingle;
@@ -1230,13 +1244,14 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
     {
         if (pickDir)
         {
-            string? dir = await _host.FilePicker.PickDirectoryAsync("添加文件夹到批量压缩队列");
-            if (!string.IsNullOrEmpty(dir) && !BatchFiles.Any(x => string.Equals(x.FullPath, dir, StringComparison.OrdinalIgnoreCase)))
-                BatchFiles.Add(new SelectableFileItem(dir));
+            var dirs = await _host.FilePicker.PickMultipleDirectoriesAsync("添加文件夹到批量压缩队列（支持勾选或鼠标框选多选）");
+            foreach (string dir in dirs)
+                if (!string.IsNullOrEmpty(dir) && !BatchFiles.Any(x => string.Equals(x.FullPath, dir, StringComparison.OrdinalIgnoreCase)))
+                    BatchFiles.Add(new SelectableFileItem(dir));
         }
         else
         {
-            var files = await _host.FilePicker.PickMultipleFilesAsync("添加文件到批量压缩队列（可多选）", allowDirectories: true);
+            var files = await _host.FilePicker.PickMultipleFilesAsync("添加文件/文件夹到批量压缩队列（支持勾选或鼠标框选多选）", allowDirectories: true);
             foreach (string f in files)
                 if (!BatchFiles.Any(x => string.Equals(x.FullPath, f, StringComparison.OrdinalIgnoreCase)))
                     BatchFiles.Add(new SelectableFileItem(f));
@@ -1250,7 +1265,7 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
         Directory.CreateDirectory(BatchOutputDir);
         var items = BatchFiles.Select(x => x.FullPath).ToList();
         string fmt = BatchFormat;
-        string pwd = BatchPassword;
+        string pwd = IsBatchPasswordSupported ? BatchPassword : string.Empty;
         if (BatchRememberPwd && !string.IsNullOrWhiteSpace(pwd))
             _host.RememberPasswordIfNeeded(pwd);
 

@@ -1,18 +1,24 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using AngiTQToolbox.Core.Native;
 using SkiaSharp;
 
 namespace AngiTQToolbox.Core.Tools;
 
 /// <summary>
-/// Thread-safe bounded LRU thumbnail &amp; icon engine returning PNG-encoded bytes ready for Avalonia Bitmaps.
-/// Supports SkiaSharp image thumbnails, Win32 Shell thumbnails, FFmpeg video frame thumbnails, and Win32 HiDPI EXE/app icons.
+/// Thread-safe bounded LRU thumbnail engine returning PNG-encoded bytes ready for Avalonia Bitmaps.
+/// Uses SKCodec hardware-scaled downsampling for low peak RAM, Win32 Shell thumbnails, FFmpeg video frames, and Win32 EXE icons.
 /// </summary>
 public static class ThumbnailEngine
 {
-    private static readonly ConcurrentDictionary<string, byte[]?> Cache = new(StringComparer.OrdinalIgnoreCase);
+    private const int MaxCacheEntries = 150;
+    private const long MaxCacheBytes = 10L * 1024 * 1024; // 10 MB byte budget
+
+    private static readonly object CacheLock = new();
+    private static readonly Dictionary<string, LinkedListNode<(string Key, byte[]? Data, long Bytes)>> CacheMap =
+        new(StringComparer.OrdinalIgnoreCase);
+    private static readonly LinkedList<(string Key, byte[]? Data, long Bytes)> CacheLru = new();
+    private static long _cacheTotalBytes;
+
     private static readonly SemaphoreSlim VideoThrottle = new(2, 2);
 
     private static readonly HashSet<string> ImageExts = new(StringComparer.OrdinalIgnoreCase)
@@ -25,7 +31,64 @@ public static class ThumbnailEngine
         ".mp4", ".mkv", ".mov", ".avi", ".webm", ".flv", ".wmv", ".m4v", ".ts"
     };
 
-    public static void ClearCache() => Cache.Clear();
+    public static void ClearCache()
+    {
+        lock (CacheLock)
+        {
+            CacheMap.Clear();
+            CacheLru.Clear();
+            _cacheTotalBytes = 0;
+        }
+    }
+
+    public static int CachedEntryCount
+    {
+        get { lock (CacheLock) return CacheMap.Count; }
+    }
+
+    private static bool TryGetCached(string key, out byte[]? data)
+    {
+        lock (CacheLock)
+        {
+            if (CacheMap.TryGetValue(key, out var node))
+            {
+                CacheLru.Remove(node);
+                CacheLru.AddFirst(node);
+                data = node.Value.Data;
+                return true;
+            }
+        }
+        data = null;
+        return false;
+    }
+
+    private static void PutCached(string key, byte[]? data)
+    {
+        long bytes = data?.LongLength ?? 64L;
+        lock (CacheLock)
+        {
+            if (CacheMap.TryGetValue(key, out var existing))
+            {
+                _cacheTotalBytes -= existing.Value.Bytes;
+                CacheLru.Remove(existing);
+                CacheMap.Remove(key);
+            }
+
+            var node = new LinkedListNode<(string, byte[]?, long)>((key, data, bytes));
+            CacheLru.AddFirst(node);
+            CacheMap[key] = node;
+            _cacheTotalBytes += bytes;
+
+            while (CacheMap.Count > MaxCacheEntries || _cacheTotalBytes > MaxCacheBytes)
+            {
+                var tail = CacheLru.Last;
+                if (tail == null) break;
+                CacheLru.RemoveLast();
+                CacheMap.Remove(tail.Value.Key);
+                _cacheTotalBytes -= tail.Value.Bytes;
+            }
+        }
+    }
 
     public static bool SupportsPreviewThumbnail(string path)
     {
@@ -41,12 +104,11 @@ public static class ThumbnailEngine
             return Task.FromResult<byte[]?>(null);
 
         string key = $"{filePath}|{maxSize}";
-        if (Cache.TryGetValue(key, out byte[]? hit))
+        if (TryGetCached(key, out byte[]? hit))
             return Task.FromResult(hit);
 
         return Task.Run(async () =>
         {
-            if (Cache.Count > 512) Cache.Clear();
             byte[]? png = null;
             try
             {
@@ -68,42 +130,9 @@ public static class ThumbnailEngine
             }
             catch { }
 
-            Cache[key] = png;
+            PutCached(key, png);
             return png;
         }, ct);
-    }
-
-    public static Task<byte[]?> GetAppIconPngAsync(string displayIconSpec, int size = 48)
-    {
-        if (string.IsNullOrWhiteSpace(displayIconSpec) || !OperatingSystem.IsWindows())
-            return Task.FromResult<byte[]?>(null);
-
-        string key = $"appicon|{displayIconSpec}|{size}";
-        if (Cache.TryGetValue(key, out byte[]? hit))
-            return Task.FromResult(hit);
-
-        return Task.Run(() =>
-        {
-            var (path, idx) = ParseIconSpec(displayIconSpec);
-            byte[]? png = !string.IsNullOrEmpty(path) && File.Exists(path)
-                ? ExtractWin32IconPng(path, idx, size)
-                : null;
-            Cache[key] = png;
-            return png;
-        });
-    }
-
-    private static (string Path, int Index) ParseIconSpec(string spec)
-    {
-        string cleaned = spec.Trim().Trim('"');
-        int comma = cleaned.LastIndexOf(',');
-        int idx = 0;
-        if (comma > 2 && int.TryParse(cleaned[(comma + 1)..].Trim(), out int parsed))
-        {
-            idx = parsed;
-            cleaned = cleaned[..comma].Trim().Trim('"');
-        }
-        return (cleaned, idx);
     }
 
     private static byte[]? DecodeImageThumbnailPng(string filePath, int maxSize)
@@ -117,12 +146,37 @@ public static class ThumbnailEngine
         int tw = Math.Max(1, (int)Math.Round(info.Width * scale));
         int th = Math.Max(1, (int)Math.Round(info.Height * scale));
 
-        using var src = SKBitmap.Decode(filePath);
-        if (src == null) return null;
-        using var resized = src.Resize(new SKImageInfo(tw, th, SKColorType.Bgra8888, SKAlphaType.Premul), SKSamplingOptions.Default);
+        // Downsample directly at codec decode time (e.g. JPEG 1/8 DCT decode) to avoid 48MP full-frame RAM spikes
+        var scaledSize = codec.GetScaledDimensions(scale);
+        int decodeW = Math.Max(tw, scaledSize.Width);
+        int decodeH = Math.Max(th, scaledSize.Height);
+        var decodeInfo = new SKImageInfo(decodeW, decodeH, SKColorType.Bgra8888, SKAlphaType.Premul);
+
+        using var decoded = new SKBitmap(decodeInfo);
+        var decodeResult = codec.GetPixels(decodeInfo, decoded.GetPixels());
+        if (decodeResult != SKCodecResult.Success && decodeResult != SKCodecResult.IncompleteInput)
+        {
+            // Fallback for formats without scaled decode support
+            using var fallback = SKBitmap.Decode(codec);
+            if (fallback == null) return null;
+            using var resizedFb = fallback.Resize(new SKImageInfo(tw, th, SKColorType.Bgra8888, SKAlphaType.Premul), SKSamplingOptions.Default);
+            if (resizedFb == null) return null;
+            using var imgFb = SKImage.FromBitmap(resizedFb);
+            using var dataFb = imgFb.Encode(SKEncodedImageFormat.Png, 86);
+            return dataFb?.ToArray();
+        }
+
+        if (decodeW == tw && decodeH == th)
+        {
+            using var imgDirect = SKImage.FromBitmap(decoded);
+            using var dataDirect = imgDirect.Encode(SKEncodedImageFormat.Png, 86);
+            return dataDirect?.ToArray();
+        }
+
+        using var resized = decoded.Resize(new SKImageInfo(tw, th, SKColorType.Bgra8888, SKAlphaType.Premul), SKSamplingOptions.Default);
         if (resized == null) return null;
         using var img = SKImage.FromBitmap(resized);
-        using var data = img.Encode(SKEncodedImageFormat.Png, 88);
+        using var data = img.Encode(SKEncodedImageFormat.Png, 86);
         return data?.ToArray();
     }
 
@@ -148,7 +202,7 @@ public static class ThumbnailEngine
         var dst = new Span<uint>((void*)bmp.GetPixels(), width * height);
         argb.AsSpan().CopyTo(dst);
         using var img = SKImage.FromBitmap(bmp);
-        using var data = img.Encode(SKEncodedImageFormat.Png, 90);
+        using var data = img.Encode(SKEncodedImageFormat.Png, 88);
         return data?.ToArray();
     }
 

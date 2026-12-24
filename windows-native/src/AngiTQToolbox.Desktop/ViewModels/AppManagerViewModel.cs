@@ -62,9 +62,19 @@ public sealed class WindowsAppRowViewModel : ViewModelBase
         get => _iconBitmap;
         set
         {
+            var prev = _iconBitmap;
             if (SetProperty(ref _iconBitmap, value))
+            {
                 RaisePropertyChanged(nameof(HasIcon));
+                if (!ReferenceEquals(prev, value))
+                    try { prev?.Dispose(); } catch { }
+            }
         }
+    }
+
+    public void DisposeIcon()
+    {
+        IconBitmap = null;
     }
 
     public bool HasIcon => _iconBitmap != null;
@@ -240,7 +250,16 @@ public sealed class AppManagerViewModel : ViewModelBase
     public string ApkVersion { get => _apkVersion; private set => SetProperty(ref _apkVersion, value); }
     public string ApkSdk { get => _apkSdk; private set => SetProperty(ref _apkSdk, value); }
     public string ApkSizeText { get => _apkSizeText; private set => SetProperty(ref _apkSizeText, value); }
-    public Bitmap? ApkIconBitmap { get => _apkIconBitmap; private set => SetProperty(ref _apkIconBitmap, value); }
+    public Bitmap? ApkIconBitmap
+    {
+        get => _apkIconBitmap;
+        private set
+        {
+            var prev = _apkIconBitmap;
+            if (SetProperty(ref _apkIconBitmap, value) && !ReferenceEquals(prev, value))
+                try { prev?.Dispose(); } catch { }
+        }
+    }
 
     // Commands
     public ICommand SetSubTabCommand { get; }
@@ -265,6 +284,7 @@ public sealed class AppManagerViewModel : ViewModelBase
         try
         {
             var apps = await WindowsAppManagerEngine.ScanInstalledAppsAsync();
+            foreach (var oldRow in _allApps) oldRow.DisposeIcon();
             _allApps.Clear();
             foreach (var app in apps)
                 _allApps.Add(new WindowsAppRowViewModel(app));

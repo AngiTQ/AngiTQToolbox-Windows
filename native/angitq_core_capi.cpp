@@ -323,7 +323,7 @@ protected:
     }
 
 private:
-    static constexpr size_t BUF_SIZE = 1024 * 1024;
+    static constexpr size_t BUF_SIZE = 4 * 1024 * 1024;
     static constexpr size_t MAX_OPEN_HANDLES = 8;
 
     struct Volume {
@@ -641,6 +641,32 @@ ANGITQ_API void ANGITQ_CALL angitq_set_zip_codepage(uint32_t codepage) {
     LegacyEncoding::SetGlobalZipCodePage(codepage);
 }
 
+static uint32_t getArchOptimalThreads(bool heavyLzma) {
+    unsigned int hw = std::thread::hardware_concurrency();
+    if (hw == 0) hw = 4;
+#if defined(_M_ARM64) || defined(__aarch64__)
+    // Snapdragon X / Windows ARM64: optimal thread cap prevents L3/memory-bus contention
+    unsigned int cap = heavyLzma ? 8u : 12u;
+#else
+    // x64 multi-core CPUs: scale cleanly across P/E cores
+    unsigned int cap = heavyLzma ? 12u : 16u;
+#endif
+    unsigned int res = (std::min)(hw, cap);
+    return res < 1u ? 1u : static_cast<uint32_t>(res);
+}
+
+static bool supportsMultiThreadDecode(const bit7z::BitInFormat* fmt) {
+    return fmt == &bit7z::BitFormat::SevenZip ||
+           fmt == &bit7z::BitFormat::Xz ||
+           fmt == &bit7z::BitFormat::BZip2;
+}
+
+static bool isZipEncToken(const std::string& s) {
+    return s == "AES256" || s == "AES-256" || s == "aes256" ||
+           s == "AES128" || s == "AES-128" || s == "aes128" ||
+           s == "ZipCrypto" || s == "zipcrypto" || s == "STANDARD" || s == "standard";
+}
+
 ANGITQ_API int ANGITQ_CALL angitq_decompress(
     const char* archive_path_utf8,
     const char* dest_dir_utf8,
@@ -662,37 +688,42 @@ ANGITQ_API int ANGITQ_CALL angitq_decompress(
         CoreCallbackState st{};
         st.cb = progress_cb;
         st.userData = user_data;
+
+        // Single-open extraction via BitArchiveReader avoids opening archive headers twice
+        // and allows enabling multi-threaded decoding (mt) for 7z/XZ/BZip2 on x64 & ARM64.
+        std::unique_ptr<bit7z::BitArchiveReader> reader;
+        if (!pwd.empty()) {
+            reader = std::make_unique<bit7z::BitArchiveReader>(*lib, archivePath, *fmt, pwd);
+        } else {
+            reader = std::make_unique<bit7z::BitArchiveReader>(*lib, archivePath, *fmt);
+        }
         try {
-            if (!pwd.empty()) {
-                bit7z::BitArchiveReader r{ *lib, archivePath, *fmt, pwd };
-                st.expectedItems = r.filesCount() > 0 ? r.filesCount() : r.itemsCount();
-                st.totalSize = r.size();
-            } else {
-                bit7z::BitArchiveReader r{ *lib, archivePath, *fmt };
-                st.expectedItems = r.filesCount() > 0 ? r.filesCount() : r.itemsCount();
-                st.totalSize = r.size();
-            }
+            st.expectedItems = reader->filesCount() > 0 ? reader->filesCount() : reader->itemsCount();
+            st.totalSize = reader->size();
         } catch (...) {}
 
-        bit7z::BitFileExtractor extractor{ *lib, *fmt };
-        extractor.setOverwriteMode(bit7z::OverwriteMode::Overwrite);
-        if (!pwd.empty()) extractor.setPassword(pwd);
-        extractor.setTotalCallback([&](uint64_t total) {
+        if (supportsMultiThreadDecode(fmt)) {
+            uint32_t decThreads = getArchOptimalThreads(fmt != &bit7z::BitFormat::BZip2);
+            try { reader->useFormatProperty(L"mt", decThreads); } catch (...) {}
+        }
+
+        reader->setOverwriteMode(bit7z::OverwriteMode::Overwrite);
+        reader->setTotalCallback([&](uint64_t total) {
             if (total > 0) {
                 st.totalSize = total;
                 st.hasAuthoritativeTotal = true;
             }
         });
-        extractor.setProgressCallback([&](uint64_t processed) -> bool {
+        reader->setProgressCallback([&](uint64_t processed) -> bool {
             st.processedSize = processed;
             return st.emit(false);
         });
-        extractor.setFileCallback([&](const std::string& file) {
+        reader->setFileCallback([&](const std::string& file) {
             st.processedItems++;
             st.currentFile = file;
             st.emit(false);
         });
-        extractor.extract(archivePath, destDir);
+        reader->extractTo(destDir);
         if (st.cancelled.load()) return 1;
         if (progress_cb) progress_cb(1.0f, "", user_data);
         return 0;
@@ -736,32 +767,43 @@ ANGITQ_API int ANGITQ_CALL angitq_compress(
         std::string pwd = safeCStr(password_utf8);
         std::string methodHint = safeCStr(method_hint_utf8);
 
-        std::string parsedMethod = methodHint;
+        std::string parsedMethod;
         std::string parsedZipEnc;
         size_t pipePos = methodHint.find('|');
         if (pipePos != std::string::npos) {
             parsedMethod = methodHint.substr(0, pipePos);
             parsedZipEnc = methodHint.substr(pipePos + 1);
+        } else if (isZipEncToken(methodHint)) {
+            parsedZipEnc = methodHint;
+        } else {
+            parsedMethod = methodHint;
         }
 
         bit7z::BitFileCompressor compressor{ *lib, *fmt };
         compressor.setOverwriteMode(bit7z::OverwriteMode::Overwrite);
 
-        unsigned int hwThreads = std::thread::hardware_concurrency();
-        if (hwThreads == 0) hwThreads = 4;
-        const bool isHeavyLzma = (fmt == &bit7z::BitFormat::SevenZip || fmt == &bit7z::BitFormat::Xz);
-        compressor.setThreadsCount((std::min)(hwThreads, isHeavyLzma ? 12u : 16u));
+        const bool isTarOrWim = (fmt == &bit7z::BitFormat::Tar || fmt == &bit7z::BitFormat::Wim);
+        const bool isGZip = (fmt == &bit7z::BitFormat::GZip);
+        const bool isBZip2 = (fmt == &bit7z::BitFormat::BZip2);
+        const bool isXz = (fmt == &bit7z::BitFormat::Xz);
+        const bool isZip = (fmt == &bit7z::BitFormat::Zip);
+        const bool is7z = (fmt == &bit7z::BitFormat::SevenZip);
 
-        if (!pwd.empty()) {
+        // Only apply multi-threading (mt) to formats whose 7-Zip encoder supports it (never GZip/Tar/Wim).
+        if (is7z || isZip || isBZip2 || isXz) {
+            compressor.setThreadsCount(getArchOptimalThreads(is7z || isXz));
+        }
+
+        if (!isTarOrWim && !pwd.empty()) {
             if (fmt->hasFeature(bit7z::FormatFeatures::HeaderEncryption)) {
                 compressor.setPassword(pwd, bit7z::EncryptionScope::DataAndHeaders);
             } else if (fmt->hasFeature(bit7z::FormatFeatures::Encryption)) {
                 compressor.setPassword(pwd, bit7z::EncryptionScope::DataOnly);
             }
-            if (fmt == &bit7z::BitFormat::Zip) {
-                if (parsedZipEnc == "STANDARD" || parsedZipEnc == "ZipCrypto" || parsedZipEnc == "zipcrypto") {
+            if (isZip) {
+                if (parsedZipEnc == "STANDARD" || parsedZipEnc == "standard" || parsedZipEnc == "ZipCrypto" || parsedZipEnc == "zipcrypto") {
                     compressor.setFormatProperty(L"em", L"ZipCrypto");
-                } else if (parsedZipEnc == "AES-128" || parsedZipEnc == "AES128") {
+                } else if (parsedZipEnc == "AES-128" || parsedZipEnc == "AES128" || parsedZipEnc == "aes128") {
                     compressor.setFormatProperty(L"em", L"AES128");
                 } else {
                     compressor.setFormatProperty(L"em", L"AES256");
@@ -769,9 +811,11 @@ ANGITQ_API int ANGITQ_CALL angitq_compress(
             }
         }
 
-        if (fmt->hasFeature(bit7z::FormatFeatures::CompressionLevel)) {
-            int effLevel = level;
-            const bool isStream = (fmt == &bit7z::BitFormat::GZip || fmt == &bit7z::BitFormat::BZip2 || fmt == &bit7z::BitFormat::Xz);
+        int effLevel = level;
+        if (effLevel < 0) effLevel = 0;
+        if (effLevel > 9) effLevel = 9;
+        if (!isTarOrWim && fmt->hasFeature(bit7z::FormatFeatures::CompressionLevel)) {
+            const bool isStream = (isGZip || isBZip2 || isXz);
             if (isStream && effLevel <= 0) effLevel = 1;
             bit7z::BitCompressionLevel cl = bit7z::BitCompressionLevel::Normal;
             switch (effLevel) {
@@ -786,23 +830,61 @@ ANGITQ_API int ANGITQ_CALL angitq_compress(
             compressor.setCompressionLevel(cl);
         }
 
-        if (!parsedMethod.empty() && fmt->hasFeature(bit7z::FormatFeatures::MultipleMethods)) {
-            bit7z::BitCompressionMethod m = bit7z::BitCompressionMethod::Lzma2;
-            if (parsedMethod == "LZMA" || parsedMethod == "lzma") m = bit7z::BitCompressionMethod::Lzma;
-            else if (parsedMethod == "PPMd" || parsedMethod == "ppmd") m = bit7z::BitCompressionMethod::Ppmd;
-            else if (parsedMethod == "BZip2" || parsedMethod == "bzip2") m = bit7z::BitCompressionMethod::BZip2;
-            else if (parsedMethod == "Deflate" || parsedMethod == "deflate") m = bit7z::BitCompressionMethod::Deflate;
-            else if (parsedMethod == "Copy" || parsedMethod == "copy" || parsedMethod == "Store") m = bit7z::BitCompressionMethod::Copy;
-            try { compressor.setCompressionMethod(m); } catch (...) {}
+        bit7z::BitCompressionMethod chosenMethod = isZip
+            ? (effLevel == 0 ? bit7z::BitCompressionMethod::Copy : bit7z::BitCompressionMethod::Deflate)
+            : (effLevel == 0 ? bit7z::BitCompressionMethod::Copy : bit7z::BitCompressionMethod::Lzma2);
+
+        if ((is7z || isZip) && !parsedMethod.empty() && effLevel > 0) {
+            std::string ml = parsedMethod;
+            std::transform(ml.begin(), ml.end(), ml.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (isZip) {
+                if (ml == "deflate") chosenMethod = bit7z::BitCompressionMethod::Deflate;
+                else if (ml == "deflate64") chosenMethod = bit7z::BitCompressionMethod::Deflate64;
+                else if (ml == "bzip2") chosenMethod = bit7z::BitCompressionMethod::BZip2;
+                else if (ml == "lzma") chosenMethod = bit7z::BitCompressionMethod::Lzma;
+                else if (ml == "copy" || ml == "store") chosenMethod = bit7z::BitCompressionMethod::Copy;
+                // Note: ZIP never accepts LZMA2 or PPMd
+            } else if (is7z) {
+                if (ml == "lzma2") chosenMethod = bit7z::BitCompressionMethod::Lzma2;
+                else if (ml == "lzma") chosenMethod = bit7z::BitCompressionMethod::Lzma;
+                else if (ml == "ppmd") chosenMethod = bit7z::BitCompressionMethod::Ppmd;
+                else if (ml == "bzip2") chosenMethod = bit7z::BitCompressionMethod::BZip2;
+                else if (ml == "deflate") chosenMethod = bit7z::BitCompressionMethod::Deflate;
+                else if (ml == "copy" || ml == "store") chosenMethod = bit7z::BitCompressionMethod::Copy;
+            }
+            try { compressor.setCompressionMethod(chosenMethod); } catch (...) {}
         }
 
-        if (dict_size > 0 && fmt == &bit7z::BitFormat::SevenZip) {
-            compressor.setDictionarySize(dict_size);
+        // Dictionary tuning: only on 7z/XZ with LZMA2/LZMA/PPMd when level > 0
+        if (effLevel > 0) {
+            const bool methodSupportsDict =
+                chosenMethod == bit7z::BitCompressionMethod::Lzma2 ||
+                chosenMethod == bit7z::BitCompressionMethod::Lzma ||
+                chosenMethod == bit7z::BitCompressionMethod::Ppmd;
+            if (is7z && methodSupportsDict) {
+                uint32_t effDict = dict_size;
+                if (effDict == 0 && chosenMethod != bit7z::BitCompressionMethod::Ppmd) {
+                    // Balanced x64/ARM64 defaults prevent slow multi-hundred-MB dict stalls
+                    switch (effLevel) {
+                        case 1: case 2: effDict = 1u * 1024u * 1024u; break;
+                        case 3: case 4: effDict = 4u * 1024u * 1024u; break;
+                        case 5: case 6: effDict = 16u * 1024u * 1024u; break;
+                        case 7: case 8: effDict = 32u * 1024u * 1024u; break;
+                        default:        effDict = 64u * 1024u * 1024u; break;
+                    }
+                }
+                if (effDict >= 65536u) {
+                    try { compressor.setDictionarySize(effDict); } catch (...) {}
+                }
+            } else if (isXz && dict_size >= 65536u && dict_size <= (256u * 1024u * 1024u)) {
+                try { compressor.setDictionarySize(dict_size); } catch (...) {}
+            }
         }
-        if (fmt->hasFeature(bit7z::FormatFeatures::SolidArchive)) {
+
+        if (is7z && fmt->hasFeature(bit7z::FormatFeatures::SolidArchive)) {
             compressor.setSolidMode(solid != 0);
         }
-        if (volume_size > 0) {
+        if (volume_size > 0 && (is7z || isZip)) {
             compressor.setVolumeSize(volume_size);
         }
 
@@ -1012,26 +1094,40 @@ ANGITQ_API int ANGITQ_CALL angitq_decompress_multivolume(
         st.userData = user_data;
         st.totalSize = mvBuf.totalSize();
 
-        bit7z::BitStreamExtractor extractor{ *lib, *fmt };
-        extractor.setOverwriteMode(bit7z::OverwriteMode::Overwrite);
-        if (!pwd.empty()) extractor.setPassword(pwd);
-        extractor.setTotalCallback([&](uint64_t total) {
+        std::unique_ptr<bit7z::BitArchiveReader> reader;
+        if (!pwd.empty()) {
+            reader = std::make_unique<bit7z::BitArchiveReader>(*lib, mvStream, *fmt, pwd);
+        } else {
+            reader = std::make_unique<bit7z::BitArchiveReader>(*lib, mvStream, *fmt);
+        }
+        try {
+            st.expectedItems = reader->filesCount() > 0 ? reader->filesCount() : reader->itemsCount();
+            if (reader->size() > 0) st.totalSize = reader->size();
+        } catch (...) {}
+
+        if (supportsMultiThreadDecode(fmt)) {
+            uint32_t decThreads = getArchOptimalThreads(fmt != &bit7z::BitFormat::BZip2);
+            try { reader->useFormatProperty(L"mt", decThreads); } catch (...) {}
+        }
+
+        reader->setOverwriteMode(bit7z::OverwriteMode::Overwrite);
+        reader->setTotalCallback([&](uint64_t total) {
             if (total > 0) {
                 st.totalSize = total;
                 st.hasAuthoritativeTotal = true;
             }
         });
-        extractor.setProgressCallback([&](uint64_t processed) -> bool {
+        reader->setProgressCallback([&](uint64_t processed) -> bool {
             st.processedSize = processed;
             return st.emit(false);
         });
-        extractor.setFileCallback([&](const std::string& file) {
+        reader->setFileCallback([&](const std::string& file) {
             st.processedItems++;
             st.currentFile = file;
             st.emit(false);
         });
 
-        extractor.extract(mvStream, safeCStr(dest_dir_utf8));
+        reader->extractTo(safeCStr(dest_dir_utf8));
         if (st.cancelled.load()) return 1;
         if (progress_cb) progress_cb(1.0f, "", user_data);
         return 0;

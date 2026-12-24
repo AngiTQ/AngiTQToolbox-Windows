@@ -214,13 +214,21 @@
           <Border Classes="glass-card" Padding="18">
             <StackPanel Spacing="12">
               <TextBlock Text="打包参数设置" FontSize="15" FontWeight="Bold" />
-              <StackPanel Orientation="Horizontal" Spacing="8">
-                <TextBlock Text="归档格式：" VerticalAlignment="Center" FontSize="13" />
-                <Button Classes="chip" Classes.active="{Binding IsBatchZip}" Content="ZIP" Command="{Binding BatchSetFormatCommand}" CommandParameter="zip" />
-                <Button Classes="chip" Classes.active="{Binding IsBatch7z}" Content="7Z" Command="{Binding BatchSetFormatCommand}" CommandParameter="7z" />
-                <Button Classes="chip" Classes.active="{Binding IsBatchTarGz}" Content="TAR.GZ" Command="{Binding BatchSetFormatCommand}" CommandParameter="tar.gz" />
-                <Button Classes="chip" Classes.active="{Binding IsBatchTarXz}" Content="TAR.XZ" Command="{Binding BatchSetFormatCommand}" CommandParameter="tar.xz" />
-              </StackPanel>
+              <Grid ColumnDefinitions="Auto,*">
+                <TextBlock Grid.Column="0" Text="归档格式：" VerticalAlignment="Top" Margin="0,6,8,0" FontSize="13" />
+                <WrapPanel Grid.Column="1" Orientation="Horizontal">
+                  <Button Classes="chip" Classes.active="{Binding IsBatchZip}" Content="ZIP" Margin="0,0,6,6" Command="{Binding BatchSetFormatCommand}" CommandParameter="zip" />
+                  <Button Classes="chip" Classes.active="{Binding IsBatch7z}" Content="7Z" Margin="0,0,6,6" Command="{Binding BatchSetFormatCommand}" CommandParameter="7z" />
+                  <Button Classes="chip" Classes.active="{Binding IsBatchTar}" Content="TAR" Margin="0,0,6,6" Command="{Binding BatchSetFormatCommand}" CommandParameter="tar" />
+                  <Button Classes="chip" Classes.active="{Binding IsBatchTarGz}" Content="TAR.GZ" Margin="0,0,6,6" Command="{Binding BatchSetFormatCommand}" CommandParameter="tar.gz" />
+                  <Button Classes="chip" Classes.active="{Binding IsBatchTarBz2}" Content="TAR.BZ2" Margin="0,0,6,6" Command="{Binding BatchSetFormatCommand}" CommandParameter="tar.bz2" />
+                  <Button Classes="chip" Classes.active="{Binding IsBatchTarXz}" Content="TAR.XZ" Margin="0,0,6,6" Command="{Binding BatchSetFormatCommand}" CommandParameter="tar.xz" />
+                  <Button Classes="chip" Classes.active="{Binding IsBatchGz}" Content="GZ" Margin="0,0,6,6" Command="{Binding BatchSetFormatCommand}" CommandParameter="gz" />
+                  <Button Classes="chip" Classes.active="{Binding IsBatchBz2}" Content="BZ2" Margin="0,0,6,6" Command="{Binding BatchSetFormatCommand}" CommandParameter="bz2" />
+                  <Button Classes="chip" Classes.active="{Binding IsBatchXz}" Content="XZ" Margin="0,0,6,6" Command="{Binding BatchSetFormatCommand}" CommandParameter="xz" />
+                  <Button Classes="chip" Classes.active="{Binding IsBatchWim}" Content="WIM" Margin="0,0,6,6" Command="{Binding BatchSetFormatCommand}" CommandParameter="wim" />
+                </WrapPanel>
+              </Grid>
 
               <StackPanel Orientation="Horizontal" Spacing="8">
                 <TextBlock Text="压缩模式：" VerticalAlignment="Center" FontSize="13" />
@@ -236,11 +244,17 @@
                 <Button Grid.Column="2" Classes="glass-btn" Content="选择目录" Command="{Binding BatchPickOutputDirCommand}" />
               </Grid>
 
-              <Grid ColumnDefinitions="Auto,260,Auto,*">
-                <TextBlock Grid.Column="0" Text="归档密码：" VerticalAlignment="Center" FontSize="13" Margin="0,0,8,0" />
-                <TextBox Grid.Column="1" PasswordChar="●" Watermark="留空则不加密" Text="{Binding BatchPassword}" Margin="0,0,12,0" />
-                <CheckBox Grid.Column="2" Content="保存到常用密码本" IsChecked="{Binding BatchRememberPwd}" VerticalAlignment="Center" />
-                <Button Grid.Column="3" Classes="primary" Content="{Binding BatchRunButtonText}" HorizontalAlignment="Right"
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center"
+                            IsVisible="{Binding IsBatchPasswordSupported}">
+                  <TextBlock Text="归档密码：" VerticalAlignment="Center" FontSize="13" />
+                  <TextBox Width="240" PasswordChar="●" Watermark="留空则不加密（ZIP / 7Z 支持）" Text="{Binding BatchPassword}" />
+                  <CheckBox Content="保存到常用密码本" IsChecked="{Binding BatchRememberPwd}" VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock Grid.Column="0" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"
+                           IsVisible="{Binding !IsBatchPasswordSupported}"
+                           Text="当前格式不支持密码加密；多文件或文件夹选择 GZ/BZ2/XZ 时将自动升级为 TAR 复合归档。" />
+                <Button Grid.Column="1" Classes="primary" Content="{Binding BatchRunButtonText}" HorizontalAlignment="Right"
                         Padding="20,9" Command="{Binding RunBatchCompressCommand}" />
               </Grid>
             </StackPanel>

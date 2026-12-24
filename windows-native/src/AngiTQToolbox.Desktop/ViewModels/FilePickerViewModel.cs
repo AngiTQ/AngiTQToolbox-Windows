@@ -15,6 +15,7 @@ public enum LiquidPickerMode
     SingleFile,
     MultipleFiles,
     Directory,
+    MultipleDirectories,
     SaveFile
 }
 
@@ -63,7 +64,7 @@ public sealed class FilePickerViewModel : ViewModelBase
         NavigateToCommand = new RelayCommand(p => { if (p is string path) NavigateTo(path, recordBack: true); });
         NavigateBackCommand = new RelayCommand(NavigateBack);
         NavigateUpCommand = new RelayCommand(NavigateUp);
-        RefreshCommand = new RelayCommand(() => LoadDir(_currentDir));
+        RefreshCommand = new RelayCommand(() => { RefreshDrives(checkCurrentDir: true); LoadDir(_currentDir); });
         ToggleEditPathCommand = new RelayCommand(() => { IsEditingPath = !IsEditingPath; PathInput = _currentDir; });
         GoToPathInputCommand = new RelayCommand(() => { IsEditingPath = false; if (Directory.Exists(PathInput)) NavigateTo(PathInput, recordBack: true); });
         ToggleSelectAllCommand = new RelayCommand(ToggleSelectAll);
@@ -97,11 +98,14 @@ public sealed class FilePickerViewModel : ViewModelBase
     public string SaveFileName { get => _saveFileName; set => SetProperty(ref _saveFileName, value); }
 
     public bool IsSaveMode => _mode == LiquidPickerMode.SaveFile;
-    public bool IsMultiMode => _mode == LiquidPickerMode.MultipleFiles;
-    public bool IsDirectoryMode => _mode == LiquidPickerMode.Directory;
+    public bool IsMultiMode => _mode is LiquidPickerMode.MultipleFiles or LiquidPickerMode.MultipleDirectories;
+    public bool IsDirectoryMode => _mode is LiquidPickerMode.Directory or LiquidPickerMode.MultipleDirectories;
     public string ConfirmButtonText => _mode switch
     {
         LiquidPickerMode.Directory => "选择当前文件夹",
+        LiquidPickerMode.MultipleDirectories => VisibleEntries.Count(x => x.IsSelected && x.IsDirectory) is int dc && dc > 0
+            ? $"添加已选文件夹 ({dc})"
+            : "选择当前文件夹",
         LiquidPickerMode.SaveFile => "保存到此处",
         LiquidPickerMode.MultipleFiles => $"确定选择 ({VisibleEntries.Count(x => x.IsSelected)})",
         _ => "确定选择"
@@ -130,16 +134,41 @@ public sealed class FilePickerViewModel : ViewModelBase
         AddPlace("音乐", Environment.GetFolderPath(Environment.SpecialFolder.MyMusic), "music");
         AddPlace("用户目录", user, "home");
 
-        Drives.Clear();
+        RefreshDrives(checkCurrentDir: false);
+    }
+
+    public void RefreshDrives(bool checkCurrentDir = true)
+    {
+        var fresh = new List<QuickPlaceItem>();
         foreach (var d in DriveInfo.GetDrives())
         {
             try
             {
                 if (!d.IsReady) continue;
-                string lbl = string.IsNullOrWhiteSpace(d.VolumeLabel) ? $"本地磁盘 ({d.Name.TrimEnd('\\')})" : $"{d.VolumeLabel} ({d.Name.TrimEnd('\\')})";
-                Drives.Add(new QuickPlaceItem { Name = lbl, Path = d.RootDirectory.FullName, IconKey = "drive" });
+                string root = d.RootDirectory.FullName;
+                if (!Directory.Exists(root)) continue;
+                string letter = d.Name.TrimEnd('\\');
+                string typePrefix = d.DriveType == DriveType.Removable ? "可移动磁盘" :
+                                    d.DriveType == DriveType.Network ? "网络驱动器" :
+                                    d.DriveType == DriveType.CDRom ? "光盘驱动器" : "本地磁盘";
+                string lbl = string.IsNullOrWhiteSpace(d.VolumeLabel) ? $"{typePrefix} ({letter})" : $"{d.VolumeLabel} ({letter})";
+                fresh.Add(new QuickPlaceItem { Name = lbl, Path = root, IconKey = "drive" });
             }
             catch { }
+        }
+        Drives.Clear();
+        foreach (var item in fresh)
+            Drives.Add(item);
+
+        if (checkCurrentDir && IsOpen && !string.IsNullOrWhiteSpace(_currentDir) && !Directory.Exists(_currentDir))
+        {
+            string fallback = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (!Directory.Exists(fallback) && fresh.Count > 0) fallback = fresh[0].Path;
+            if (Directory.Exists(fallback)) LoadDir(fallback);
+        }
+        else if (!string.IsNullOrEmpty(_currentDir))
+        {
+            UpdateActiveSidebar(_currentDir);
         }
     }
 
@@ -154,6 +183,10 @@ public sealed class FilePickerViewModel : ViewModelBase
     public Task<string?> PickDirectoryAsync(string title = "选择文件夹", string? initialDir = null) =>
         ShowInternalAsync(LiquidPickerMode.Directory, title, initialDir, null, "", true)
             .ContinueWith(t => t.Result?.FirstOrDefault());
+
+    public Task<IReadOnlyList<string>> PickMultipleDirectoriesAsync(string title = "选择文件夹（可多选：勾选或鼠标框选）", string? initialDir = null) =>
+        ShowInternalAsync(LiquidPickerMode.MultipleDirectories, title, initialDir, null, "", true)
+            .ContinueWith(t => t.Result ?? (IReadOnlyList<string>)[]);
 
     public Task<string?> PickSaveFileAsync(string title = "保存文件", string defaultFileName = "output.png", string? initialDir = null, string[]? extensions = null) =>
         ShowInternalAsync(LiquidPickerMode.SaveFile, title, initialDir, extensions, defaultFileName, false)
@@ -193,6 +226,7 @@ public sealed class FilePickerViewModel : ViewModelBase
             RaisePropertyChanged(nameof(IsDirectoryMode));
             RaisePropertyChanged(nameof(ConfirmButtonText));
 
+            RefreshDrives(checkCurrentDir: false);
             LoadDir(start);
             IsOpen = true;
         });
@@ -280,7 +314,7 @@ public sealed class FilePickerViewModel : ViewModelBase
                     IsRecentExited = !string.IsNullOrEmpty(_lastExitedPath) && sub.FullName.Equals(_lastExitedPath, StringComparison.OrdinalIgnoreCase)
                 });
             }
-            if (_mode != LiquidPickerMode.Directory)
+            if (_mode is not (LiquidPickerMode.Directory or LiquidPickerMode.MultipleDirectories))
             {
                 foreach (var fi in di.EnumerateFiles().OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase))
                 {
@@ -328,6 +362,11 @@ public sealed class FilePickerViewModel : ViewModelBase
             if (!item.IsDirectory || _allowDirectoriesInMulti)
                 item.IsSelected = !item.IsSelected;
         }
+        else if (_mode == LiquidPickerMode.MultipleDirectories)
+        {
+            if (item.IsDirectory)
+                item.IsSelected = !item.IsSelected;
+        }
         else
         {
             foreach (var e in VisibleEntries) e.IsSelected = ReferenceEquals(e, item);
@@ -368,7 +407,9 @@ public sealed class FilePickerViewModel : ViewModelBase
         if (!IsMultiMode) return;
         foreach (var e in VisibleEntries)
         {
-            bool eligible = !e.IsDirectory || _allowDirectoriesInMulti;
+            bool eligible = _mode == LiquidPickerMode.MultipleDirectories
+                ? e.IsDirectory
+                : (!e.IsDirectory || _allowDirectoriesInMulti);
             if (!eligible) continue;
             if (hits.Contains(e)) e.IsSelected = true;
             else if (!additive) e.IsSelected = false;
@@ -398,7 +439,9 @@ public sealed class FilePickerViewModel : ViewModelBase
 
     private void ToggleSelectAll()
     {
-        var selectable = VisibleEntries.Where(e => !e.IsDirectory || _allowDirectoriesInMulti).ToList();
+        var selectable = VisibleEntries.Where(e => _mode == LiquidPickerMode.MultipleDirectories
+            ? e.IsDirectory
+            : (!e.IsDirectory || _allowDirectoriesInMulti)).ToList();
         bool allSel = selectable.Count > 0 && selectable.All(e => e.IsSelected);
         foreach (var e in selectable) e.IsSelected = !allSel;
         RaisePropertyChanged(nameof(ConfirmButtonText));
@@ -411,6 +454,11 @@ public sealed class FilePickerViewModel : ViewModelBase
             case LiquidPickerMode.Directory:
                 var selDir = VisibleEntries.FirstOrDefault(e => e.IsSelected && e.IsDirectory);
                 Finish([selDir?.FullPath ?? _currentDir]);
+                break;
+
+            case LiquidPickerMode.MultipleDirectories:
+                var selDirs = VisibleEntries.Where(e => e.IsSelected && e.IsDirectory).Select(e => e.FullPath).ToList();
+                Finish(selDirs.Count > 0 ? selDirs : [_currentDir]);
                 break;
 
             case LiquidPickerMode.SaveFile:

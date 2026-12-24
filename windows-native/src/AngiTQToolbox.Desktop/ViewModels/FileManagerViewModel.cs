@@ -147,7 +147,17 @@ public sealed class FileEntryItem : ViewModelBase
     public Bitmap? Thumbnail
     {
         get => _thumbnail;
-        set => SetProperty(ref _thumbnail, value);
+        set
+        {
+            var prev = _thumbnail;
+            if (SetProperty(ref _thumbnail, value) && !ReferenceEquals(prev, value))
+                try { prev?.Dispose(); } catch { }
+        }
+    }
+
+    public void DisposeThumbnail()
+    {
+        Thumbnail = null;
     }
 }
 
@@ -266,6 +276,18 @@ public sealed class FileManagerViewModel : ViewModelBase
     private List<string> _viewerImagePaths = [];
     private int _viewerImageIndex;
     private Bitmap? _viewerImageBitmap;
+
+    // Modified-extension / disguised format open prompt (Android parity)
+    private bool _isExtMismatchModalOpen;
+    private string _extMismatchSourcePath = string.Empty;
+    private string _extMismatchFileName = string.Empty;
+    private string _extMismatchTitle = string.Empty;
+    private string _extMismatchDetectedFormat = string.Empty;
+    private string _extMismatchReason = string.Empty;
+    private string _extMismatchSuggestedName = string.Empty;
+    private string _extMismatchRealExt = string.Empty;
+    private bool _extMismatchRealIsArchive;
+    private List<SmartCorrectionItem> _extMismatchPlans = [];
     private string _viewerImageTitle = string.Empty;
     private string _viewerImageMeta = string.Empty;
     private double _viewerZoom = 1.0;
@@ -321,7 +343,7 @@ public sealed class FileManagerViewModel : ViewModelBase
         GoToPathInputCommand = new RelayCommand(() => { IsEditingPath = false; NavigateTo(PathInput, pushHistory: true); });
         ToggleEditPathCommand = new RelayCommand(() => { IsEditingPath = !IsEditingPath; PathInput = CurrentPath; });
         ClearSearchCommand = new RelayCommand(() => SearchQuery = string.Empty);
-        RefreshCommand = new RelayCommand(() => LoadDirectoryAsync(CurrentPath));
+        RefreshCommand = new RelayCommand(() => { RefreshDrives(); LoadDirectoryAsync(CurrentPath); });
         ToggleViewModeCommand = new RelayCommand(() => IsGridView = !IsGridView);
         ToggleSortDirectionCommand = new RelayCommand(() => { SortAscending = !SortAscending; });
         SelectSortModeCommand = new RelayCommand(p => { if (p is string s && int.TryParse(s, out int idx)) SortModeIndex = idx; });
@@ -429,6 +451,10 @@ public sealed class FileManagerViewModel : ViewModelBase
                 OpenExternal(_viewerImagePaths[_viewerImageIndex]);
         });
         CloseImageViewerCommand = new RelayCommand(CloseImageViewer);
+        ExtMismatchRenameAndOpenCommand = new RelayCommand(ExecuteExtMismatchRenameAndOpen);
+        ExtMismatchOpenByRealFormatCommand = new RelayCommand(ExecuteExtMismatchOpenByRealFormat);
+        ExtMismatchOpenOriginalCommand = new RelayCommand(ExecuteExtMismatchOpenOriginal);
+        CloseExtMismatchModalCommand = new RelayCommand(() => IsExtMismatchModalOpen = false);
 
         DetectMagicSelectedCommand = new AsyncRelayCommand(DetectMagicSelectedAsync);
         OpenHexViewerCommand = new RelayCommand(OpenHexViewerForSelected);
@@ -501,7 +527,21 @@ public sealed class FileManagerViewModel : ViewModelBase
     public ObservableCollection<RecentFileRecord> RecentFiles { get; }
     public ObservableCollection<string> CommonPasswords => _host.CommonPasswords;
 
-    public static string[] BatchCompressFormats { get; } = ["ZIP 归档 (.zip)", "7Z 归档 (.7z)"];
+    public static string[] BatchCompressFormats { get; } =
+    [
+        "ZIP 归档 (.zip)",
+        "7Z 归档 (.7z)",
+        "TAR 归档 (.tar)",
+        "TAR.GZ 归档 (.tar.gz)",
+        "TAR.BZ2 归档 (.tar.bz2)",
+        "TAR.XZ 归档 (.tar.xz)",
+        "GZIP 流 (.gz)",
+        "BZIP2 流 (.bz2)",
+        "XZ 流 (.xz)",
+        "WIM 映像 (.wim)"
+    ];
+    private static readonly string[] BatchCompressFormatKeys =
+        ["zip", "7z", "tar", "tar.gz", "tar.bz2", "tar.xz", "gz", "bz2", "xz", "wim"];
     public static string[] SortModes { get; } = ["按名称", "按大小", "按修改时间", "按类型"];
     public static string[] CodePageOptions { get; } = ["自动检测 (UTF-8 / 系统)", "简体中文 GBK (CP936)", "日语 Shift-JIS (CP932)", "韩语 EUC-KR (CP949)", "繁体中文 Big5 (CP950)"];
 
@@ -574,6 +614,10 @@ public sealed class FileManagerViewModel : ViewModelBase
     public ICommand ImageViewerResetZoomCommand { get; }
     public ICommand ImageViewerOpenExternalCommand { get; }
     public ICommand CloseImageViewerCommand { get; }
+    public ICommand ExtMismatchRenameAndOpenCommand { get; }
+    public ICommand ExtMismatchOpenByRealFormatCommand { get; }
+    public ICommand ExtMismatchOpenOriginalCommand { get; }
+    public ICommand CloseExtMismatchModalCommand { get; }
     public ICommand DetectMagicSelectedCommand { get; }
     public ICommand OpenHexViewerCommand { get; }
     public ICommand ToggleHexModeCommand { get; }
@@ -849,7 +893,16 @@ public sealed class FileManagerViewModel : ViewModelBase
 
     // Batch Compress bindings
     public bool IsBatchCompressModalOpen { get => _isBatchCompressModalOpen; set => SetProperty(ref _isBatchCompressModalOpen, value); }
-    public int BatchCompressFormatIndex { get => _batchCompressFormatIndex; set => SetProperty(ref _batchCompressFormatIndex, value); }
+    public int BatchCompressFormatIndex
+    {
+        get => _batchCompressFormatIndex;
+        set
+        {
+            if (SetProperty(ref _batchCompressFormatIndex, value))
+                RaisePropertyChanged(nameof(BatchCompressSupportsPassword));
+        }
+    }
+    public bool BatchCompressSupportsPassword => _batchCompressFormatIndex is 0 or 1;
     public bool BatchCompressSeparate { get => _batchCompressSeparate; set { if (SetProperty(ref _batchCompressSeparate, value)) RaisePropertyChanged(nameof(BatchCompressMerged)); } }
     public bool BatchCompressMerged => !_batchCompressSeparate;
     public string BatchCompressMergedName { get => _batchCompressMergedName; set => SetProperty(ref _batchCompressMergedName, value); }
@@ -922,7 +975,25 @@ public sealed class FileManagerViewModel : ViewModelBase
 
     // Built-in Image Viewer bindings
     public bool IsImageViewerOpen { get => _isImageViewerOpen; set => SetProperty(ref _isImageViewerOpen, value); }
-    public Bitmap? ViewerImageBitmap { get => _viewerImageBitmap; private set => SetProperty(ref _viewerImageBitmap, value); }
+    public Bitmap? ViewerImageBitmap
+    {
+        get => _viewerImageBitmap;
+        private set
+        {
+            var prev = _viewerImageBitmap;
+            if (SetProperty(ref _viewerImageBitmap, value) && !ReferenceEquals(prev, value))
+                try { prev?.Dispose(); } catch { }
+        }
+    }
+
+    public bool IsExtMismatchModalOpen { get => _isExtMismatchModalOpen; private set => SetProperty(ref _isExtMismatchModalOpen, value); }
+    public string ExtMismatchFileName { get => _extMismatchFileName; private set => SetProperty(ref _extMismatchFileName, value); }
+    public string ExtMismatchTitle { get => _extMismatchTitle; private set => SetProperty(ref _extMismatchTitle, value); }
+    public string ExtMismatchDetectedFormat { get => _extMismatchDetectedFormat; private set => SetProperty(ref _extMismatchDetectedFormat, value); }
+    public string ExtMismatchReason { get => _extMismatchReason; private set => SetProperty(ref _extMismatchReason, value); }
+    public string ExtMismatchSuggestedName { get => _extMismatchSuggestedName; private set => SetProperty(ref _extMismatchSuggestedName, value); }
+    public bool ExtMismatchHasRename => !string.IsNullOrWhiteSpace(_extMismatchSuggestedName) &&
+                                        !_extMismatchSuggestedName.Equals(_extMismatchFileName, StringComparison.OrdinalIgnoreCase);
     public string ViewerImageTitle { get => _viewerImageTitle; private set => SetProperty(ref _viewerImageTitle, value); }
     public string ViewerImageMeta { get => _viewerImageMeta; private set => SetProperty(ref _viewerImageMeta, value); }
     public double ViewerZoom
@@ -1031,16 +1102,196 @@ public sealed class FileManagerViewModel : ViewModelBase
     public void OpenItem(FileEntryItem item)
     {
         if (item.IsDirectory) { NavigateTo(item.FullPath, pushHistory: true); return; }
-        if (item.IsApk) { MarkRecentlyViewedAndScroll(item.FullPath); _host.AnalyzeApkInAppManager(item.FullPath); return; }
-        if (item.IsArchiveCandidate) { MarkRecentlyViewedAndScroll(item.FullPath); OpenExtractModal(item.FullPath); return; }
-        if (item.IsImage) { OpenImageViewer(item.FullPath); return; }
-        if (item.Extension is "txt" or "md" or "json" or "xml" or "ini" or "log" or "yml" or "yaml" or "cs" or "kt" or "cpp" or "h" or "py" or "js" or "ts" or "csv")
+        if (!File.Exists(item.FullPath))
         {
-            OpenHexViewerForPath(item.FullPath, textMode: true);
+            _host.ShowToast("文件不存在或已被移动/删除", isError: true);
+            RefreshDrives();
+            LoadDirectoryAsync(CurrentPath);
             return;
         }
-        MarkRecentlyViewedAndScroll(item.FullPath);
-        OpenExternal(item.FullPath);
+
+        // Android-parity binary suffix / disguised format / image-seed check before opening
+        if (TryShowExtensionMismatchPrompt(item))
+            return;
+
+        OpenByExtensionDirect(item.FullPath, item.Extension, item.IsApk, item.IsArchiveCandidate, item.IsImage);
+    }
+
+    private void OpenByExtensionDirect(string fullPath, string ext, bool isApk, bool isArchive, bool isImage)
+    {
+        if (isApk) { MarkRecentlyViewedAndScroll(fullPath); _host.AnalyzeApkInAppManager(fullPath); return; }
+        if (isArchive) { MarkRecentlyViewedAndScroll(fullPath); OpenExtractModal(fullPath); return; }
+        if (isImage) { OpenImageViewer(fullPath); return; }
+        if (ext is "txt" or "md" or "json" or "xml" or "ini" or "log" or "yml" or "yaml" or "cs" or "kt" or "cpp" or "h" or "py" or "js" or "ts" or "csv")
+        {
+            OpenHexViewerForPath(fullPath, textMode: true);
+            return;
+        }
+        MarkRecentlyViewedAndScroll(fullPath);
+        OpenExternal(fullPath);
+    }
+
+    private bool TryShowExtensionMismatchPrompt(FileEntryItem item)
+    {
+        try
+        {
+            var magic = FileDetector.InspectFile(item.FullPath);
+            var plans = SplitArchiveBinaryInspector.PlanBatchCorrections([item.FullPath])
+                .Where(p => p.NeedsFix && !string.IsNullOrWhiteSpace(p.SuggestedName))
+                .ToList();
+            bool hasPlan = plans.Count > 0;
+            bool hasEmbedded = !string.IsNullOrWhiteSpace(magic.EmbeddedArchiveFormat) && magic.EmbeddedArchiveOffset > 0;
+            bool hasDisguise = magic.IsDisguised && !magic.IsOfficeDocument &&
+                               !string.IsNullOrWhiteSpace(magic.DetectedExt) &&
+                               !magic.DetectedExt.Equals("unknown", StringComparison.OrdinalIgnoreCase);
+
+            if (!hasPlan && !hasEmbedded && !hasDisguise)
+                return false;
+
+            _extMismatchSourcePath = item.FullPath;
+            _extMismatchPlans = plans;
+            ExtMismatchFileName = item.Name;
+
+            if (hasEmbedded && !hasPlan)
+            {
+                string embFmt = magic.EmbeddedArchiveFormat!.ToLowerInvariant();
+                ExtMismatchTitle = "检测到内嵌伪装压缩包 (图种/拼接包)";
+                ExtMismatchDetectedFormat = $"{embFmt.ToUpperInvariant()} 归档（内嵌偏移 {magic.EmbeddedArchiveOffset:N0} 字节）";
+                ExtMismatchReason = magic.Recommendation ?? $"当前文件外壳为 {magic.FormatName}，尾部检测到隐藏的 {embFmt.ToUpperInvariant()} 归档数据。";
+                ExtMismatchSuggestedName = string.Empty;
+                _extMismatchRealExt = embFmt;
+                _extMismatchRealIsArchive = true;
+            }
+            else if (hasPlan)
+            {
+                var p0 = plans[0];
+                string suggested = p0.SuggestedName ?? string.Empty;
+                string targetExt = Path.GetExtension(suggested).TrimStart('.').ToLowerInvariant();
+                ExtMismatchTitle = "检测到文件后缀与真实格式不符";
+                ExtMismatchDetectedFormat = string.IsNullOrWhiteSpace(magic.FormatName)
+                    ? targetExt.ToUpperInvariant()
+                    : $"{magic.FormatName} (.{magic.DetectedExt})";
+                ExtMismatchReason = p0.Reason;
+                ExtMismatchSuggestedName = suggested;
+                _extMismatchRealExt = !string.IsNullOrWhiteSpace(magic.DetectedExt) ? magic.DetectedExt.ToLowerInvariant() : targetExt;
+                _extMismatchRealIsArchive = magic.IsArchive || FileDetector.ArchiveExtensions.Contains(_extMismatchRealExt) ||
+                                            FileDetector.ArchiveExtensions.Contains(targetExt);
+            }
+            else
+            {
+                string realExt = magic.DetectedExt.ToLowerInvariant();
+                string stem = Path.GetFileNameWithoutExtension(item.Name);
+                if (string.IsNullOrWhiteSpace(stem)) stem = item.Name;
+                ExtMismatchTitle = "检测到文件后缀与真实格式不符";
+                ExtMismatchDetectedFormat = $"{magic.FormatName} (.{realExt})";
+                ExtMismatchReason = magic.Recommendation ?? $"当前后缀为 .{(string.IsNullOrEmpty(item.Extension) ? "无" : item.Extension)}，二进制文件头真实格式为 {magic.FormatName}。";
+                ExtMismatchSuggestedName = $"{stem}.{realExt}";
+                _extMismatchRealExt = realExt;
+                _extMismatchRealIsArchive = magic.IsArchive || FileDetector.ArchiveExtensions.Contains(realExt);
+            }
+
+            RaisePropertyChanged(nameof(ExtMismatchHasRename));
+            IsExtMismatchModalOpen = true;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private void ExecuteExtMismatchRenameAndOpen()
+    {
+        IsExtMismatchModalOpen = false;
+        string src = _extMismatchSourcePath;
+        if (string.IsNullOrEmpty(src) || !File.Exists(src)) return;
+
+        try
+        {
+            string? newPath = null;
+            if (_extMismatchPlans.Count > 0)
+            {
+                var renamePairs = _extMismatchPlans
+                    .Where(p => p.NeedsFix && !string.IsNullOrWhiteSpace(p.SuggestedName))
+                    .Select(p => (p.FilePath, p.SuggestedName!))
+                    .ToList();
+                var done = SplitArchiveBinaryInspector.ExecutePlannedBatchRenames(renamePairs);
+                if (done.Count > 0)
+                    newPath = done[^1].FinalPath;
+            }
+            if (string.IsNullOrEmpty(newPath) && !string.IsNullOrWhiteSpace(ExtMismatchSuggestedName))
+            {
+                string dir = Path.GetDirectoryName(src) ?? CurrentPath;
+                string candidate = FileOperationsEngine.DeduplicatePath(Path.Combine(dir, ExtMismatchSuggestedName));
+                File.Move(src, candidate);
+                newPath = candidate;
+            }
+
+            if (!string.IsNullOrEmpty(newPath) && File.Exists(newPath))
+            {
+                _pendingScrollPath = newPath;
+                _pendingHighlightBadge = "已修正";
+                LoadDirectoryAsync(CurrentPath);
+                _host.ShowToast($"已修正后缀为 {Path.GetFileName(newPath)}", isSuccess: true);
+                OpenByRealDetectedFormat(newPath, _extMismatchRealExt, _extMismatchRealIsArchive);
+            }
+            else
+            {
+                _host.ShowToast("重命名修正失败，尝试按真实格式打开", isError: true);
+                OpenByRealDetectedFormat(src, _extMismatchRealExt, _extMismatchRealIsArchive);
+            }
+        }
+        catch (Exception ex)
+        {
+            _host.ShowToast($"重命名失败：{ex.Message}", isError: true);
+        }
+    }
+
+    private void ExecuteExtMismatchOpenByRealFormat()
+    {
+        IsExtMismatchModalOpen = false;
+        if (string.IsNullOrEmpty(_extMismatchSourcePath) || !File.Exists(_extMismatchSourcePath)) return;
+        OpenByRealDetectedFormat(_extMismatchSourcePath, _extMismatchRealExt, _extMismatchRealIsArchive);
+    }
+
+    private void ExecuteExtMismatchOpenOriginal()
+    {
+        IsExtMismatchModalOpen = false;
+        string path = _extMismatchSourcePath;
+        if (string.IsNullOrEmpty(path) || !File.Exists(path)) return;
+        string ext = Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
+        bool isApk = ext is "apk" or "apks" or "xapk" or "apkm";
+        bool isArchive = FileDetector.ArchiveExtensions.Contains(ext) || ext is "001" or "z01" or "r00";
+        bool isImage = FileDetector.ImageExtensions.Contains(ext);
+        OpenByExtensionDirect(path, ext, isApk, isArchive, isImage);
+    }
+
+    private void OpenByRealDetectedFormat(string path, string realExt, bool realIsArchive)
+    {
+        if (realExt is "apk" or "apks" or "xapk" or "apkm")
+        {
+            MarkRecentlyViewedAndScroll(path);
+            _host.AnalyzeApkInAppManager(path);
+            return;
+        }
+        if (realIsArchive)
+        {
+            MarkRecentlyViewedAndScroll(path);
+            OpenExtractModal(path);
+            return;
+        }
+        if (FileDetector.ImageExtensions.Contains(realExt))
+        {
+            OpenImageViewer(path);
+            return;
+        }
+        if (realExt is "txt" or "md" or "json" or "xml" or "ini" or "log" or "yml" or "yaml" or "csv")
+        {
+            OpenHexViewerForPath(path, textMode: true);
+            return;
+        }
+        MarkRecentlyViewedAndScroll(path);
+        OpenExternal(path);
     }
 
     public void OpenSingleSelected()
@@ -1109,7 +1360,7 @@ public sealed class FileManagerViewModel : ViewModelBase
             try
             {
                 using var fs = File.OpenRead(path);
-                var bmp = new Bitmap(fs);
+                var bmp = Bitmap.DecodeToWidth(fs, 2560, BitmapInterpolationMode.MediumQuality);
                 Dispatcher.UIThread.Post(() =>
                 {
                     ViewerImageBitmap = bmp;
@@ -1136,6 +1387,7 @@ public sealed class FileManagerViewModel : ViewModelBase
 
     public bool CloseTopModalOrClearSelection()
     {
+        if (IsExtMismatchModalOpen) { IsExtMismatchModalOpen = false; return true; }
         if (IsImageViewerOpen) { CloseImageViewer(); return true; }
         if (IsPromptModalOpen) { IsPromptModalOpen = false; return true; }
         if (IsConflictModalOpen) { ResolveConflict(null); return true; }
@@ -1322,20 +1574,53 @@ public sealed class FileManagerViewModel : ViewModelBase
         AddQuick("音乐", Environment.GetFolderPath(Environment.SpecialFolder.MyMusic), "music");
         AddQuick("用户目录", user, "home");
 
-        Drives.Clear();
+        RefreshDrives(checkCurrentPath: false);
+        ReloadFavorites();
+    }
+
+    public void RefreshDrives(bool checkCurrentPath = true)
+    {
+        var fresh = new List<QuickPlaceItem>();
         foreach (var drive in DriveInfo.GetDrives())
         {
             try
             {
                 if (!drive.IsReady) continue;
+                string root = drive.RootDirectory.FullName;
+                if (!Directory.Exists(root)) continue;
+                string letter = drive.Name.TrimEnd('\\');
+                string typePrefix = drive.DriveType == DriveType.Removable ? "可移动磁盘" :
+                                    drive.DriveType == DriveType.Network ? "网络驱动器" :
+                                    drive.DriveType == DriveType.CDRom ? "光盘驱动器" : "本地磁盘";
                 string lbl = string.IsNullOrWhiteSpace(drive.VolumeLabel)
-                    ? $"本地磁盘 ({drive.Name.TrimEnd('\\')})"
-                    : $"{drive.VolumeLabel} ({drive.Name.TrimEnd('\\')})";
-                Drives.Add(new QuickPlaceItem { Name = lbl, Path = drive.RootDirectory.FullName, IconKey = "drive" });
+                    ? $"{typePrefix} ({letter})"
+                    : $"{drive.VolumeLabel} ({letter})";
+                fresh.Add(new QuickPlaceItem { Name = lbl, Path = root, IconKey = "drive" });
             }
             catch { }
         }
-        ReloadFavorites();
+
+        Drives.Clear();
+        foreach (var item in fresh)
+            Drives.Add(item);
+
+        if (checkCurrentPath && !string.IsNullOrWhiteSpace(CurrentPath) && !Directory.Exists(CurrentPath))
+        {
+            string fallback = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            if (!Directory.Exists(fallback))
+                fallback = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (!Directory.Exists(fallback) && fresh.Count > 0)
+                fallback = fresh[0].Path;
+            if (!string.IsNullOrEmpty(fallback) && Directory.Exists(fallback))
+            {
+                NavigateTo(fallback, pushHistory: false);
+                _host.ShowToast("检测到移动存储设备已移除，已自动返回安全目录");
+                return;
+            }
+        }
+
+        if (!string.IsNullOrEmpty(CurrentPath))
+            UpdateActiveSidebarItems(CurrentPath);
     }
 
     private void ReloadFavorites()
@@ -1441,6 +1726,8 @@ public sealed class FileManagerViewModel : ViewModelBase
 
             Dispatcher.UIThread.Post(() =>
             {
+                foreach (var oldEntry in _allEntries)
+                    oldEntry.DisposeThumbnail();
                 _allEntries = list;
                 ApplyFilterAndSort();
                 IsLoading = false;
@@ -1774,14 +2061,15 @@ public sealed class FileManagerViewModel : ViewModelBase
         if (sel.Count == 0) return;
         IsBatchCompressModalOpen = false;
 
-        string fmt = BatchCompressFormatIndex == 0 ? "zip" : "7z";
-        string pwd = BatchCompressPassword;
+        string fmt = BatchCompressFormatKeys[Math.Clamp(BatchCompressFormatIndex, 0, BatchCompressFormatKeys.Length - 1)];
+        string pwd = BatchCompressSupportsPassword ? BatchCompressPassword : string.Empty;
         if (BatchCompressRememberPassword && !string.IsNullOrWhiteSpace(pwd))
             _host.RememberPasswordIfNeeded(pwd);
 
+        string targetDir = CurrentPath;
         int ok = 0;
         string? lastOutput = null;
-        await _host.RunGlobalTaskAsync(BatchCompressSeparate ? "正在分别批量压缩" : "正在合并批量压缩", async (report, ct) =>
+        await _host.RunGlobalTaskAsync(BatchCompressSeparate ? $"分别批量压缩 ({fmt.ToUpperInvariant()})" : $"合并批量压缩 ({fmt.ToUpperInvariant()})", async (report, ct) =>
         {
             if (BatchCompressSeparate)
             {
@@ -1789,7 +2077,8 @@ public sealed class FileManagerViewModel : ViewModelBase
                 {
                     ct.ThrowIfCancellationRequested();
                     string stem = sel[i].IsDirectory ? sel[i].Name : Path.GetFileNameWithoutExtension(sel[i].Name);
-                    string outPath = FileOperationsEngine.DeduplicatePath(Path.Combine(CurrentPath, $"{stem}.{fmt}"));
+                    string outPath = FileOperationsEngine.DeduplicatePath(
+                        ArchiveEngine.ResolveCompressOutputPath(targetDir, stem, fmt, [sel[i].FullPath]));
                     int idx = i;
                     var r = await ArchiveEngine.CompressAsync([sel[i].FullPath], outPath, new CompressOptions(fmt, 5, pwd, fmt == "7z"),
                         (p, _) => report((idx + p) / sel.Count, sel[idx].Name), ct);
@@ -1799,8 +2088,10 @@ public sealed class FileManagerViewModel : ViewModelBase
             else
             {
                 string name = string.IsNullOrWhiteSpace(BatchCompressMergedName) ? DateTime.Now.ToString("yyyyMMdd") : BatchCompressMergedName.Trim();
-                string outPath = FileOperationsEngine.DeduplicatePath(Path.Combine(CurrentPath, $"{name}.{fmt}"));
-                var r = await ArchiveEngine.CompressAsync(sel.Select(x => x.FullPath).ToList(), outPath, new CompressOptions(fmt, 5, pwd, fmt == "7z"), report, ct);
+                var paths = sel.Select(x => x.FullPath).ToList();
+                string outPath = FileOperationsEngine.DeduplicatePath(
+                    ArchiveEngine.ResolveCompressOutputPath(targetDir, name, fmt, paths));
+                var r = await ArchiveEngine.CompressAsync(paths, outPath, new CompressOptions(fmt, 5, pwd, fmt == "7z"), report, ct);
                 if (r.Success) { ok = sel.Count; lastOutput = r.OutputPath ?? outPath; }
             }
         });

@@ -383,4 +383,108 @@ public class CoreEnginesTests
             Directory.Delete(tmp, true);
         }
     }
+
+    [Fact]
+    public void ArchiveEngine_BuildEffectiveMethodHint_And_ResolveAllTenFormats()
+    {
+        // Verify ZIP encryption mode is always preserved with '|' separator even when Method is empty or Deflate
+        Assert.Equal("|AES-256", ArchiveEngine.BuildEffectiveMethodHint("zip", new CompressOptions("zip", 5, "pass", ZipEncryptionMode: "AES-256")));
+        Assert.Equal("|ZipCrypto", ArchiveEngine.BuildEffectiveMethodHint("zip", new CompressOptions("zip", 5, "pass", ZipEncryptionMode: "ZipCrypto")));
+        Assert.Equal("Deflate|STANDARD", ArchiveEngine.BuildEffectiveMethodHint("zip", new CompressOptions("zip", 5, "pass", Method: "Deflate", ZipEncryptionMode: "STANDARD")));
+        Assert.Equal("Deflate", ArchiveEngine.BuildEffectiveMethodHint("zip", new CompressOptions("zip", 5, "", Method: "Deflate")));
+        Assert.Equal("LZMA2", ArchiveEngine.BuildEffectiveMethodHint("7z", new CompressOptions("7z", 5, "pass", Method: "LZMA2")));
+        Assert.Equal(string.Empty, ArchiveEngine.BuildEffectiveMethodHint("tar", new CompressOptions("tar", 0, "pass", Method: "LZMA2")));
+        Assert.Equal(string.Empty, ArchiveEngine.BuildEffectiveMethodHint("wim", new CompressOptions("wim", 5, "pass", Method: "LZMA2")));
+
+        string tmp = Path.Combine(Path.GetTempPath(), $"angitq_fmt_resolve_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            string f1 = Path.Combine(tmp, "a.txt");
+            string f2 = Path.Combine(tmp, "b.txt");
+            string sub = Path.Combine(tmp, "folder");
+            File.WriteAllText(f1, "hello");
+            File.WriteAllText(f2, "world");
+            Directory.CreateDirectory(sub);
+
+            Assert.EndsWith("demo.zip", ArchiveEngine.ResolveCompressOutputPath(tmp, "demo", "zip", [f1]));
+            Assert.EndsWith("demo.7z", ArchiveEngine.ResolveCompressOutputPath(tmp, "demo", "7z", [f1]));
+            Assert.EndsWith("demo.tar", ArchiveEngine.ResolveCompressOutputPath(tmp, "demo", "tar", [f1]));
+            Assert.EndsWith("demo.tar.gz", ArchiveEngine.ResolveCompressOutputPath(tmp, "demo", "tar.gz", [f1]));
+            Assert.EndsWith("demo.tar.bz2", ArchiveEngine.ResolveCompressOutputPath(tmp, "demo", "tar.bz2", [f1]));
+            Assert.EndsWith("demo.tar.xz", ArchiveEngine.ResolveCompressOutputPath(tmp, "demo", "tar.xz", [f1]));
+            Assert.EndsWith("demo.gz", ArchiveEngine.ResolveCompressOutputPath(tmp, "demo", "gz", [f1]));
+            Assert.EndsWith("demo.tar.gz", ArchiveEngine.ResolveCompressOutputPath(tmp, "demo", "gz", [f1, f2]));
+            Assert.EndsWith("demo.tar.bz2", ArchiveEngine.ResolveCompressOutputPath(tmp, "demo", "bz2", [sub]));
+            Assert.EndsWith("demo.tar.xz", ArchiveEngine.ResolveCompressOutputPath(tmp, "demo", "xz", [f1, f2]));
+            Assert.EndsWith("demo.wim", ArchiveEngine.ResolveCompressOutputPath(tmp, "demo", "wim", [f1]));
+        }
+        finally
+        {
+            Directory.Delete(tmp, true);
+        }
+    }
+
+    [Fact]
+    public async Task NativeCore_AllTenFormats_And_ZipEncryption_RoundTrip()
+    {
+        if (!AngiTQToolbox.Core.Native.NativeCoreBridge.EnsureLoaded())
+        {
+            // Native DLL is built & verified on Windows x64 and Windows ARM64 CI runners
+            return;
+        }
+
+        string tmp = Path.Combine(Path.GetTempPath(), $"angitq_native_rt_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            string srcFile = Path.Combine(tmp, "payload_中文.txt");
+            string content = string.Concat(Enumerable.Repeat("AngiTQ-v3.0.1-NativeSpeedTest-0123456789\n", 128));
+            File.WriteAllText(srcFile, content);
+
+            string[] formats = ["zip", "7z", "tar", "tar.gz", "tar.bz2", "tar.xz", "gz", "bz2", "xz", "wim"];
+            foreach (string fmt in formats)
+            {
+                string outArc = ArchiveEngine.ResolveCompressOutputPath(tmp, $"test_{fmt.Replace('.', '_')}", fmt, [srcFile]);
+                var cRes = await ArchiveEngine.CompressAsync([srcFile], outArc, new CompressOptions(fmt, 5, "", fmt == "7z"));
+                Assert.True(cRes.Success, $"Compress {fmt} failed: {cRes.Message}");
+                Assert.True(File.Exists(outArc), $"Output archive missing for {fmt}");
+
+                string extDir = Path.Combine(tmp, $"out_{fmt.Replace('.', '_')}");
+                var eRes = await ArchiveEngine.ExtractAsync(outArc, extDir, new ExtractOptions(ExtractToSubfolder: false, NestedExtract: false));
+                Assert.True(eRes.Success, $"Extract {fmt} failed: {eRes.Message}");
+
+                var extractedFiles = Directory.GetFiles(extDir, "*", SearchOption.AllDirectories);
+                Assert.True(extractedFiles.Length >= 1, $"No extracted files for {fmt}");
+                Assert.Equal(content, File.ReadAllText(extractedFiles[0]));
+            }
+
+            // Encrypted ZIP (AES-256 & ZipCrypto) + Store level 0 + Encrypted 7z
+            foreach (var (name, opts) in new (string, CompressOptions)[]
+            {
+                ("zip_aes256", new CompressOptions("zip", 5, "Secret123!", ZipEncryptionMode: "AES-256")),
+                ("zip_crypto", new CompressOptions("zip", 3, "Secret123!", ZipEncryptionMode: "ZipCrypto")),
+                ("zip_store", new CompressOptions("zip", 0, "", Method: "Copy")),
+                ("7z_enc", new CompressOptions("7z", 5, "Secret123!", Solid: true, Method: "LZMA2")),
+                ("7z_store", new CompressOptions("7z", 0, "", Solid: false))
+            })
+            {
+                string ext = opts.Format;
+                string arcPath = Path.Combine(tmp, $"{name}.{ext}");
+                var cRes = await ArchiveEngine.CompressAsync([srcFile], arcPath, opts);
+                Assert.True(cRes.Success, $"Compress {name} failed: {cRes.Message}");
+
+                string outDir = Path.Combine(tmp, $"out_{name}");
+                var eRes = await ArchiveEngine.ExtractAsync(arcPath, outDir, new ExtractOptions(Password: opts.Password, ExtractToSubfolder: false, NestedExtract: false));
+                Assert.True(eRes.Success, $"Extract {name} failed: {eRes.Message}");
+
+                string extracted = Directory.GetFiles(outDir, "*", SearchOption.AllDirectories).First();
+                Assert.Equal(content, File.ReadAllText(extracted));
+            }
+        }
+        finally
+        {
+            Directory.Delete(tmp, true);
+        }
+    }
 }

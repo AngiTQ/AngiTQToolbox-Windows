@@ -254,10 +254,10 @@ int wmain(int argc, wchar_t* argv[]) {
 
     CLzma2EncProps props;
     Lzma2EncProps_Init(&props);
-    props.lzmaProps.level = 5;
-    props.lzmaProps.dictSize = 16u * 1024u * 1024u; // 16 MB solid dictionary (fast + ultra compact)
-    props.blockSize = 32u * 1024u * 1024u;
-    props.numTotalThreads = 2;
+    props.lzmaProps.level = 7;
+    props.lzmaProps.dictSize = 32u * 1024u * 1024u; // 32 MB solid dictionary for tighter installer compression
+    props.blockSize = 64u * 1024u * 1024u;
+    props.numTotalThreads = 4;
     Lzma2EncProps_Normalize(&props);
 
     SRes res = Lzma2Enc_SetProps(enc, &props);

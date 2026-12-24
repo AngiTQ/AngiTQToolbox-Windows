@@ -2,16 +2,6 @@ using System.Text.RegularExpressions;
 
 namespace AngiTQToolbox.Core.Archive;
 
-public enum ArchiveSplitFamily
-{
-    Zip,
-    Rar,
-    SevenZ,
-    GenericNumeric,
-    NumberedVideo,
-    Other
-}
-
 /// <summary>
 /// Unified normalization, de-obfuscation, and classification utilities for split archive filenames.
 /// 100% synced with Android SplitArchiveNameUtils.kt.

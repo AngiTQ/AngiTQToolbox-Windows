@@ -477,8 +477,14 @@ if(WIN32 AND MSVC AND CMAKE_GENERATOR_PLATFORM STREQUAL "x64")
 endif()
 
 # Compile shared 7-Zip + bit7z + UnRAR + LegacyEncoding + x64 MASM objects ONCE
+if(WIN32)
+    set(LEGACY_ENCODING_SRC LegacyEncodingWin32.cpp)
+else()
+    set(LEGACY_ENCODING_SRC LegacyEncoding.cpp)
+endif()
+
 add_library(angitq_native_objs OBJECT
-    LegacyEncoding.cpp
+    ${LEGACY_ENCODING_SRC}
     ${UNRAR_SOURCES}
     ${Z7_SOURCES}
     ${LZMA_C_SOURCES}
