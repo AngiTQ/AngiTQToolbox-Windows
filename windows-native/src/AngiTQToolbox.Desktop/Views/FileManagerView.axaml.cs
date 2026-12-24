@@ -18,6 +18,17 @@ public partial class FileManagerView : UserControl
     private bool _marqueeAdditiveCtrl;
     private FileManagerViewModel? _subscribedVm;
 
+    // Touch ergonomics state (matches v2.0.11 PointerType.Touch tap slop & long-press)
+    private FileEntryItem? _touchDownItem;
+    private Border? _touchDownBorder;
+    private Point _touchDownPos;
+    private DateTime _touchDownUtc;
+    private FileEntryItem? _lastTouchTapItem;
+    private DateTime _lastTouchTapUtc;
+
+    // Image viewer swipe gesture state
+    private Point? _viewerSwipeStart;
+
     public FileManagerView()
     {
         InitializeComponent();
@@ -59,7 +70,6 @@ public partial class FileManagerView : UserControl
         if (vm == null) return;
         var items = e.Data.GetFiles();
         if (items == null) return;
-
         var paths = new List<string>();
         foreach (var item in items)
         {
@@ -73,20 +83,17 @@ public partial class FileManagerView : UserControl
     {
         var vm = Vm;
         if (vm == null) return;
-
         if (vm.IsImageViewerOpen)
         {
             if (e.Key == Key.Left) { vm.StepImageViewer(-1); e.Handled = true; return; }
             if (e.Key == Key.Right) { vm.StepImageViewer(1); e.Handled = true; return; }
             if (e.Key == Key.Escape) { vm.CloseImageViewerCommand.Execute(null); e.Handled = true; return; }
         }
-
         if (e.Key == Key.Escape)
         {
             if (vm.CloseTopModalOrClearSelection()) e.Handled = true;
             return;
         }
-
         if (e.Source is TextBox) return;
 
         bool ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
@@ -141,11 +148,22 @@ public partial class FileManagerView : UserControl
     private void OnFileItemPointerPressed(object? sender, PointerPressedEventArgs e)
     {
         var vm = Vm;
-        if (vm == null || sender is not Border { Tag: FileEntryItem item }) return;
+        if (vm == null || sender is not Border { Tag: FileEntryItem item } border) return;
         if (e.Source is CheckBox || (e.Source is Visual v && v.FindAncestorOfType<CheckBox>() != null)) return;
         if (e.Source is Button || (e.Source is Visual v2 && v2.FindAncestorOfType<Button>() != null)) return;
 
         Focus();
+
+        // Touch ergonomics (v2.0.11 parity): DO NOT mark e.Handled on touch PointerPressed so ScrollViewer scrolls smoothly!
+        if (e.Pointer.Type == PointerType.Touch)
+        {
+            _touchDownItem = item;
+            _touchDownBorder = border;
+            _touchDownPos = e.GetPosition(ViewportRoot);
+            _touchDownUtc = DateTime.UtcNow;
+            return;
+        }
+
         var props = e.GetCurrentPoint(this).Properties;
         if (props.IsRightButtonPressed)
         {
@@ -161,11 +179,59 @@ public partial class FileManagerView : UserControl
         }
     }
 
+    private void OnFileItemPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        var vm = Vm;
+        if (vm == null || e.Pointer.Type != PointerType.Touch) return;
+        if (_touchDownItem == null || sender is not Border { Tag: FileEntryItem item } || !ReferenceEquals(_touchDownItem, item))
+        {
+            _touchDownItem = null;
+            _touchDownBorder = null;
+            return;
+        }
+
+        var releasePos = e.GetPosition(ViewportRoot);
+        double dx = releasePos.X - _touchDownPos.X;
+        double dy = releasePos.Y - _touchDownPos.Y;
+        double elapsedMs = (DateTime.UtcNow - _touchDownUtc).TotalMilliseconds;
+        var downBorder = _touchDownBorder;
+        _touchDownItem = null;
+        _touchDownBorder = null;
+
+        // Exceeded touch tap slop (16px) -> user was scrolling the list, ignore tap!
+        if (dx * dx + dy * dy > 16.0 * 16.0) return;
+
+        // Touch Long-Press (>= 480ms) -> open context menu for touch devices
+        if (elapsedMs >= 480)
+        {
+            vm.EnsureRightClickedSelected(item);
+            downBorder?.ContextMenu?.Open(downBorder);
+            e.Handled = true;
+            return;
+        }
+
+        // Quick Touch Tap: second tap on same item within 420ms opens it; single tap selects/toggles
+        var now = DateTime.UtcNow;
+        if (ReferenceEquals(_lastTouchTapItem, item) && (now - _lastTouchTapUtc).TotalMilliseconds <= 420)
+        {
+            _lastTouchTapItem = null;
+            vm.OpenItem(item);
+        }
+        else
+        {
+            _lastTouchTapItem = item;
+            _lastTouchTapUtc = now;
+            vm.HandleItemClick(item, ctrl: false, shift: false);
+        }
+        e.Handled = true;
+    }
+
     private void OnFileItemDoubleTapped(object? sender, TappedEventArgs e)
     {
         var vm = Vm;
         if (vm == null || sender is not Border { Tag: FileEntryItem item }) return;
         if (e.Source is CheckBox || (e.Source is Visual v && v.FindAncestorOfType<CheckBox>() != null)) return;
+        if (e.Source is Button || (e.Source is Visual v2 && v2.FindAncestorOfType<Button>() != null)) return;
         vm.OpenItem(item);
         e.Handled = true;
     }
@@ -175,6 +241,10 @@ public partial class FileManagerView : UserControl
         var vm = Vm;
         if (vm == null) return;
         Focus();
+
+        // Touch ergonomics (v2.0.11 parity): Touch drag always scrolls the viewport instead of starting mouse marquee selection!
+        if (e.Pointer.Type == PointerType.Touch) return;
+
         if (!e.GetCurrentPoint(ViewportRoot).Properties.IsLeftButtonPressed) return;
         if (e.Source is Visual src && FindParentItemBorder(src) != null) return;
 
@@ -206,7 +276,6 @@ public partial class FileManagerView : UserControl
         var marqueeRect = new Rect(left, top, width, height);
         var activeHost = Vm.IsGridView ? GridItemsControl : ListItemsControl;
         var hits = new HashSet<FileEntryItem>();
-
         foreach (var d in activeHost.GetVisualDescendants())
         {
             if (d is Border { Name: "ItemContainer", Tag: FileEntryItem entry } b && b.IsVisible)
@@ -225,6 +294,36 @@ public partial class FileManagerView : UserControl
         _isMarqueeCandidate = false;
         _isMarqueeActive = false;
         MarqueeBox.IsVisible = false;
+    }
+
+    // Built-in Image Viewer touch/pointer swipe left/right & double-tap zoom
+    private void OnImageViewerPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        _viewerSwipeStart = e.GetPosition(this);
+    }
+
+    private void OnImageViewerPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        var vm = Vm;
+        if (vm == null || !_viewerSwipeStart.HasValue) return;
+        var end = e.GetPosition(this);
+        double dx = end.X - _viewerSwipeStart.Value.X;
+        double dy = end.Y - _viewerSwipeStart.Value.Y;
+        _viewerSwipeStart = null;
+        if (vm.ViewerZoom <= 1.05 && Math.Abs(dx) > 65 && Math.Abs(dx) > Math.Abs(dy) * 1.4)
+        {
+            vm.StepImageViewer(dx < 0 ? 1 : -1);
+            e.Handled = true;
+        }
+    }
+
+    private void OnImageViewerDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        var vm = Vm;
+        if (vm == null) return;
+        if (vm.ViewerZoom > 1.05) vm.ImageViewerResetZoomCommand.Execute(null);
+        else vm.ImageViewerZoomInCommand.Execute(null);
+        e.Handled = true;
     }
 
     private static Border? FindParentItemBorder(Visual start)

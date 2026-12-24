@@ -52,18 +52,45 @@ public sealed class BiliTaskRowViewModel : ViewModelBase
 public sealed class ConfusionQueueItem : ViewModelBase
 {
     private string _workingPath;
-    private string _statusText = "原图";
-    private string _lastAlgorithm = "未处理";
+    private string _statusText = "未混淆 (原件)";
+    private string _lastAlgorithm = string.Empty;
     private bool _isModified;
     private bool _isCurrent;
     private int _width;
     private int _height;
+    private Bitmap? _thumbnailBitmap;
 
     public ConfusionQueueItem(string originalPath)
     {
         OriginalPath = originalPath;
         _workingPath = originalPath;
         ReadDimensions(originalPath);
+        ReloadThumbnail(originalPath);
+    }
+
+    public Bitmap? ThumbnailBitmap
+    {
+        get => _thumbnailBitmap;
+        private set => SetProperty(ref _thumbnailBitmap, value);
+    }
+
+    public string DetailStatusLine => IsModified ? $"方式: {LastAlgorithm}" : "未混淆 (原件)";
+
+    private void ReloadThumbnail(string path)
+    {
+        var old = _thumbnailBitmap;
+        try
+        {
+            if (File.Exists(path))
+            {
+                byte[] bytes = File.ReadAllBytes(path);
+                using var ms = new MemoryStream(bytes);
+                ThumbnailBitmap = Bitmap.DecodeToWidth(ms, 96);
+            }
+            else ThumbnailBitmap = null;
+        }
+        catch { ThumbnailBitmap = null; }
+        old?.Dispose();
     }
 
     public string OriginalPath { get; }
@@ -76,13 +103,16 @@ public sealed class ConfusionQueueItem : ViewModelBase
         set
         {
             if (SetProperty(ref _workingPath, value))
+            {
                 ReadDimensions(value);
+                ReloadThumbnail(value);
+            }
         }
     }
 
     public string StatusText { get => _statusText; set => SetProperty(ref _statusText, value); }
-    public string LastAlgorithm { get => _lastAlgorithm; set => SetProperty(ref _lastAlgorithm, value); }
-    public bool IsModified { get => _isModified; set => SetProperty(ref _isModified, value); }
+    public string LastAlgorithm { get => _lastAlgorithm; set { if (SetProperty(ref _lastAlgorithm, value)) RaisePropertyChanged(nameof(DetailStatusLine)); } }
+    public bool IsModified { get => _isModified; set { if (SetProperty(ref _isModified, value)) RaisePropertyChanged(nameof(DetailStatusLine)); } }
     public bool IsCurrent { get => _isCurrent; set => SetProperty(ref _isCurrent, value); }
     public string DimensionsText => _width > 0 && _height > 0 ? $"{_width} × {_height} px" : "未知分辨率";
 
@@ -199,6 +229,7 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
     // 2. EzConvert (Media Convert)
     private string _ffmpegStatusText = "正在检测 FFmpeg...";
     private bool _ffmpegAvailable;
+    private bool _isFfmpegDetailsExpanded;
     private string _ezOutputDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
     private int _ezModeIndex; // 0=VideoTranscode, 1=ExtractAudio, 2=TrimClip, 3=MakeGif
     private string _ezVideoFormat = "mp4";
@@ -234,12 +265,11 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
     private string _camoRestorePassword = string.Empty;
     private string _camoRestoreOutputDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
 
-    // 5. Image Confusion
+    // 5. Image Confusion (100% synced with Android ImageConfusionPage)
     private ConfusionQueueItem? _currentConfusionItem;
     private Bitmap? _confusionPreviewBitmap;
-    private int _confusionAlgoIndex; // 0=Gilbert2D, 1=BlockShuffle, 2=RowColShuffle, 3=PixelXorShuffle
-    private string _confusionSeedText = "202601";
-    private string _confusionBlockSizeText = "16";
+    private int _confusionAlgoIndex; // 0..5 matching ImageConfusionEngine.AndroidModeNames
+    private string _confusionKeyText = "1.0";
 
     // 6. EXIF Editor
     private ExifQueueItem? _currentExifItem;
@@ -273,17 +303,43 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
         _confusionTempDir = Path.Combine(Path.GetTempPath(), "AngiTQ_Confusion_" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(_confusionTempDir);
 
+        var st = AppSettingsStore.Current;
+        if (!string.IsNullOrWhiteSpace(st.BatchCompressFormat)) _batchFormat = st.BatchCompressFormat;
+        _batchMergeSingle = st.BatchMergeSingle;
+        if (!string.IsNullOrWhiteSpace(st.BatchOutputDir) && Directory.Exists(st.BatchOutputDir)) _batchOutputDir = st.BatchOutputDir;
+
+        if (!string.IsNullOrWhiteSpace(st.MediaOutputDir) && Directory.Exists(st.MediaOutputDir)) _ezOutputDir = st.MediaOutputDir;
+        _ezModeIndex = Math.Clamp(st.MediaModeIndex, 0, 3);
+        if (!string.IsNullOrWhiteSpace(st.MediaVideoFormat)) _ezVideoFormat = st.MediaVideoFormat;
+        if (!string.IsNullOrWhiteSpace(st.MediaVideoCodec)) _ezVideoCodec = st.MediaVideoCodec;
+        _ezCrf = st.MediaCrf is 18 or 23 or 28 ? st.MediaCrf : 23;
+        _ezMaxHeight = st.MediaMaxHeight;
+        if (!string.IsNullOrWhiteSpace(st.MediaAudioFormat)) _ezAudioFormat = st.MediaAudioFormat;
+        if (!string.IsNullOrWhiteSpace(st.MediaAudioBitrate)) _ezAudioBitrate = st.MediaAudioBitrate;
+        _ezLosslessTrim = st.MediaLosslessTrim;
+        _ezGifFps = st.MediaGifFps is 10 or 12 or 15 or 20 ? st.MediaGifFps : 12;
+        _ezGifWidth = st.MediaGifWidth is 320 or 480 or 640 or 720 ? st.MediaGifWidth : 480;
+
+        if (!string.IsNullOrWhiteSpace(st.BiliCacheRoot)) _biliCacheRoot = st.BiliCacheRoot;
+        if (!string.IsNullOrWhiteSpace(st.BiliOutputDir)) _biliOutputDir = st.BiliOutputDir;
+        _biliDeleteSource = st.BiliDeleteSource;
+
+        _confusionAlgoIndex = Math.Clamp(st.ConfusionModeIndex, 0, ImageConfusionEngine.AndroidModeNames.Length - 1);
+        _confusionKeyText = string.IsNullOrWhiteSpace(st.ConfusionKey)
+            ? ImageConfusionEngine.GetDefaultKey((ConfusionAlgorithm)_confusionAlgoIndex)
+            : st.ConfusionKey;
+
         Tools =
         [
             new ToolCardInfo("batch_compress", "批量压缩", "多文件/目录合并或逐个独立打包，支持密码记忆", "ZIP / 7Z / TAR", "#2E6BE6",
                 "M14,17H12V15H10V13H12V15H14M14,9H12V11H14V13H12V11H10V9H12V7H10V5H12V7H14M19,3H5C3.89,3 3,3.89 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5C21,3.89 20.1,3 19,3Z"),
-            new ToolCardInfo("media_convert", "音视频转换 (EzConvert)", "视频转码、提取音频、无损裁剪与动图 GIF 制作", "FFmpeg 引擎", "#7C3AED",
+            new ToolCardInfo("media_convert", "音视频转换", "视频转码、提取音频、无损裁剪与动图 GIF 制作", "FFmpeg 引擎", "#7C3AED",
                 "M18,4L20,8H17L15,4H13L15,8H12L10,4H8L10,8H7L5,4H4A2,2 0 0,0 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V4H18Z"),
             new ToolCardInfo("bili_merge", "B站缓存合并", "自动扫描 PC/Android m4s 缓存目录，去混淆直出 MP4", "M4S → MP4", "#EC4899",
                 "M4,6H20V16H4M20,18A2,2 0 0,0 22,16V6C22,4.89 21.1,4 20,4H4C2.89,4 2,4.89 2,6V16A2,2 0 0,0 4,18H0V20H24V18H20Z"),
             new ToolCardInfo("disguise", "图种 / 视频种伪装", "三步零重压隐藏压缩包到图片/视频，并支持智能还原", "隐写封装", "#0EA5E9",
                 "M12,1L3,5V11C3,16.55 6.84,21.74 12,23C17.16,21.74 21,16.55 21,11V5L12,1M12,7A3,3 0 0,1 15,10A3,3 0 0,1 12,13A3,3 0 0,1 9,10A3,3 0 0,1 12,7Z"),
-            new ToolCardInfo("image_confusion", "图片像素混淆加密", "Gilbert2D 曲线/分块/行列/异或，支持批量加解密预览", "4 种算法", "#F59E0B",
+            new ToolCardInfo("image_confusion", "图片空间密钥加解密混淆", "番茄曲线 / 方块 / 像素 / 行像素 / 兼容 PE1 & PE2 批量加解密", "6 种算法", "#F59E0B",
                 "M8.5,13.5L11,16.5L14.5,12L19,18H5M21,19V5C21,3.89 20.1,3 19,3H5A2,2 0 0,0 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19Z"),
             new ToolCardInfo("exif_editor", "照片 EXIF 与隐私", "无损读写 EXIF 字段、批量抹除 GPS、克隆与时间同步", "无损写入", "#10B981",
                 "M4,4H7L9,2H15L17,4H20A2,2 0 0,1 22,6V18A2,2 0 0,1 20,20H4A2,2 0 0,1 2,18V6A2,2 0 0,1 4,4M12,7A5,5 0 0,0 7,12A5,5 0 0,0 12,17A5,5 0 0,0 17,12A5,5 0 0,0 12,7Z"),
@@ -315,6 +371,7 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
 
         // Tool 2: EzConvert
         RefreshFfmpegCommand = new RelayCommand(RefreshFfmpegStatus);
+        ToggleFfmpegDetailsCommand = new RelayCommand(() => IsFfmpegDetailsExpanded = !IsFfmpegDetailsExpanded);
         PickCustomFfmpegCommand = new RelayCommand(async () =>
         {
             string? exe = await _host.FilePicker.PickSingleFileAsync("选择 ffmpeg.exe 可执行文件", null, ["exe"]);
@@ -467,6 +524,7 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
         ConfusionRestoreBatchCommand = new RelayCommand(RestoreConfusionBatch);
         ConfusionRemoveCurrentCommand = new RelayCommand(RemoveConfusionCurrent);
         ConfusionRemoveBatchCommand = new RelayCommand(RemoveConfusionBatch);
+        ConfusionStepCommand = new RelayCommand(p => { if (int.TryParse(p?.ToString(), out int d)) StepConfusionImage(d); });
 
         // Tool 6: EXIF Editor
         ExifAddPhotosCommand = new RelayCommand(async () =>
@@ -605,6 +663,7 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
         {
             if (SetProperty(ref _batchFormat, value))
             {
+                AppSettingsStore.Update(st => st.BatchCompressFormat = value);
                 RaisePropertyChanged(nameof(IsBatchZip));
                 RaisePropertyChanged(nameof(IsBatch7z));
                 RaisePropertyChanged(nameof(IsBatchTarGz));
@@ -622,11 +681,14 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
         set
         {
             if (SetProperty(ref _batchMergeSingle, value))
+            {
+                AppSettingsStore.Update(st => st.BatchMergeSingle = value);
                 RaisePropertyChanged(nameof(BatchSeparateMode));
+            }
         }
     }
     public bool BatchSeparateMode => !_batchMergeSingle;
-    public string BatchOutputDir { get => _batchOutputDir; set => SetProperty(ref _batchOutputDir, value); }
+    public string BatchOutputDir { get => _batchOutputDir; set { if (SetProperty(ref _batchOutputDir, value)) AppSettingsStore.Update(st => st.BatchOutputDir = value); } }
     public string BatchPassword { get => _batchPassword; set => SetProperty(ref _batchPassword, value); }
     public bool BatchRememberPwd { get => _batchRememberPwd; set => SetProperty(ref _batchRememberPwd, value); }
     public string BatchRunButtonText => $"开始批量压缩 ({BatchFiles.Count})";
@@ -642,8 +704,13 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
 
     // Tool 2 Properties & Commands
     public string FfmpegStatusText { get => _ffmpegStatusText; private set => SetProperty(ref _ffmpegStatusText, value); }
-    public bool FfmpegAvailable { get => _ffmpegAvailable; private set => SetProperty(ref _ffmpegAvailable, value); }
-    public string EzOutputDir { get => _ezOutputDir; set => SetProperty(ref _ezOutputDir, value); }
+    public bool FfmpegAvailable { get => _ffmpegAvailable; private set { if (SetProperty(ref _ffmpegAvailable, value)) RaisePropertyChanged(nameof(FfmpegCompactLabel)); } }
+    public bool IsFfmpegDetailsExpanded { get => _isFfmpegDetailsExpanded; set { if (SetProperty(ref _isFfmpegDetailsExpanded, value)) RaisePropertyChanged(nameof(FfmpegCompactLabel)); } }
+    public string FfmpegCompactLabel => FfmpegAvailable
+        ? (IsFfmpegDetailsExpanded ? "FFmpeg 已就绪  ▴ 收起详情" : "FFmpeg 已就绪  ▾ 点击展开详情")
+        : "未检测到 FFmpeg  ▾ 点击配置路径";
+    public ICommand ToggleFfmpegDetailsCommand { get; }
+    public string EzOutputDir { get => _ezOutputDir; set { if (SetProperty(ref _ezOutputDir, value)) AppSettingsStore.Update(st => st.MediaOutputDir = value); } }
     public int EzModeIndex
     {
         get => _ezModeIndex;
@@ -651,6 +718,7 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
         {
             if (SetProperty(ref _ezModeIndex, value))
             {
+                AppSettingsStore.Update(st => st.MediaModeIndex = value);
                 RaisePropertyChanged(nameof(IsEzVideoMode));
                 RaisePropertyChanged(nameof(IsEzAudioMode));
                 RaisePropertyChanged(nameof(IsEzTrimMode));
@@ -663,30 +731,30 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
     public bool IsEzTrimMode => _ezModeIndex == 2;
     public bool IsEzGifMode => _ezModeIndex == 3;
 
-    public string EzVideoFormat { get => _ezVideoFormat; set { if (SetProperty(ref _ezVideoFormat, value)) { RaisePropertyChanged(nameof(IsEzFmtMp4)); RaisePropertyChanged(nameof(IsEzFmtMkv)); RaisePropertyChanged(nameof(IsEzFmtMov)); RaisePropertyChanged(nameof(IsEzFmtWebm)); RaisePropertyChanged(nameof(IsEzFmtAvi)); } } }
+    public string EzVideoFormat { get => _ezVideoFormat; set { if (SetProperty(ref _ezVideoFormat, value)) { AppSettingsStore.Update(st => st.MediaVideoFormat = value); RaisePropertyChanged(nameof(IsEzFmtMp4)); RaisePropertyChanged(nameof(IsEzFmtMkv)); RaisePropertyChanged(nameof(IsEzFmtMov)); RaisePropertyChanged(nameof(IsEzFmtWebm)); RaisePropertyChanged(nameof(IsEzFmtAvi)); } } }
     public bool IsEzFmtMp4 => EzVideoFormat == "mp4";
     public bool IsEzFmtMkv => EzVideoFormat == "mkv";
     public bool IsEzFmtMov => EzVideoFormat == "mov";
     public bool IsEzFmtWebm => EzVideoFormat == "webm";
     public bool IsEzFmtAvi => EzVideoFormat == "avi";
 
-    public string EzVideoCodec { get => _ezVideoCodec; set { if (SetProperty(ref _ezVideoCodec, value)) { RaisePropertyChanged(nameof(IsEzCodec264)); RaisePropertyChanged(nameof(IsEzCodec265)); RaisePropertyChanged(nameof(IsEzCodecCopy)); } } }
+    public string EzVideoCodec { get => _ezVideoCodec; set { if (SetProperty(ref _ezVideoCodec, value)) { AppSettingsStore.Update(st => st.MediaVideoCodec = value); RaisePropertyChanged(nameof(IsEzCodec264)); RaisePropertyChanged(nameof(IsEzCodec265)); RaisePropertyChanged(nameof(IsEzCodecCopy)); } } }
     public bool IsEzCodec264 => EzVideoCodec == "libx264";
     public bool IsEzCodec265 => EzVideoCodec == "libx265";
     public bool IsEzCodecCopy => EzVideoCodec == "copy";
 
-    public int EzCrf { get => _ezCrf; set { if (SetProperty(ref _ezCrf, value)) { RaisePropertyChanged(nameof(IsEzCrf18)); RaisePropertyChanged(nameof(IsEzCrf23)); RaisePropertyChanged(nameof(IsEzCrf28)); } } }
+    public int EzCrf { get => _ezCrf; set { if (SetProperty(ref _ezCrf, value)) { AppSettingsStore.Update(st => st.MediaCrf = value); RaisePropertyChanged(nameof(IsEzCrf18)); RaisePropertyChanged(nameof(IsEzCrf23)); RaisePropertyChanged(nameof(IsEzCrf28)); } } }
     public bool IsEzCrf18 => EzCrf == 18;
     public bool IsEzCrf23 => EzCrf == 23;
     public bool IsEzCrf28 => EzCrf == 28;
 
-    public int EzMaxHeight { get => _ezMaxHeight; set { if (SetProperty(ref _ezMaxHeight, value)) { RaisePropertyChanged(nameof(IsEzResOrig)); RaisePropertyChanged(nameof(IsEzRes1080)); RaisePropertyChanged(nameof(IsEzRes720)); RaisePropertyChanged(nameof(IsEzRes480)); } } }
+    public int EzMaxHeight { get => _ezMaxHeight; set { if (SetProperty(ref _ezMaxHeight, value)) { AppSettingsStore.Update(st => st.MediaMaxHeight = value); RaisePropertyChanged(nameof(IsEzResOrig)); RaisePropertyChanged(nameof(IsEzRes1080)); RaisePropertyChanged(nameof(IsEzRes720)); RaisePropertyChanged(nameof(IsEzRes480)); } } }
     public bool IsEzResOrig => EzMaxHeight == 0;
     public bool IsEzRes1080 => EzMaxHeight == 1080;
     public bool IsEzRes720 => EzMaxHeight == 720;
     public bool IsEzRes480 => EzMaxHeight == 480;
 
-    public string EzAudioFormat { get => _ezAudioFormat; set { if (SetProperty(ref _ezAudioFormat, value)) { RaisePropertyChanged(nameof(IsEzAudMp3)); RaisePropertyChanged(nameof(IsEzAudFlac)); RaisePropertyChanged(nameof(IsEzAudAac)); RaisePropertyChanged(nameof(IsEzAudM4a)); RaisePropertyChanged(nameof(IsEzAudWav)); RaisePropertyChanged(nameof(IsEzAudOgg)); RaisePropertyChanged(nameof(IsEzAudOpus)); } } }
+    public string EzAudioFormat { get => _ezAudioFormat; set { if (SetProperty(ref _ezAudioFormat, value)) { AppSettingsStore.Update(st => st.MediaAudioFormat = value); RaisePropertyChanged(nameof(IsEzAudMp3)); RaisePropertyChanged(nameof(IsEzAudFlac)); RaisePropertyChanged(nameof(IsEzAudAac)); RaisePropertyChanged(nameof(IsEzAudM4a)); RaisePropertyChanged(nameof(IsEzAudWav)); RaisePropertyChanged(nameof(IsEzAudOgg)); RaisePropertyChanged(nameof(IsEzAudOpus)); } } }
     public bool IsEzAudMp3 => EzAudioFormat == "mp3";
     public bool IsEzAudFlac => EzAudioFormat == "flac";
     public bool IsEzAudAac => EzAudioFormat == "aac";
@@ -695,7 +763,7 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
     public bool IsEzAudOgg => EzAudioFormat == "ogg";
     public bool IsEzAudOpus => EzAudioFormat == "opus";
 
-    public string EzAudioBitrate { get => _ezAudioBitrate; set { if (SetProperty(ref _ezAudioBitrate, value)) { RaisePropertyChanged(nameof(IsEzBr128)); RaisePropertyChanged(nameof(IsEzBr192)); RaisePropertyChanged(nameof(IsEzBr256)); RaisePropertyChanged(nameof(IsEzBr320)); } } }
+    public string EzAudioBitrate { get => _ezAudioBitrate; set { if (SetProperty(ref _ezAudioBitrate, value)) { AppSettingsStore.Update(st => st.MediaAudioBitrate = value); RaisePropertyChanged(nameof(IsEzBr128)); RaisePropertyChanged(nameof(IsEzBr192)); RaisePropertyChanged(nameof(IsEzBr256)); RaisePropertyChanged(nameof(IsEzBr320)); } } }
     public bool IsEzBr128 => EzAudioBitrate == "128k";
     public bool IsEzBr192 => EzAudioBitrate == "192k";
     public bool IsEzBr256 => EzAudioBitrate == "256k";
@@ -703,15 +771,15 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
 
     public string EzStartTime { get => _ezStartTime; set => SetProperty(ref _ezStartTime, value); }
     public string EzEndTime { get => _ezEndTime; set => SetProperty(ref _ezEndTime, value); }
-    public bool EzLosslessTrim { get => _ezLosslessTrim; set => SetProperty(ref _ezLosslessTrim, value); }
+    public bool EzLosslessTrim { get => _ezLosslessTrim; set { if (SetProperty(ref _ezLosslessTrim, value)) AppSettingsStore.Update(st => st.MediaLosslessTrim = value); } }
 
-    public int EzGifFps { get => _ezGifFps; set { if (SetProperty(ref _ezGifFps, value)) { RaisePropertyChanged(nameof(IsEzFps10)); RaisePropertyChanged(nameof(IsEzFps12)); RaisePropertyChanged(nameof(IsEzFps15)); RaisePropertyChanged(nameof(IsEzFps20)); } } }
+    public int EzGifFps { get => _ezGifFps; set { if (SetProperty(ref _ezGifFps, value)) { AppSettingsStore.Update(st => st.MediaGifFps = value); RaisePropertyChanged(nameof(IsEzFps10)); RaisePropertyChanged(nameof(IsEzFps12)); RaisePropertyChanged(nameof(IsEzFps15)); RaisePropertyChanged(nameof(IsEzFps20)); } } }
     public bool IsEzFps10 => EzGifFps == 10;
     public bool IsEzFps12 => EzGifFps == 12;
     public bool IsEzFps15 => EzGifFps == 15;
     public bool IsEzFps20 => EzGifFps == 20;
 
-    public int EzGifWidth { get => _ezGifWidth; set { if (SetProperty(ref _ezGifWidth, value)) { RaisePropertyChanged(nameof(IsEzGif320)); RaisePropertyChanged(nameof(IsEzGif480)); RaisePropertyChanged(nameof(IsEzGif640)); RaisePropertyChanged(nameof(IsEzGif720)); } } }
+    public int EzGifWidth { get => _ezGifWidth; set { if (SetProperty(ref _ezGifWidth, value)) { AppSettingsStore.Update(st => st.MediaGifWidth = value); RaisePropertyChanged(nameof(IsEzGif320)); RaisePropertyChanged(nameof(IsEzGif480)); RaisePropertyChanged(nameof(IsEzGif640)); RaisePropertyChanged(nameof(IsEzGif720)); } } }
     public bool IsEzGif320 => EzGifWidth == 320;
     public bool IsEzGif480 => EzGifWidth == 480;
     public bool IsEzGif640 => EzGifWidth == 640;
@@ -737,9 +805,9 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
     public ICommand RunEzConvertCommand { get; }
 
     // Tool 3 Properties & Commands
-    public string BiliCacheRoot { get => _biliCacheRoot; set => SetProperty(ref _biliCacheRoot, value); }
-    public string BiliOutputDir { get => _biliOutputDir; set => SetProperty(ref _biliOutputDir, value); }
-    public bool BiliDeleteSource { get => _biliDeleteSource; set => SetProperty(ref _biliDeleteSource, value); }
+    public string BiliCacheRoot { get => _biliCacheRoot; set { if (SetProperty(ref _biliCacheRoot, value)) AppSettingsStore.Update(st => st.BiliCacheRoot = value); } }
+    public string BiliOutputDir { get => _biliOutputDir; set { if (SetProperty(ref _biliOutputDir, value)) AppSettingsStore.Update(st => st.BiliOutputDir = value); } }
+    public bool BiliDeleteSource { get => _biliDeleteSource; set { if (SetProperty(ref _biliDeleteSource, value)) AppSettingsStore.Update(st => st.BiliDeleteSource = value); } }
     public string BiliManualVideo { get => _biliManualVideo; set => SetProperty(ref _biliManualVideo, value); }
     public string BiliManualAudio { get => _biliManualAudio; set => SetProperty(ref _biliManualAudio, value); }
     public string BiliManualTitle { get => _biliManualTitle; set => SetProperty(ref _biliManualTitle, value); }
@@ -826,26 +894,45 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
     }
     public bool HasCurrentConfusionItem => _currentConfusionItem != null;
     public Bitmap? ConfusionPreviewBitmap { get => _confusionPreviewBitmap; private set => SetProperty(ref _confusionPreviewBitmap, value); }
+    public IReadOnlyList<string> ConfusionModes => ImageConfusionEngine.AndroidModeNames;
+    public string ConfusionTrackBadge => $"控制轨: {ConfusionQueue.Count}张";
+    public bool HasMultipleConfusionImages => ConfusionQueue.Count > 1;
+    public string ConfusionKeyWatermark => _confusionAlgoIndex == 0 ? "数学密钥 (默认 1.0)" : "数学密钥 (默认 0.666)";
+    public ICommand ConfusionStepCommand { get; }
+
     public int ConfusionAlgoIndex
     {
         get => _confusionAlgoIndex;
         set
         {
-            if (SetProperty(ref _confusionAlgoIndex, value))
+            int clamped = Math.Clamp(value, 0, ImageConfusionEngine.AndroidModeNames.Length - 1);
+            if (SetProperty(ref _confusionAlgoIndex, clamped))
             {
-                RaisePropertyChanged(nameof(IsAlgoGilbert));
-                RaisePropertyChanged(nameof(IsAlgoBlock));
-                RaisePropertyChanged(nameof(IsAlgoRowCol));
-                RaisePropertyChanged(nameof(IsAlgoPixelXor));
+                if (clamped == 0)
+                {
+                    if (string.IsNullOrWhiteSpace(_confusionKeyText) || _confusionKeyText == "0.666")
+                        ConfusionKeyText = "1.0";
+                }
+                else
+                {
+                    if (string.IsNullOrWhiteSpace(_confusionKeyText) || _confusionKeyText == "1.0")
+                        ConfusionKeyText = "0.666";
+                }
+                AppSettingsStore.Update(st => st.ConfusionModeIndex = clamped);
+                RaisePropertyChanged(nameof(ConfusionKeyWatermark));
             }
         }
     }
-    public bool IsAlgoGilbert => _confusionAlgoIndex == 0;
-    public bool IsAlgoBlock => _confusionAlgoIndex == 1;
-    public bool IsAlgoRowCol => _confusionAlgoIndex == 2;
-    public bool IsAlgoPixelXor => _confusionAlgoIndex == 3;
-    public string ConfusionSeedText { get => _confusionSeedText; set => SetProperty(ref _confusionSeedText, value); }
-    public string ConfusionBlockSizeText { get => _confusionBlockSizeText; set => SetProperty(ref _confusionBlockSizeText, value); }
+
+    public string ConfusionKeyText
+    {
+        get => _confusionKeyText;
+        set
+        {
+            if (SetProperty(ref _confusionKeyText, value))
+                AppSettingsStore.Update(st => st.ConfusionKey = value);
+        }
+    }
 
     public ICommand ConfusionAddImagesCommand { get; }
     public ICommand ConfusionSelectItemCommand { get; }
@@ -1082,8 +1169,9 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
     {
         var info = FfmpegLocator.Detect(AppSettingsStore.Current.CustomFfmpegPath, forceRefresh: true);
         FfmpegAvailable = info.Available;
+        IsFfmpegDetailsExpanded = !info.Available;
         FfmpegStatusText = info.Available
-            ? $"FFmpeg 已就绪 · {info.VersionInfo}"
+            ? $"FFmpeg 已就绪 · {info.VersionInfo} ({info.ExecutablePath})"
             : "未检测到 ffmpeg.exe — 请点击右侧指定路径，或在设置中配置";
     }
 
@@ -1116,7 +1204,7 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
             GifFps: EzGifFps,
             GifWidth: EzGifWidth);
 
-        await _host.RunGlobalTaskAsync("音视频转换 (EzConvert)", async (report, ct) =>
+        await _host.RunGlobalTaskAsync("音视频转换", async (report, ct) =>
         {
             int ok = 0;
             string lastErr = string.Empty;
@@ -1304,6 +1392,17 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
             SelectConfusionItem(firstAdded);
         else if (firstAdded != null)
             SelectConfusionItem(firstAdded);
+        RaisePropertyChanged(nameof(ConfusionTrackBadge));
+        RaisePropertyChanged(nameof(HasMultipleConfusionImages));
+    }
+
+    public void StepConfusionImage(int delta)
+    {
+        if (ConfusionQueue.Count <= 1 || CurrentConfusionItem == null) return;
+        int idx = ConfusionQueue.IndexOf(CurrentConfusionItem);
+        if (idx < 0) return;
+        int next = Math.Clamp(idx + delta, 0, ConfusionQueue.Count - 1);
+        if (next != idx) SelectConfusionItem(ConfusionQueue[next]);
     }
 
     private void SelectConfusionItem(ConfusionQueueItem? item)
@@ -1343,17 +1442,11 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
         if (targets.Count == 0) { _host.ShowToast("请先添加图片到队列", isError: true); return; }
 
         var algo = (ConfusionAlgorithm)ConfusionAlgoIndex;
-        string algoLabel = algo switch
-        {
-            ConfusionAlgorithm.Gilbert2D => "Gilbert2D",
-            ConfusionAlgorithm.BlockShuffle => "分块置乱",
-            ConfusionAlgorithm.RowColShuffle => "行列置乱",
-            _ => "像素异或"
-        };
-        int seed = int.TryParse(ConfusionSeedText.Trim(), out int s) ? s : 202601;
-        int blockSize = int.TryParse(ConfusionBlockSizeText.Trim(), out int b) ? Math.Clamp(b, 4, 256) : 16;
+        string modeName = ImageConfusionEngine.AndroidModeNames[ConfusionAlgoIndex];
+        string actionTag = decrypt ? (batch ? " [批量解密]" : " [解密]") : (batch ? " [批量混淆]" : " [混淆]");
+        string keyStr = ConfusionKeyText?.Trim() ?? ImageConfusionEngine.GetDefaultKey(algo);
 
-        await _host.RunGlobalTaskAsync(decrypt ? "图片像素解密" : "图片像素混淆", async (report, ct) =>
+        await _host.RunGlobalTaskAsync(decrypt ? "图片空间密钥解密" : "图片空间密钥混淆", async (report, ct) =>
         {
             int ok = 0;
             for (int i = 0; i < targets.Count; i++)
@@ -1362,7 +1455,7 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
                 var item = targets[i];
                 report((float)i / targets.Count, $"[{i + 1}/{targets.Count}] {item.FileName}");
                 string tempOut = Path.Combine(_confusionTempDir, $"{Guid.NewGuid():N}.png");
-                bool done = await ImageConfusionEngine.ProcessImageAsync(item.WorkingPath, tempOut, algo, decrypt, seed, blockSize, ct);
+                bool done = await ImageConfusionEngine.ProcessImageAsync(item.WorkingPath, tempOut, algo, decrypt, keyStr, ct);
                 if (done)
                 {
                     ok++;
@@ -1371,14 +1464,14 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
                         item.WorkingPath = tempOut;
                         item.IsModified = true;
                         item.StatusText = decrypt ? "已解密" : "已混淆";
-                        item.LastAlgorithm = algoLabel;
+                        item.LastAlgorithm = modeName + actionTag;
                         if (ReferenceEquals(item, CurrentConfusionItem))
                             LoadConfusionPreview(tempOut);
                     });
                 }
             }
             report(1f, "处理完成");
-            _host.ShowToast($"{(decrypt ? "解密" : "混淆")}完成：{ok}/{targets.Count} 张成功", isError: ok == 0, isSuccess: ok == targets.Count);
+            _host.ShowToast($"【{modeName}】{(decrypt ? "解密" : "混淆")}完毕：{ok}/{targets.Count} 张", isError: ok == 0, isSuccess: ok == targets.Count);
         });
     }
 
@@ -1417,8 +1510,8 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
         if (CurrentConfusionItem == null) return;
         CurrentConfusionItem.WorkingPath = CurrentConfusionItem.OriginalPath;
         CurrentConfusionItem.IsModified = false;
-        CurrentConfusionItem.StatusText = "原图";
-        CurrentConfusionItem.LastAlgorithm = "已还原";
+        CurrentConfusionItem.StatusText = "未混淆 (原件)";
+        CurrentConfusionItem.LastAlgorithm = string.Empty;
         LoadConfusionPreview(CurrentConfusionItem.WorkingPath);
         _host.ShowToast("已还原当前图片为原图", isSuccess: true);
     }
@@ -1429,8 +1522,8 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
         {
             item.WorkingPath = item.OriginalPath;
             item.IsModified = false;
-            item.StatusText = "原图";
-            item.LastAlgorithm = "已还原";
+            item.StatusText = "未混淆 (原件)";
+            item.LastAlgorithm = string.Empty;
         }
         if (CurrentConfusionItem != null) LoadConfusionPreview(CurrentConfusionItem.WorkingPath);
         _host.ShowToast("已将队列中全部图片还原为原图", isSuccess: true);
@@ -1443,12 +1536,16 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
         ConfusionQueue.Remove(CurrentConfusionItem);
         if (ConfusionQueue.Count == 0) SelectConfusionItem(null);
         else SelectConfusionItem(ConfusionQueue[Math.Clamp(idx, 0, ConfusionQueue.Count - 1)]);
+        RaisePropertyChanged(nameof(ConfusionTrackBadge));
+        RaisePropertyChanged(nameof(HasMultipleConfusionImages));
     }
 
     private void RemoveConfusionBatch()
     {
         ConfusionQueue.Clear();
         SelectConfusionItem(null);
+        RaisePropertyChanged(nameof(ConfusionTrackBadge));
+        RaisePropertyChanged(nameof(HasMultipleConfusionImages));
     }
 
     // ===================== TOOL 6: EXIF EDITOR =====================

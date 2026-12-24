@@ -12,7 +12,7 @@
           <Grid ColumnDefinitions="*,Auto">
             <StackPanel Spacing="4">
               <TextBlock Text="高级工具箱" FontSize="22" FontWeight="Bold" />
-              <TextBlock Text="100% 复刻 v2.0.11 八大原生专业工具 · 统一 LiquidGlass 文件选择器与后台悬浮进度"
+              <TextBlock Text="本地原生实用工具集 · 离线处理、极速响应"
                          FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" />
             </StackPanel>
             <Border Grid.Column="1" Background="{DynamicResource AccentSoftBrush}" CornerRadius="10" Padding="12,6" VerticalAlignment="Center">
@@ -98,7 +98,7 @@
     <Grid Grid.Row="1" IsVisible="{Binding IsToolWorkspaceVisible}" Margin="16,12,16,16">
 
       <!-- ==================== 1. BATCH COMPRESS ==================== -->
-      <ScrollViewer IsVisible="{Binding IsBatchCompressActive}">
+      <ScrollViewer IsScrollInertiaEnabled="True" IsVisible="{Binding IsBatchCompressActive}">
         <StackPanel Spacing="12" MaxWidth="1100">
           <Border Classes="glass-card" Padding="18">
             <StackPanel Spacing="12">
@@ -115,7 +115,7 @@
               </Grid>
 
               <Border Background="{DynamicResource GlassControlBrush}" CornerRadius="12" Padding="8" MinHeight="120" MaxHeight="240">
-                <ScrollViewer>
+                <ScrollViewer IsScrollInertiaEnabled="True">
                   <ItemsControl ItemsSource="{Binding BatchFiles}">
                     <ItemsControl.ItemTemplate>
                       <DataTemplate x:DataType="vm:SelectableFileItem">
@@ -178,26 +178,34 @@
       </ScrollViewer>
 
       <!-- ==================== 2. EZCONVERT (MEDIA CONVERT) ==================== -->
-      <ScrollViewer IsVisible="{Binding IsMediaConvertActive}">
+      <ScrollViewer IsScrollInertiaEnabled="True" IsVisible="{Binding IsMediaConvertActive}">
         <StackPanel Spacing="12" MaxWidth="1140">
-          <!-- FFmpeg Status Banner -->
-          <Border Classes="glass-card" Padding="14,10">
-            <Grid ColumnDefinitions="*,Auto,Auto">
-              <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <Ellipse Width="10" Height="10" Fill="{DynamicResource SuccessBrush}" IsVisible="{Binding FfmpegAvailable}" />
-                <Ellipse Width="10" Height="10" Fill="{DynamicResource DangerBrush}" IsVisible="{Binding !FfmpegAvailable}" />
-                <TextBlock Text="{Binding FfmpegStatusText}" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-              </StackPanel>
-              <Button Grid.Column="1" Classes="glass-btn" Content="重新检测" Margin="8,0" Command="{Binding RefreshFfmpegCommand}" />
-              <Button Grid.Column="2" Classes="glass-btn" Content="指定 ffmpeg.exe" Command="{Binding PickCustomFfmpegCommand}" />
-            </Grid>
+          <!-- Collapsible FFmpeg Status Banner (Hidden details by default when ready; click to expand) -->
+          <Border Classes="glass-card" Padding="10,8">
+            <StackPanel Spacing="8">
+              <Button Classes="glass-btn" Background="Transparent" BorderThickness="0" Padding="6,4"
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                      Command="{Binding ToggleFfmpegDetailsCommand}">
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                  <Ellipse Width="9" Height="9" Fill="{DynamicResource SuccessBrush}" IsVisible="{Binding FfmpegAvailable}" />
+                  <Ellipse Width="9" Height="9" Fill="{DynamicResource DangerBrush}" IsVisible="{Binding !FfmpegAvailable}" />
+                  <TextBlock Text="{Binding FfmpegCompactLabel}" FontSize="12.5" FontWeight="SemiBold" />
+                </StackPanel>
+              </Button>
+              <Grid ColumnDefinitions="*,Auto,Auto" IsVisible="{Binding IsFfmpegDetailsExpanded}" Margin="6,0,4,2">
+                <TextBlock Grid.Column="0" Text="{Binding FfmpegStatusText}" FontSize="12"
+                           Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                <Button Grid.Column="1" Classes="glass-btn" Content="重新检测" Margin="8,0" Command="{Binding RefreshFfmpegCommand}" />
+                <Button Grid.Column="2" Classes="glass-btn" Content="指定 ffmpeg.exe" Command="{Binding PickCustomFfmpegCommand}" />
+              </Grid>
+            </StackPanel>
           </Border>
 
           <!-- Queue + Output Dir -->
           <Border Classes="glass-card" Padding="16">
             <StackPanel Spacing="10">
               <Grid ColumnDefinitions="*,Auto">
-                <TextBlock Text="待转换音视频队列 (EzConvert)" FontSize="15.5" FontWeight="Bold" VerticalAlignment="Center" />
+                <TextBlock Text="待转换音视频队列" FontSize="15.5" FontWeight="Bold" VerticalAlignment="Center" />
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
                   <Button Classes="primary" Content="+ 添加音视频 (可多选)" Command="{Binding EzAddMediaCommand}" />
                   <Button Classes="glass-btn" Content="清空" Command="{Binding EzClearMediaCommand}" />
@@ -205,7 +213,7 @@
               </Grid>
 
               <Border Background="{DynamicResource GlassControlBrush}" CornerRadius="12" Padding="8" MinHeight="90" MaxHeight="180">
-                <ScrollViewer>
+                <ScrollViewer IsScrollInertiaEnabled="True">
                   <ItemsControl ItemsSource="{Binding EzMediaFiles}">
                     <ItemsControl.ItemTemplate>
                       <DataTemplate x:DataType="vm:SelectableFileItem">
@@ -338,18 +346,27 @@
       </ScrollViewer>
 
       <!-- ==================== 3. BILI MERGE ==================== -->
-      <ScrollViewer IsVisible="{Binding IsBiliMergeActive}">
+      <ScrollViewer IsScrollInertiaEnabled="True" IsVisible="{Binding IsBiliMergeActive}">
         <StackPanel Spacing="12" MaxWidth="1140">
-          <Border Classes="glass-card" Padding="14,10">
-            <Grid ColumnDefinitions="*,Auto,Auto">
-              <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <Ellipse Width="10" Height="10" Fill="{DynamicResource SuccessBrush}" IsVisible="{Binding FfmpegAvailable}" />
-                <Ellipse Width="10" Height="10" Fill="{DynamicResource DangerBrush}" IsVisible="{Binding !FfmpegAvailable}" />
-                <TextBlock Text="{Binding FfmpegStatusText}" FontSize="12.5" FontWeight="SemiBold" />
-              </StackPanel>
-              <Button Grid.Column="1" Classes="glass-btn" Content="刷新" Margin="8,0" Command="{Binding RefreshFfmpegCommand}" />
-              <Button Grid.Column="2" Classes="glass-btn" Content="指定 ffmpeg.exe" Command="{Binding PickCustomFfmpegCommand}" />
-            </Grid>
+          <!-- Collapsible FFmpeg Status Banner (Hidden details by default when ready; click to expand) -->
+          <Border Classes="glass-card" Padding="10,8">
+            <StackPanel Spacing="8">
+              <Button Classes="glass-btn" Background="Transparent" BorderThickness="0" Padding="6,4"
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                      Command="{Binding ToggleFfmpegDetailsCommand}">
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                  <Ellipse Width="9" Height="9" Fill="{DynamicResource SuccessBrush}" IsVisible="{Binding FfmpegAvailable}" />
+                  <Ellipse Width="9" Height="9" Fill="{DynamicResource DangerBrush}" IsVisible="{Binding !FfmpegAvailable}" />
+                  <TextBlock Text="{Binding FfmpegCompactLabel}" FontSize="12.5" FontWeight="SemiBold" />
+                </StackPanel>
+              </Button>
+              <Grid ColumnDefinitions="*,Auto,Auto" IsVisible="{Binding IsFfmpegDetailsExpanded}" Margin="6,0,4,2">
+                <TextBlock Grid.Column="0" Text="{Binding FfmpegStatusText}" FontSize="12"
+                           Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                <Button Grid.Column="1" Classes="glass-btn" Content="重新检测" Margin="8,0" Command="{Binding RefreshFfmpegCommand}" />
+                <Button Grid.Column="2" Classes="glass-btn" Content="指定 ffmpeg.exe" Command="{Binding PickCustomFfmpegCommand}" />
+              </Grid>
+            </StackPanel>
           </Border>
 
           <Border Classes="glass-card" Padding="16">
@@ -385,7 +402,7 @@
               </StackPanel>
 
               <Border Background="{DynamicResource GlassControlBrush}" CornerRadius="12" Padding="8" MinHeight="120" MaxHeight="240">
-                <ScrollViewer>
+                <ScrollViewer IsScrollInertiaEnabled="True">
                   <ItemsControl ItemsSource="{Binding BiliTasks}">
                     <ItemsControl.ItemTemplate>
                       <DataTemplate x:DataType="vm:BiliTaskRowViewModel">
@@ -442,7 +459,7 @@
       </ScrollViewer>
 
       <!-- ==================== 4. DISGUISE / CAMOUFLAGE ==================== -->
-      <ScrollViewer IsVisible="{Binding IsDisguiseActive}">
+      <ScrollViewer IsScrollInertiaEnabled="True" IsVisible="{Binding IsDisguiseActive}">
         <StackPanel Spacing="12" MaxWidth="1100">
           <Border Classes="glass-card" Padding="14,10">
             <StackPanel Orientation="Horizontal" Spacing="8">
@@ -497,7 +514,7 @@
                   </StackPanel>
                 </Grid>
                 <Border Background="{DynamicResource GlassControlBrush}" CornerRadius="12" Padding="8" MinHeight="90" MaxHeight="180">
-                  <ScrollViewer>
+                  <ScrollViewer IsScrollInertiaEnabled="True">
                     <ItemsControl ItemsSource="{Binding CamoPayloadFiles}">
                       <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:SelectableFileItem">
@@ -550,102 +567,173 @@
         </StackPanel>
       </ScrollViewer>
 
-      <!-- ==================== 5. IMAGE CONFUSION ==================== -->
-      <Grid ColumnDefinitions="260,12,*" IsVisible="{Binding IsImageConfusionActive}">
-        <!-- Left Queue -->
-        <Border Grid.Column="0" Classes="glass-card" Padding="12">
-          <Grid RowDefinitions="Auto,8,*">
-            <Button Grid.Row="0" Classes="primary" Content="+ 添加图片 (可多选)" HorizontalAlignment="Stretch"
-                    Command="{Binding ConfusionAddImagesCommand}" />
-            <ScrollViewer Grid.Row="2">
-              <ItemsControl ItemsSource="{Binding ConfusionQueue}">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate x:DataType="vm:ConfusionQueueItem">
-                    <Button Classes="glass-btn" Classes.active="{Binding IsCurrent}" HorizontalAlignment="Stretch"
-                            HorizontalContentAlignment="Stretch" Padding="10,8" Margin="0,0,0,6" CornerRadius="10"
-                            Command="{Binding $parent[UserControl].((vm:AdvancedToolsViewModel)DataContext).ConfusionSelectItemCommand}"
-                            CommandParameter="{Binding}">
-                      <StackPanel Spacing="2">
-                        <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" FontSize="12.5" TextTrimming="CharacterEllipsis" />
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                          <TextBlock Text="{Binding StatusText}" FontSize="11" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" />
-                          <TextBlock Text="{Binding DimensionsText}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" />
-                        </StackPanel>
-                      </StackPanel>
-                    </Button>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-            </ScrollViewer>
+      <!-- ==================== 5. IMAGE CONFUSION (Android-Synced Layout & 6 Algorithms) ==================== -->
+      <Border Classes="glass-card" Padding="14" IsVisible="{Binding IsImageConfusionActive}">
+        <Grid RowDefinitions="Auto,10,Auto,10,*,8,62,10,Auto">
+          <!-- Header: Title + Control Track Count Badge -->
+          <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+            <TextBlock Grid.Column="0" Text="图片空间密钥加解密混淆" FontSize="15.5" FontWeight="Bold"
+                       Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
+            <Border Grid.Column="1" Background="{DynamicResource PrimaryContainerBrush}" CornerRadius="8" Padding="10,4" VerticalAlignment="Center">
+              <TextBlock Text="{Binding ConfusionTrackBadge}" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" />
+            </Border>
           </Grid>
-        </Border>
 
-        <!-- Right Preview + Physics + 10 Actions -->
-        <ScrollViewer Grid.Column="2">
-          <StackPanel Spacing="12">
-            <!-- Live Preview + Physics Card -->
-            <Border Classes="glass-card" Padding="16">
-              <Grid ColumnDefinitions="*,14,240">
-                <Border Grid.Column="0" Background="{DynamicResource GlassControlBrush}" CornerRadius="12" Height="280" ClipToBounds="True">
-                  <Grid>
-                    <Image Source="{Binding ConfusionPreviewBitmap}" Stretch="Uniform" />
-                    <TextBlock Text="请先从左侧添加图片以实时预览像素混淆效果"
-                               IsVisible="{Binding !HasCurrentConfusionItem}"
-                               HorizontalAlignment="Center" VerticalAlignment="Center"
-                               Foreground="{DynamicResource TextSecondaryBrush}" />
-                  </Grid>
-                </Border>
-                <Border Grid.Column="2" Background="{DynamicResource GlassControlBrush}" CornerRadius="12" Padding="14">
-                  <StackPanel Spacing="8" IsVisible="{Binding HasCurrentConfusionItem}">
-                    <TextBlock Text="图像物理详情" FontWeight="Bold" FontSize="14" />
-                    <TextBlock Text="{Binding CurrentConfusionItem.FileName, StringFormat='文件名：{0}'}" FontSize="12" TextWrapping="Wrap" />
-                    <TextBlock Text="{Binding CurrentConfusionItem.Extension, StringFormat='格式：{0}'}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
-                    <TextBlock Text="{Binding CurrentConfusionItem.DimensionsText, StringFormat='分辨率：{0}'}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
-                    <TextBlock Text="{Binding CurrentConfusionItem.StatusText, StringFormat='当前状态：{0}'}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
-                    <TextBlock Text="{Binding CurrentConfusionItem.LastAlgorithm, StringFormat='上次算法：{0}'}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+          <!-- Controls Row: 6-Mode Dropdown (1.3*) + Math Key Input (*) -->
+          <Grid Grid.Row="2" ColumnDefinitions="1.3*,10,*">
+            <ComboBox Grid.Column="0" ItemsSource="{Binding ConfusionModes}"
+                      SelectedIndex="{Binding ConfusionAlgoIndex}"
+                      HorizontalAlignment="Stretch" Height="40" VerticalContentAlignment="Center"
+                      FontSize="12.5" FontWeight="SemiBold" />
+            <TextBox Grid.Column="2" Text="{Binding ConfusionKeyText}"
+                     Watermark="{Binding ConfusionKeyWatermark}"
+                     Height="40" VerticalContentAlignment="Center"
+                     FontSize="12.5" FontWeight="SemiBold" />
+          </Grid>
+
+          <!-- Big Center Preview Box (Supports Touch/Pointer Swipe Left/Right + Prev/Next Buttons) -->
+          <Border Grid.Row="4" Background="{DynamicResource GlassControlBrush}"
+                  BorderBrush="{DynamicResource GlassSubtleBorderBrush}" BorderThickness="1"
+                  CornerRadius="14" ClipToBounds="True"
+                  PointerPressed="OnConfusionPreviewPointerPressed"
+                  PointerReleased="OnConfusionPreviewPointerReleased">
+            <Grid>
+              <Image Source="{Binding ConfusionPreviewBitmap}" Stretch="Uniform"
+                     IsVisible="{Binding HasCurrentConfusionItem}" />
+
+              <!-- Prev / Next floating arrows when multiple images loaded -->
+              <Button Classes="icon-circle" Width="38" Height="38" Margin="10,0,0,0"
+                      HorizontalAlignment="Left" VerticalAlignment="Center"
+                      IsVisible="{Binding HasMultipleConfusionImages}"
+                      Command="{Binding ConfusionStepCommand}" CommandParameter="-1" ToolTip.Tip="上一张">
+                <PathIcon Data="M15.41,16.58L10.83,12L15.41,7.41L14,6L8,12L14,18L15.41,16.58Z" Width="18" Height="18" />
+              </Button>
+              <Button Classes="icon-circle" Width="38" Height="38" Margin="0,0,10,0"
+                      HorizontalAlignment="Right" VerticalAlignment="Center"
+                      IsVisible="{Binding HasMultipleConfusionImages}"
+                      Command="{Binding ConfusionStepCommand}" CommandParameter="1" ToolTip.Tip="下一张">
+                <PathIcon Data="M8.59,16.58L13.17,12L8.59,7.41L10,6L16,12L10,18L8.59,16.58Z" Width="18" Height="18" />
+              </Button>
+
+              <!-- Bottom-Left Dark Glass Float Indicator (Filename + Algorithm Status + Resolution) -->
+              <Border IsVisible="{Binding HasCurrentConfusionItem}"
+                      HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                      Margin="10" Padding="10,6" CornerRadius="8" Background="#B00F172A">
+                <StackPanel Spacing="2">
+                  <TextBlock Text="{Binding CurrentConfusionItem.FileName}" Foreground="White"
+                             FontSize="11.5" FontWeight="Bold" MaxWidth="360" TextTrimming="CharacterEllipsis" />
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="{Binding CurrentConfusionItem.DetailStatusLine}" Foreground="#34D399"
+                               FontSize="10.5" FontWeight="Bold" />
+                    <TextBlock Text="{Binding CurrentConfusionItem.DimensionsText}" Foreground="#CBD5E1"
+                               FontSize="10.5" />
                   </StackPanel>
-                </Border>
-              </Grid>
-            </Border>
-
-            <!-- Algorithm & Parameters -->
-            <Border Classes="glass-card" Padding="16">
-              <StackPanel Spacing="12">
-                <WrapPanel Orientation="Horizontal">
-                  <TextBlock Text="混淆算法：" VerticalAlignment="Center" FontWeight="SemiBold" Margin="0,0,8,6" />
-                  <Button Classes="chip" Classes.active="{Binding IsAlgoGilbert}" Content="Gilbert2D 空间曲线" Margin="0,0,6,6" Command="{Binding ConfusionSetAlgoCommand}" CommandParameter="0" />
-                  <Button Classes="chip" Classes.active="{Binding IsAlgoBlock}" Content="BlockShuffle 分块置乱" Margin="0,0,6,6" Command="{Binding ConfusionSetAlgoCommand}" CommandParameter="1" />
-                  <Button Classes="chip" Classes.active="{Binding IsAlgoRowCol}" Content="RowColShuffle 行列置乱" Margin="0,0,6,6" Command="{Binding ConfusionSetAlgoCommand}" CommandParameter="2" />
-                  <Button Classes="chip" Classes.active="{Binding IsAlgoPixelXor}" Content="PixelXor 像素异或" Margin="0,0,6,6" Command="{Binding ConfusionSetAlgoCommand}" CommandParameter="3" />
-                </WrapPanel>
-
-                <StackPanel Orientation="Horizontal" Spacing="12">
-                  <TextBlock Text="密钥 / 种子：" VerticalAlignment="Center" />
-                  <TextBox Width="160" Text="{Binding ConfusionSeedText}" />
-                  <TextBlock Text="分块边长 (px)：" VerticalAlignment="Center" IsVisible="{Binding IsAlgoBlock}" />
-                  <TextBox Width="90" Text="{Binding ConfusionBlockSizeText}" IsVisible="{Binding IsAlgoBlock}" />
                 </StackPanel>
+              </Border>
 
-                <!-- Exact v2.0.11 10 Action Buttons -->
-                <WrapPanel Orientation="Horizontal">
-                  <Button Classes="primary" Content="当前混淆" Margin="0,0,8,8" Command="{Binding ConfusionEncryptCurrentCommand}" />
-                  <Button Classes="primary" Content="当前解密" Margin="0,0,8,8" Command="{Binding ConfusionDecryptCurrentCommand}" />
-                  <Button Classes="glass-btn" Content="批量混淆" Margin="0,0,8,8" Command="{Binding ConfusionEncryptBatchCommand}" />
-                  <Button Classes="glass-btn" Content="批量解密" Margin="0,0,8,8" Command="{Binding ConfusionDecryptBatchCommand}" />
-                </WrapPanel>
-                <WrapPanel Orientation="Horizontal">
-                  <Button Classes="glass-btn" Content="存本图" Margin="0,0,8,6" Command="{Binding ConfusionSaveCurrentCommand}" />
-                  <Button Classes="glass-btn" Content="批量保存" Margin="0,0,8,6" Command="{Binding ConfusionSaveBatchCommand}" />
-                  <Button Classes="glass-btn" Content="还原原图" Margin="0,0,8,6" Command="{Binding ConfusionRestoreCurrentCommand}" />
-                  <Button Classes="glass-btn" Content="批量还原" Margin="0,0,8,6" Command="{Binding ConfusionRestoreBatchCommand}" />
-                  <Button Classes="glass-btn" Content="移除本图" Margin="0,0,8,6" Command="{Binding ConfusionRemoveCurrentCommand}" />
-                  <Button Classes="danger" Content="批量移除" Margin="0,0,8,6" Command="{Binding ConfusionRemoveBatchCommand}" />
-                </WrapPanel>
+              <!-- Empty State Clickable Add Prompt (Exact Android Copy) -->
+              <StackPanel IsVisible="{Binding !HasCurrentConfusionItem}"
+                          HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
+                <Button Classes="glass-btn" Width="54" Height="54" CornerRadius="14"
+                        HorizontalAlignment="Center" Background="{DynamicResource PrimaryContainerBrush}"
+                        Command="{Binding ConfusionAddImagesCommand}" ToolTip.Tip="添加图片">
+                  <PathIcon Data="M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z" Width="26" Height="26"
+                            Foreground="{DynamicResource AccentBrush}" />
+                </Button>
+                <TextBlock Text="轻点击添加图片 (允许多选)" FontSize="13" FontWeight="SemiBold"
+                           Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" />
+                <TextBlock Text="提供 空间/方块/行像素重排 及兼容PE级重编" FontSize="11.5"
+                           Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
               </StackPanel>
-            </Border>
+            </Grid>
+          </Border>
+
+          <!-- Horizontal Scrollable Bottom Thumbnail Strip + Add Button -->
+          <Border Grid.Row="6" Background="{DynamicResource GlassControlBrush}" CornerRadius="12" Padding="6,4">
+            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" IsScrollInertiaEnabled="True">
+              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <ItemsControl ItemsSource="{Binding ConfusionQueue}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="6" /></ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:ConfusionQueueItem">
+                      <Button Padding="0" Width="48" Height="48" CornerRadius="8" Background="Transparent" BorderThickness="0"
+                              Command="{Binding $parent[UserControl].((vm:AdvancedToolsViewModel)DataContext).ConfusionSelectItemCommand}"
+                              CommandParameter="{Binding}" ToolTip.Tip="{Binding FileName}">
+                        <Border Width="48" Height="48" CornerRadius="8" ClipToBounds="True"
+                                BorderThickness="2" BorderBrush="{DynamicResource GlassSubtleBorderBrush}"
+                                Classes.active="{Binding IsCurrent}">
+                          <Border.Styles>
+                            <Style Selector="Border.active">
+                              <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                            </Style>
+                          </Border.Styles>
+                          <Grid>
+                            <Image Source="{Binding ThumbnailBitmap}" Stretch="UniformToFill" />
+                            <Border IsVisible="{Binding IsModified}" Width="8" Height="8" CornerRadius="4"
+                                    Background="#10B981" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="3" />
+                          </Grid>
+                        </Border>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <Button Classes="glass-btn" Width="46" Height="46" CornerRadius="8" Padding="0"
+                        Background="{DynamicResource PrimaryContainerBrush}"
+                        Command="{Binding ConfusionAddImagesCommand}" ToolTip.Tip="继续添加图片">
+                  <PathIcon Data="M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z" Width="20" Height="20"
+                            Foreground="{DynamicResource AccentBrush}" />
+                </Button>
+              </StackPanel>
+            </ScrollViewer>
+          </Border>
+
+          <!-- Exact Android 2-Row Compact Action Dock (10 Buttons) -->
+          <StackPanel Grid.Row="8" Spacing="6">
+            <!-- Row 1: 4 Equal Primary/Red Action Buttons -->
+            <Grid ColumnDefinitions="*,6,*,6,1.1*,6,1.1*">
+              <Button Grid.Column="0" Classes="primary" Content="当前混淆" Height="38" HorizontalAlignment="Stretch"
+                      HorizontalContentAlignment="Center" FontSize="12.5" FontWeight="Bold"
+                      Command="{Binding ConfusionEncryptCurrentCommand}" />
+              <Button Grid.Column="2" Classes="danger" Content="当前解密" Height="38" HorizontalAlignment="Stretch"
+                      HorizontalContentAlignment="Center" FontSize="12.5" FontWeight="Bold"
+                      Command="{Binding ConfusionDecryptCurrentCommand}" />
+              <Button Grid.Column="4" Classes="primary" Content="批量混淆" Height="38" HorizontalAlignment="Stretch"
+                      HorizontalContentAlignment="Center" FontSize="12.5" FontWeight="Bold" Opacity="0.88"
+                      Command="{Binding ConfusionEncryptBatchCommand}" />
+              <Button Grid.Column="6" Classes="danger" Content="批量解密" Height="38" HorizontalAlignment="Stretch"
+                      HorizontalContentAlignment="Center" FontSize="12.5" FontWeight="Bold" Background="#DC2626"
+                      Command="{Binding ConfusionDecryptBatchCommand}" />
+            </Grid>
+
+            <!-- Row 2: 6 Equal Secondary Utility Buttons -->
+            <Grid ColumnDefinitions="*,5,1.1*,5,*,5,1.1*,5,*,5,*">
+              <Button Grid.Column="0" Classes="glass-btn" Content="存本图" Height="34" HorizontalAlignment="Stretch"
+                      HorizontalContentAlignment="Center" FontSize="11.5" FontWeight="Bold"
+                      Command="{Binding ConfusionSaveCurrentCommand}" />
+              <Button Grid.Column="2" Classes="glass-btn" Content="批量保存" Height="34" HorizontalAlignment="Stretch"
+                      HorizontalContentAlignment="Center" FontSize="11.5" FontWeight="Bold"
+                      Command="{Binding ConfusionSaveBatchCommand}" />
+              <Button Grid.Column="4" Classes="glass-btn" Content="还原原图" Height="34" HorizontalAlignment="Stretch"
+                      HorizontalContentAlignment="Center" FontSize="11.5" FontWeight="Bold"
+                      Command="{Binding ConfusionRestoreCurrentCommand}" />
+              <Button Grid.Column="6" Classes="glass-btn" Content="批量还原" Height="34" HorizontalAlignment="Stretch"
+                      HorizontalContentAlignment="Center" FontSize="11.5" FontWeight="Bold"
+                      Command="{Binding ConfusionRestoreBatchCommand}" />
+              <Button Grid.Column="8" Classes="glass-btn" Content="移除本图" Height="34" HorizontalAlignment="Stretch"
+                      HorizontalContentAlignment="Center" FontSize="11.5" FontWeight="Bold"
+                      Background="#24EF4444" Foreground="{DynamicResource DangerBrush}"
+                      Command="{Binding ConfusionRemoveCurrentCommand}" />
+              <Button Grid.Column="10" Classes="glass-btn" Content="批量移除" Height="34" HorizontalAlignment="Stretch"
+                      HorizontalContentAlignment="Center" FontSize="11.5" FontWeight="Bold"
+                      Background="#24EF4444" Foreground="{DynamicResource DangerBrush}"
+                      Command="{Binding ConfusionRemoveBatchCommand}" />
+            </Grid>
           </StackPanel>
-        </ScrollViewer>
-      </Grid>
+        </Grid>
+      </Border>
 
       <!-- ==================== 6. EXIF EDITOR ==================== -->
       <Grid ColumnDefinitions="260,12,*" IsVisible="{Binding IsExifEditorActive}">
@@ -824,7 +912,7 @@
 
         <!-- Live Preview List -->
         <Border Grid.Row="2" Classes="glass-card" Padding="12">
-          <ScrollViewer>
+          <ScrollViewer IsScrollInertiaEnabled="True">
             <ItemsControl ItemsSource="{Binding RenamePreview}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="vm:RenamePreviewRow">
@@ -862,7 +950,7 @@
         </Border>
 
         <Border Grid.Row="2" Classes="glass-card" Padding="12">
-          <ScrollViewer>
+          <ScrollViewer IsScrollInertiaEnabled="True">
             <ItemsControl ItemsSource="{Binding MagicRows}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="vm:MagicFixRow">

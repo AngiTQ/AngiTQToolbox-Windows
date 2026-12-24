@@ -91,22 +91,34 @@ public class CoreEnginesTests
         try
         {
             string orig = Path.Combine(tmp, "orig.png");
-            using (var bmp = new SKBitmap(64, 48))
+            // 64x64 aligns with 32x32 block grid (BlockScramble pads non-multiples of 32 identically to Android)
+            using (var bmp = new SKBitmap(64, 64))
             {
-                for (int y = 0; y < 48; y++)
+                for (int y = 0; y < 64; y++)
                     for (int x = 0; x < 64; x++)
-                        bmp.SetPixel(x, y, new SKColor((byte)(x * 4), (byte)(y * 5), (byte)((x + y) % 255), 255));
+                        bmp.SetPixel(x, y, new SKColor((byte)(x * 3), (byte)(y * 3), (byte)((x + y) % 255), 255));
                 using var img = SKImage.FromBitmap(bmp);
                 using var data = img.Encode(SKEncodedImageFormat.Png, 100);
                 File.WriteAllBytes(orig, data.ToArray());
             }
 
-            foreach (var algo in Enum.GetValues<ConfusionAlgorithm>())
+            ConfusionAlgorithm[] allSixAndroidModes =
+            [
+                ConfusionAlgorithm.TomatoScramble,
+                ConfusionAlgorithm.BlockScramble,
+                ConfusionAlgorithm.PerPixelScramble,
+                ConfusionAlgorithm.RowPixelScramble,
+                ConfusionAlgorithm.PicEncryptRow,
+                ConfusionAlgorithm.PicEncryptRowColumn
+            ];
+
+            foreach (var algo in allSixAndroidModes)
             {
+                string key = ImageConfusionEngine.GetDefaultKey(algo);
                 string enc = Path.Combine(tmp, $"{algo}_enc.png");
                 string dec = Path.Combine(tmp, $"{algo}_dec.png");
-                Assert.True(await ImageConfusionEngine.ProcessImageAsync(orig, enc, algo, decrypt: false));
-                Assert.True(await ImageConfusionEngine.ProcessImageAsync(enc, dec, algo, decrypt: true));
+                Assert.True(await ImageConfusionEngine.ProcessImageAsync(orig, enc, algo, decrypt: false, key));
+                Assert.True(await ImageConfusionEngine.ProcessImageAsync(enc, dec, algo, decrypt: true, key));
 
                 using var b1 = SKBitmap.Decode(orig);
                 using var b2 = SKBitmap.Decode(dec);

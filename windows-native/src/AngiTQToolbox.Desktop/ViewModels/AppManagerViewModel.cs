@@ -96,6 +96,8 @@ public sealed class AppManagerViewModel : ViewModelBase
     public AppManagerViewModel(MainWindowViewModel host)
     {
         _host = host;
+        _scopeFilterIndex = Math.Clamp(AppSettingsStore.Current.AppManagerScopeFilter, 0, 3);
+        _sortModeIndex = Math.Clamp(AppSettingsStore.Current.AppManagerSortMode, 0, 2);
 
         SetSubTabCommand = new RelayCommand(p => { if (int.TryParse(p?.ToString(), out int i)) SubTabIndex = i; });
         RefreshAppsCommand = new RelayCommand(async () => await ScanAppsAsync());
@@ -194,6 +196,7 @@ public sealed class AppManagerViewModel : ViewModelBase
         {
             if (SetProperty(ref _scopeFilterIndex, value))
             {
+                AppSettingsStore.Update(st => st.AppManagerScopeFilter = value);
                 RaisePropertyChanged(nameof(IsScopeAll));
                 RaisePropertyChanged(nameof(IsScope64));
                 RaisePropertyChanged(nameof(IsScope32));
@@ -214,6 +217,7 @@ public sealed class AppManagerViewModel : ViewModelBase
         {
             if (SetProperty(ref _sortModeIndex, value))
             {
+                AppSettingsStore.Update(st => st.AppManagerSortMode = value);
                 RaisePropertyChanged(nameof(IsSortName));
                 RaisePropertyChanged(nameof(IsSortSize));
                 RaisePropertyChanged(nameof(IsSortDate));

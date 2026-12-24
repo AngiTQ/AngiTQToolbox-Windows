@@ -7,21 +7,63 @@ namespace AngiTQToolbox.Core.Tools;
 
 public sealed class AppSettingsData
 {
+    // Appearance & Window
     public int ThemeMode { get; set; } // 0 = System, 1 = Light, 2 = Dark
     public bool LastSystemDark { get; set; }
-    public bool IsGridView { get; set; }
-    public bool ShowHidden { get; set; }
     public int WindowWidth { get; set; } = 1220;
     public int WindowHeight { get; set; } = 780;
     public bool WindowMaximized { get; set; }
-    public string CustomFfmpegPath { get; set; } = string.Empty;
+    public int LastActiveTab { get; set; }
+
+    // File Manager & Picker Preferences
+    public bool IsGridView { get; set; }
+    public bool ShowHidden { get; set; }
+    public int SortModeIndex { get; set; }
+    public bool SortAscending { get; set; } = true;
+    public string LastVisitedDirectory { get; set; } = string.Empty;
+    public string PickerLastDirectory { get; set; } = string.Empty;
+    public List<string> Favorites { get; set; } = [];
+
+    // Compression & Passwords
+    public string DefaultCompressFormat { get; set; } = "zip";
+    public int DefaultCompressLevel { get; set; } = 5;
     public bool RememberCompressPassword { get; set; }
     public string SavedCompressPasswordEnc { get; set; } = string.Empty;
     public bool RememberDecompressPassword { get; set; }
     public string SavedDecompressPasswordEnc { get; set; } = string.Empty;
     public List<string> CommonPasswordsEnc { get; set; } = [];
-    public List<string> Favorites { get; set; } = [];
-    public string LastVisitedDirectory { get; set; } = string.Empty;
+
+    // FFmpeg & Advanced Tools Preferences
+    public string CustomFfmpegPath { get; set; } = string.Empty;
+    public string BatchCompressFormat { get; set; } = "zip";
+    public bool BatchMergeSingle { get; set; } = true;
+    public string BatchOutputDir { get; set; } = string.Empty;
+
+    public string MediaOutputDir { get; set; } = string.Empty;
+    public int MediaModeIndex { get; set; }
+    public string MediaVideoFormat { get; set; } = "mp4";
+    public string MediaVideoCodec { get; set; } = "libx264";
+    public int MediaCrf { get; set; } = 23;
+    public int MediaMaxHeight { get; set; }
+    public string MediaAudioFormat { get; set; } = "mp3";
+    public string MediaAudioBitrate { get; set; } = "192k";
+    public bool MediaLosslessTrim { get; set; } = true;
+    public int MediaGifFps { get; set; } = 12;
+    public int MediaGifWidth { get; set; } = 480;
+
+    public string BiliCacheRoot { get; set; } = string.Empty;
+    public string BiliOutputDir { get; set; } = string.Empty;
+    public bool BiliDeleteSource { get; set; }
+
+    public int ConfusionModeIndex { get; set; }
+    public string ConfusionKey { get; set; } = "1.0";
+
+    // App Manager Preferences
+    public int AppManagerScopeFilter { get; set; }
+    public int AppManagerSortMode { get; set; }
+
+    // Touch Ergonomics
+    public bool TouchFriendlyMode { get; set; } = true;
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true)]
@@ -64,6 +106,7 @@ public static class AppSettingsStore
                     }
                 }
                 catch { }
+
                 _cache ??= new AppSettingsData();
                 return _cache;
             }
@@ -79,9 +122,19 @@ public static class AppSettingsStore
             try
             {
                 string json = JsonSerializer.Serialize(data, AppSettingsJsonContext.Default.AppSettingsData);
-                File.WriteAllText(ConfigFilePath, json, Encoding.UTF8);
+                string tmp = ConfigFilePath + ".tmp";
+                File.WriteAllText(tmp, json, Encoding.UTF8);
+                File.Move(tmp, ConfigFilePath, overwrite: true);
             }
-            catch { }
+            catch
+            {
+                try
+                {
+                    string json = JsonSerializer.Serialize(data, AppSettingsJsonContext.Default.AppSettingsData);
+                    File.WriteAllText(ConfigFilePath, json, Encoding.UTF8);
+                }
+                catch { }
+            }
         }
     }
 
@@ -143,7 +196,7 @@ public static class AppSettingsStore
         var list = GetCommonPasswords();
         list.Remove(trimmed);
         list.Insert(0, trimmed);
-        var limited = list.Take(20).ToList();
+        var limited = list.Take(50).ToList();
         Update(d => d.CommonPasswordsEnc = limited.Select(EncryptPassword).ToList());
         return limited;
     }
@@ -154,5 +207,11 @@ public static class AppSettingsStore
         list.Remove(password);
         Update(d => d.CommonPasswordsEnc = list.Select(EncryptPassword).ToList());
         return list;
+    }
+
+    public static List<string> ClearAllCommonPasswords()
+    {
+        Update(d => d.CommonPasswordsEnc = []);
+        return [];
     }
 }

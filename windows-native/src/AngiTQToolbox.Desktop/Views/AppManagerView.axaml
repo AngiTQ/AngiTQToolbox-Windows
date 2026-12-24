@@ -64,7 +64,7 @@
 
       <!-- Software List -->
       <Border Grid.Row="2" Classes="glass-card" Padding="10">
-        <ListBox ItemsSource="{Binding InstalledApps}" Background="Transparent" BorderThickness="0">
+        <ListBox ItemsSource="{Binding InstalledApps}" ScrollViewer.IsScrollInertiaEnabled="True" Background="Transparent" BorderThickness="0">
           <ListBox.Styles>
             <Style Selector="ListBoxItem">
               <Setter Property="Padding" Value="0" />
@@ -127,7 +127,7 @@
     </Grid>
 
     <!-- ==================== TAB 1: APK / XAPK INSPECTOR & UNPACKER ==================== -->
-    <ScrollViewer Grid.Row="2" IsVisible="{Binding IsApkTab}">
+    <ScrollViewer Grid.Row="2" IsScrollInertiaEnabled="True" IsVisible="{Binding IsApkTab}">
       <StackPanel Spacing="12" MaxWidth="1040">
         <Border Classes="glass-card" Padding="16">
           <Grid ColumnDefinitions="*,8,Auto,8,Auto,8,Auto">

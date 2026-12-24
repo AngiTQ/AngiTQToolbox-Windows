@@ -26,27 +26,36 @@
               <ItemsControl ItemsSource="{Binding QuickPlaces}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="vm:QuickPlaceItem">
-                    <Button Classes="nav-item"
+                    <Button Classes="nav-item" Classes.active="{Binding IsActive}" MinHeight="38" Padding="8,5"
+                            ToolTip.Tip="{Binding Path}"
                             Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).NavigateToCommand}"
                             CommandParameter="{Binding Path}">
-                      <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-                        <PathIcon Data="{Binding IconGeometry}" Width="16" Height="16"
-                                  Foreground="{DynamicResource AccentBrush}" />
-                        <TextBlock Text="{Binding Name}" FontSize="13" VerticalAlignment="Center"
+                      <Grid ColumnDefinitions="4,8,26,9,*">
+                        <Border Grid.Column="0" Width="3.5" Height="18" CornerRadius="2"
+                                Background="{DynamicResource AccentBrush}"
+                                IsVisible="{Binding IsActive}" VerticalAlignment="Center" />
+                        <Border Grid.Column="2" Width="26" Height="26" CornerRadius="8"
+                                Background="{Binding IconBgBrush}">
+                          <PathIcon Data="{Binding IconGeometry}" Width="15" Height="15"
+                                    Foreground="{Binding IconBrush}" />
+                        </Border>
+                        <TextBlock Grid.Column="4" Text="{Binding Name}" FontSize="13" VerticalAlignment="Center"
                                    TextTrimming="CharacterEllipsis" />
-                      </StackPanel>
+                      </Grid>
                     </Button>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
 
               <!-- 最近访问 -->
-              <Button Classes="nav-item" Command="{Binding OpenRecentModalCommand}">
-                <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-                  <PathIcon Data="M13.5,8H12V13L16.28,15.54L17,14.33L13.5,12.25V8M13,3A9,9 0 0,0 4,12H1L4.96,16.03L9,12H6A7,7 0 0,1 13,5A7,7 0 0,1 20,12A7,7 0 0,1 13,19C11.07,19 9.32,18.21 8.06,16.94L6.64,18.36C8.27,20 10.5,21 13,21A9,9 0 0,0 22,12A9,9 0 0,0 13,3"
-                            Width="16" Height="16" Foreground="{DynamicResource SecondaryBrush}" />
-                  <TextBlock Text="最近访问" FontSize="13" VerticalAlignment="Center" />
-                </StackPanel>
+              <Button Classes="nav-item" MinHeight="38" Padding="8,5" Command="{Binding OpenRecentModalCommand}" ToolTip.Tip="查看最近访问的文件记录">
+                <Grid ColumnDefinitions="4,8,26,9,*">
+                  <Border Grid.Column="2" Width="26" Height="26" CornerRadius="8" Background="#2214B8A6">
+                    <PathIcon Data="M13.5,8H12V13L16.28,15.54L17,14.33L13.5,12.25V8M13,3A9,9 0 0,0 4,12H1L4.96,16.03L9,12H6A7,7 0 0,1 13,5A7,7 0 0,1 20,12A7,7 0 0,1 13,19C11.07,19 9.32,18.21 8.06,16.94L6.64,18.36C8.27,20 10.5,21 13,21A9,9 0 0,0 22,12A9,9 0 0,0 13,3"
+                              Width="15" Height="15" Foreground="#14B8A6" />
+                  </Border>
+                  <TextBlock Grid.Column="4" Text="最近访问" FontSize="13" VerticalAlignment="Center" />
+                </Grid>
               </Button>
             </StackPanel>
 
@@ -57,15 +66,20 @@
               <ItemsControl ItemsSource="{Binding Drives}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="vm:QuickPlaceItem">
-                    <Button Classes="nav-item"
+                    <Button Classes="nav-item" Classes.active="{Binding IsActive}" MinHeight="36" Padding="8,5"
+                            ToolTip.Tip="{Binding Path}"
                             Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).NavigateToCommand}"
                             CommandParameter="{Binding Path}">
-                      <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-                        <PathIcon Data="{Binding IconGeometry}" Width="15" Height="15"
-                                  Foreground="{DynamicResource AccentBrush}" />
-                        <TextBlock Text="{Binding Name}" FontSize="12" VerticalAlignment="Center"
+                      <Grid ColumnDefinitions="4,8,24,8,*">
+                        <Border Grid.Column="0" Width="3.5" Height="16" CornerRadius="2"
+                                Background="{DynamicResource AccentBrush}"
+                                IsVisible="{Binding IsActive}" VerticalAlignment="Center" />
+                        <Border Grid.Column="2" Width="24" Height="24" CornerRadius="7" Background="{Binding IconBgBrush}">
+                          <PathIcon Data="{Binding IconGeometry}" Width="14" Height="14" Foreground="{Binding IconBrush}" />
+                        </Border>
+                        <TextBlock Grid.Column="4" Text="{Binding Name}" FontSize="12" VerticalAlignment="Center"
                                    TextTrimming="CharacterEllipsis" />
-                      </StackPanel>
+                      </Grid>
                     </Button>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
@@ -79,15 +93,20 @@
               <ItemsControl ItemsSource="{Binding Favorites}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="vm:QuickPlaceItem">
-                    <Button Classes="nav-item"
+                    <Button Classes="nav-item" Classes.active="{Binding IsActive}" MinHeight="36" Padding="8,5"
+                            ToolTip.Tip="{Binding Path}"
                             Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).NavigateToCommand}"
                             CommandParameter="{Binding Path}">
-                      <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-                        <PathIcon Data="{Binding IconGeometry}" Width="15" Height="15"
-                                  Foreground="{DynamicResource WarningBrush}" />
-                        <TextBlock Text="{Binding Name}" FontSize="12" VerticalAlignment="Center"
+                      <Grid ColumnDefinitions="4,8,24,8,*">
+                        <Border Grid.Column="0" Width="3.5" Height="16" CornerRadius="2"
+                                Background="{DynamicResource WarningBrush}"
+                                IsVisible="{Binding IsActive}" VerticalAlignment="Center" />
+                        <Border Grid.Column="2" Width="24" Height="24" CornerRadius="7" Background="{Binding IconBgBrush}">
+                          <PathIcon Data="{Binding IconGeometry}" Width="14" Height="14" Foreground="{Binding IconBrush}" />
+                        </Border>
+                        <TextBlock Grid.Column="4" Text="{Binding Name}" FontSize="12" VerticalAlignment="Center"
                                    TextTrimming="CharacterEllipsis" />
-                      </StackPanel>
+                      </Grid>
                     </Button>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
@@ -278,8 +297,9 @@
               </Grid.ContextMenu>
 
               <!-- ==================== EXACT v2.0.11 LIST VIEW (2-Line Rich Cards + Checkbox + MoreVert) ==================== -->
-              <ScrollViewer IsVisible="{Binding IsListView}" x:Name="ListScrollViewer" VerticalScrollBarVisibility="Auto">
-                <ItemsControl x:Name="ListItemsControl" ItemsSource="{Binding VisibleEntries}" Margin="10,8,10,78">
+              <ScrollViewer IsVisible="{Binding IsListView}" x:Name="ListScrollViewer" VerticalScrollBarVisibility="Auto" IsScrollInertiaEnabled="True">
+                <Grid ColumnDefinitions="3*,*">
+                <ItemsControl Grid.Column="0" x:Name="ListItemsControl" ItemsSource="{Binding VisibleEntries}" Margin="10,8,6,78">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:FileEntryItem">
                       <Border x:Name="ItemContainer" CornerRadius="12" Padding="6,6,10,6" Margin="0,2"
@@ -287,12 +307,19 @@
                               Background="{DynamicResource GlassControlBrush}"
                               BorderBrush="Transparent"
                               Classes.selected="{Binding IsSelected}"
+                              Classes.recent="{Binding IsRecentViewed}"
                               Tag="{Binding}"
                               PointerPressed="OnFileItemPointerPressed"
+                              PointerReleased="OnFileItemPointerReleased"
                               DoubleTapped="OnFileItemDoubleTapped">
                         <Border.Styles>
                           <Style Selector="Border:pointerover">
                             <Setter Property="Background" Value="{DynamicResource GlassControlHoverBrush}" />
+                          </Style>
+                          <Style Selector="Border.recent">
+                            <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                            <Setter Property="BorderThickness" Value="1.5" />
                           </Style>
                           <Style Selector="Border.selected">
                             <Setter Property="Background" Value="{DynamicResource SelectedRowBrush}" />
@@ -365,7 +392,7 @@
                               </TextBlock>
                               <Border IsVisible="{Binding IsRecentViewed}" CornerRadius="6" Padding="6,1"
                                       Background="{DynamicResource PrimaryContainerBrush}" VerticalAlignment="Center">
-                                <TextBlock Text="刚查看" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" />
+                                <TextBlock Text="{Binding RecentBadgeText}" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" />
                               </Border>
                             </StackPanel>
 
@@ -391,11 +418,13 @@
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
+                </Grid>
               </ScrollViewer>
 
               <!-- ==================== EXACT v2.0.11 GRID VIEW (Checkbox + 刚查看 Badge + 56px Icon) ==================== -->
-              <ScrollViewer IsVisible="{Binding IsGridView}" x:Name="GridScrollViewer" VerticalScrollBarVisibility="Auto">
-                <ItemsControl x:Name="GridItemsControl" ItemsSource="{Binding VisibleEntries}" Margin="12,10,12,78">
+              <ScrollViewer IsVisible="{Binding IsGridView}" x:Name="GridScrollViewer" VerticalScrollBarVisibility="Auto" IsScrollInertiaEnabled="True">
+                <Grid ColumnDefinitions="3*,*">
+                <ItemsControl Grid.Column="0" x:Name="GridItemsControl" ItemsSource="{Binding VisibleEntries}" Margin="12,10,6,78">
                   <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate>
                   </ItemsControl.ItemsPanel>
@@ -406,12 +435,19 @@
                               Background="{DynamicResource GlassControlBrush}"
                               BorderBrush="{DynamicResource GlassSubtleBorderBrush}"
                               Classes.selected="{Binding IsSelected}"
+                              Classes.recent="{Binding IsRecentViewed}"
                               Tag="{Binding}"
                               PointerPressed="OnFileItemPointerPressed"
+                              PointerReleased="OnFileItemPointerReleased"
                               DoubleTapped="OnFileItemDoubleTapped">
                         <Border.Styles>
                           <Style Selector="Border:pointerover">
                             <Setter Property="Background" Value="{DynamicResource GlassControlHoverBrush}" />
+                          </Style>
+                          <Style Selector="Border.recent">
+                            <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                            <Setter Property="BorderThickness" Value="1.5" />
                           </Style>
                           <Style Selector="Border.selected">
                             <Setter Property="Background" Value="{DynamicResource SelectedRowBrush}" />
@@ -469,6 +505,7 @@
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
+                </Grid>
               </ScrollViewer>
 
               <!-- Empty State -->

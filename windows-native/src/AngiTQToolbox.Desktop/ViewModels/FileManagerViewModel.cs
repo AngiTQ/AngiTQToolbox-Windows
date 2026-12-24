@@ -16,26 +16,75 @@ using AngiTQToolbox.Core.Tools;
 
 namespace AngiTQToolbox.Desktop.ViewModels;
 
-public sealed class QuickPlaceItem
+public sealed class QuickPlaceItem : ViewModelBase
 {
+    private static readonly Dictionary<string, Geometry> GeoCache = new(StringComparer.OrdinalIgnoreCase);
+    private bool _isActive;
+
     public string Name { get; init; } = string.Empty;
     public string Path { get; init; } = string.Empty;
     public string IconKey { get; init; } = "folder";
 
-    public Geometry IconGeometry => Geometry.Parse(IconKey switch
+    public bool IsActive
     {
-        "desktop" => "M21,14H3V4H21M21,2H3C1.89,2 1,2.89 1,4V16A2,2 0 0,0 3,18H10L8,21V22H16V21L14,18H21A2,2 0 0,0 23,16V4C23,2.89 22.1,2 21,2Z",
-        "download" => "M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z",
-        "document" => "M14,2H6A2,2 0 0,0 4,4V20A2,2 0 0,0 6,22H18A2,2 0 0,0 20,20V8L14,2M18,20H6V4H13V9H18V20M8,12H16V14H8V12M8,16H13V18H8V16Z",
-        "image" => "M21,19V5C21,3.89 20.1,3 19,3H5A2,2 0 0,0 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19M8.5,13.5L11,16.5L14.5,12L19,18H5L8.5,13.5Z",
-        "video" => "M18,4L20,8H17L15,4H13L15,8H12L10,4H8L10,8H7L5,4H4A2,2 0 0,0 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V4H18Z",
-        "music" => "M12,3V13.55C11.41,13.21 10.73,13 10,13A4,4 0 0,0 6,17A4,4 0 0,0 10,21A4,4 0 0,0 14,17V7H18V3H12Z",
-        "home" => "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
-        "drive" => "M2,20H22V16H2V20M4,17H6V19H4V17M2,4V8H22V4H2M6,7H4V5H6V7M2,14H22V10H2V14M4,11H6V13H4V11Z",
-        "star" => "M12,17.27L18.18,21L16.54,13.97L22,9.24L14.81,8.62L12,2L9.19,8.62L2,9.24L7.45,13.97L5.82,21L12,17.27Z",
-        "history" => "M13.5,8H12V13L16.28,15.54L17,14.33L13.5,12.25V8M13,3A9,9 0 0,0 4,12H1L4.96,16.03L9,12H6A7,7 0 0,1 13,5A7,7 0 0,1 20,12A7,7 0 0,1 13,19C11.07,19 9.32,18.21 8.06,16.94L6.64,18.36C8.27,20 10.5,21 13,21A9,9 0 0,0 22,12A9,9 0 0,0 13,3",
-        _ => "M10,4H4C2.89,4 2,4.89 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8C22,6.89 21.1,6 20,6H12L10,4Z"
-    });
+        get => _isActive;
+        set => SetProperty(ref _isActive, value);
+    }
+
+    public Geometry IconGeometry
+    {
+        get
+        {
+            if (GeoCache.TryGetValue(IconKey, out var cached)) return cached;
+            string data = IconKey switch
+            {
+                "desktop" => "M21,14H3V4H21M21,2H3C1.89,2 1,2.89 1,4V16A2,2 0 0,0 3,18H10L8,21V22H16V21L14,18H21A2,2 0 0,0 23,16V4C23,2.89 22.1,2 21,2Z",
+                "download" => "M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z",
+                "document" => "M14,2H6A2,2 0 0,0 4,4V20A2,2 0 0,0 6,22H18A2,2 0 0,0 20,20V8L14,2M18,20H6V4H13V9H18V20M8,12H16V14H8V12M8,16H13V18H8V16Z",
+                "image" => "M21,19V5C21,3.89 20.1,3 19,3H5A2,2 0 0,0 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19M8.5,13.5L11,16.5L14.5,12L19,18H5L8.5,13.5Z",
+                "video" => "M18,4L20,8H17L15,4H13L15,8H12L10,4H8L10,8H7L5,4H4A2,2 0 0,0 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V4H18Z",
+                "music" => "M12,3V13.55C11.41,13.21 10.73,13 10,13A4,4 0 0,0 6,17A4,4 0 0,0 10,21A4,4 0 0,0 14,17V7H18V3H12Z",
+                "home" => "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
+                "drive" => "M2,20H22V16H2V20M4,17H6V19H4V17M2,4V8H22V4H2M6,7H4V5H6V7M2,14H22V10H2V14M4,11H6V13H4V11Z",
+                "star" => "M12,17.27L18.18,21L16.54,13.97L22,9.24L14.81,8.62L12,2L9.19,8.62L2,9.24L7.45,13.97L5.82,21L12,17.27Z",
+                "history" => "M13.5,8H12V13L16.28,15.54L17,14.33L13.5,12.25V8M13,3A9,9 0 0,0 4,12H1L4.96,16.03L9,12H6A7,7 0 0,1 13,5A7,7 0 0,1 20,12A7,7 0 0,1 13,19C11.07,19 9.32,18.21 8.06,16.94L6.64,18.36C8.27,20 10.5,21 13,21A9,9 0 0,0 22,12A9,9 0 0,0 13,3",
+                _ => "M10,4H4C2.89,4 2,4.89 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8C22,6.89 21.1,6 20,6H12L10,4Z"
+            };
+            var geo = Geometry.Parse(data);
+            GeoCache[IconKey] = geo;
+            return geo;
+        }
+    }
+
+    public IBrush IconBrush => new SolidColorBrush(Color.Parse(IconKey switch
+    {
+        "desktop" => "#4F46E5",
+        "download" => "#10B981",
+        "document" => "#2563EB",
+        "image" => "#EC4899",
+        "video" => "#F59E0B",
+        "music" => "#8B5CF6",
+        "home" => "#06B6D4",
+        "drive" => "#0EA5E9",
+        "star" => "#F59E0B",
+        "history" => "#14B8A6",
+        _ => "#4F46E5"
+    }));
+
+    public IBrush IconBgBrush => new SolidColorBrush(Color.Parse(IconKey switch
+    {
+        "desktop" => "#224F46E5",
+        "download" => "#2210B981",
+        "document" => "#222563EB",
+        "image" => "#22EC4899",
+        "video" => "#22F59E0B",
+        "music" => "#228B5CF6",
+        "home" => "#2206B6D4",
+        "drive" => "#220EA5E9",
+        "star" => "#22F59E0B",
+        "history" => "#2214B8A6",
+        _ => "#224F46E5"
+    }));
 }
 
 public sealed class BreadcrumbItem
@@ -74,6 +123,8 @@ public sealed class FileEntryItem : ViewModelBase
         get => _isSelected;
         set => SetProperty(ref _isSelected, value);
     }
+
+    public string RecentBadgeText => IsDirectory ? "刚退出" : "刚查看";
 
     public bool IsRecentViewed
     {
@@ -115,6 +166,7 @@ public sealed class FileManagerViewModel : ViewModelBase
     private int _selectedArchiveCount;
     private string? _lastAnchorPath;
     private string? _recentViewedPath;
+    private string? _pendingScrollPath;
     private List<FileEntryItem> _allEntries = [];
     private CancellationTokenSource? _thumbCts;
 
@@ -186,6 +238,7 @@ public sealed class FileManagerViewModel : ViewModelBase
 
     // 6. Searchable Archive Preview modal
     private bool _isPreviewModalOpen;
+    private string? _previewArchivePath;
     private string _previewArchiveTitle = string.Empty;
     private string _previewStatus = string.Empty;
     private string _previewFilter = string.Empty;
@@ -232,6 +285,9 @@ public sealed class FileManagerViewModel : ViewModelBase
     {
         _host = host;
         _showHidden = AppSettingsStore.Current.ShowHidden;
+        _isGridView = AppSettingsStore.Current.IsGridView;
+        _sortModeIndex = Math.Clamp(AppSettingsStore.Current.SortModeIndex, 0, SortModes.Length - 1);
+        _sortAscending = AppSettingsStore.Current.SortAscending;
 
         QuickPlaces = new ObservableCollection<QuickPlaceItem>();
         Drives = new ObservableCollection<QuickPlaceItem>();
@@ -333,7 +389,12 @@ public sealed class FileManagerViewModel : ViewModelBase
         CancelConflictCommand = new RelayCommand(() => ResolveConflict(null));
 
         PreviewSelectedArchiveCommand = new AsyncRelayCommand(PreviewSelectedArchiveAsync);
-        ClosePreviewModalCommand = new RelayCommand(() => IsPreviewModalOpen = false);
+        ClosePreviewModalCommand = new RelayCommand(() =>
+        {
+            string? viewed = _previewArchivePath;
+            IsPreviewModalOpen = false;
+            if (!string.IsNullOrEmpty(viewed)) MarkRecentlyViewedAndScroll(viewed);
+        });
 
         ScanBinaryCorrectionsCommand = new AsyncRelayCommand(ScanBinaryCorrectionsAsync);
         ExecuteBinaryCorrectionsCommand = new AsyncRelayCommand(ExecuteBinaryCorrectionsAsync);
@@ -538,6 +599,7 @@ public sealed class FileManagerViewModel : ViewModelBase
         {
             if (SetProperty(ref _sortModeIndex, value))
             {
+                AppSettingsStore.Update(st => st.SortModeIndex = value);
                 RaisePropertyChanged(nameof(SortButtonLabel));
                 ApplyFilterAndSort();
             }
@@ -551,6 +613,7 @@ public sealed class FileManagerViewModel : ViewModelBase
         {
             if (SetProperty(ref _sortAscending, value))
             {
+                AppSettingsStore.Update(st => st.SortAscending = value);
                 RaisePropertyChanged(nameof(SortButtonLabel));
                 ApplyFilterAndSort();
             }
@@ -566,6 +629,7 @@ public sealed class FileManagerViewModel : ViewModelBase
         {
             if (SetProperty(ref _isGridView, value))
             {
+                AppSettingsStore.Update(st => st.IsGridView = value);
                 RaisePropertyChanged(nameof(IsListView));
                 RaisePropertyChanged(nameof(ViewToggleLabel));
             }
@@ -922,8 +986,8 @@ public sealed class FileManagerViewModel : ViewModelBase
     public void OpenItem(FileEntryItem item)
     {
         if (item.IsDirectory) { NavigateTo(item.FullPath, pushHistory: true); return; }
-        if (item.IsApk) { RecordRecent(item.FullPath); _host.AnalyzeApkInAppManager(item.FullPath); return; }
-        if (item.IsArchiveCandidate) { RecordRecent(item.FullPath); OpenExtractModal(item.FullPath); return; }
+        if (item.IsApk) { MarkRecentlyViewedAndScroll(item.FullPath); _host.AnalyzeApkInAppManager(item.FullPath); return; }
+        if (item.IsArchiveCandidate) { MarkRecentlyViewedAndScroll(item.FullPath); OpenExtractModal(item.FullPath); return; }
         if (item.IsImage) { OpenImageViewer(item.FullPath); return; }
         if (item.Extension is "txt" or "md" or "json" or "xml" or "ini" or "log" or "yml" or "yaml" or "cs" or "kt" or "cpp" or "h" or "py" or "js" or "ts" or "csv")
         {
@@ -1035,7 +1099,13 @@ public sealed class FileManagerViewModel : ViewModelBase
         if (IsRecentModalOpen) { IsRecentModalOpen = false; return true; }
         if (IsHexModalOpen) { CloseHexViewer(); return true; }
         if (IsPropsModalOpen) { ClosePropertiesModal(); return true; }
-        if (IsPreviewModalOpen) { IsPreviewModalOpen = false; return true; }
+        if (IsPreviewModalOpen)
+        {
+            string? viewed = _previewArchivePath;
+            IsPreviewModalOpen = false;
+            if (!string.IsNullOrEmpty(viewed)) MarkRecentlyViewedAndScroll(viewed);
+            return true;
+        }
         if (IsBatchExtractConfigOpen) { IsBatchExtractConfigOpen = false; return true; }
         if (IsBatchCompressModalOpen) { IsBatchCompressModalOpen = false; return true; }
         if (IsExtractModalOpen) { IsExtractModalOpen = false; return true; }
@@ -1053,15 +1123,26 @@ public sealed class FileManagerViewModel : ViewModelBase
             return;
         }
         string full = Path.GetFullPath(path);
-        if (pushHistory && !string.IsNullOrEmpty(_currentPath) && !_currentPath.Equals(full, StringComparison.OrdinalIgnoreCase))
+        string previousPath = _currentPath;
+        if (pushHistory && !string.IsNullOrEmpty(previousPath) && !previousPath.Equals(full, StringComparison.OrdinalIgnoreCase))
         {
-            _backHistory.Push(_currentPath);
+            _backHistory.Push(previousPath);
             RaisePropertyChanged(nameof(CanNavigateBack));
         }
+
+        // If we are exiting a subfolder back into an ancestor directory, mark that exited folder so user immediately sees where they came from!
+        string? exitedChild = GetDirectChildUnderParent(full, previousPath);
+        if (!string.IsNullOrEmpty(exitedChild))
+        {
+            _recentViewedPath = exitedChild;
+            _pendingScrollPath = exitedChild;
+        }
+
         CurrentPath = full;
         PathInput = full;
         IsEditingPath = false;
         AppSettingsStore.Update(s => s.LastVisitedDirectory = full);
+        UpdateActiveSidebarItems(full);
         RebuildBreadcrumbs(full);
         LoadDirectoryAsync(full);
     }
@@ -1078,6 +1159,59 @@ public sealed class FileManagerViewModel : ViewModelBase
     {
         var parent = Directory.GetParent(CurrentPath);
         if (parent != null) NavigateTo(parent.FullName, pushHistory: true);
+    }
+
+    private static string? GetDirectChildUnderParent(string parentDir, string? childOrDescendant)
+    {
+        if (string.IsNullOrWhiteSpace(parentDir) || string.IsNullOrWhiteSpace(childOrDescendant)) return null;
+        string normParent = Path.GetFullPath(parentDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string normChild = Path.GetFullPath(childOrDescendant).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (normParent.Equals(normChild, StringComparison.OrdinalIgnoreCase)) return null;
+
+        string parentPrefix = normParent.EndsWith(":") ? normParent + Path.DirectorySeparatorChar : normParent + Path.DirectorySeparatorChar;
+        if (!normChild.StartsWith(parentPrefix, StringComparison.OrdinalIgnoreCase)) return null;
+
+        string rest = normChild[parentPrefix.Length..];
+        int sepIdx = rest.IndexOfAny([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]);
+        string firstSegment = sepIdx >= 0 ? rest[..sepIdx] : rest;
+        if (string.IsNullOrEmpty(firstSegment)) return null;
+        return Path.Combine(parentDir, firstSegment);
+    }
+
+    private void UpdateActiveSidebarItems(string fullPath)
+    {
+        string norm = fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+        // QuickPlaces: highlight exact match or longest matching prefix (so Downloads beats UserProfile!)
+        QuickPlaceItem? bestQuick = null;
+        int bestLen = -1;
+        foreach (var q in QuickPlaces)
+        {
+            q.IsActive = false;
+            string qp = q.Path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            bool exact = norm.Equals(qp, StringComparison.OrdinalIgnoreCase);
+            bool under = norm.StartsWith(qp + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+            if ((exact || under) && qp.Length > bestLen)
+            {
+                bestLen = qp.Length;
+                bestQuick = q;
+            }
+        }
+        if (bestQuick != null) bestQuick.IsActive = true;
+
+        // Drives: highlight the drive currently being browsed
+        foreach (var d in Drives)
+        {
+            string dp = d.Path;
+            d.IsActive = fullPath.StartsWith(dp, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Favorites: highlight exact match
+        foreach (var f in Favorites)
+        {
+            string fp = f.Path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            f.IsActive = norm.Equals(fp, StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     private void RebuildBreadcrumbs(string fullPath)
@@ -1140,6 +1274,7 @@ public sealed class FileManagerViewModel : ViewModelBase
                 Favorites.Add(new QuickPlaceItem { Name = string.IsNullOrEmpty(name) ? fav : name, Path = fav, IconKey = "star" });
             }
         }
+        if (!string.IsNullOrEmpty(CurrentPath)) UpdateActiveSidebarItems(CurrentPath);
         RaisePropertyChanged(nameof(IsCurrentFavorite));
     }
 
@@ -1234,6 +1369,17 @@ public sealed class FileManagerViewModel : ViewModelBase
                 _allEntries = list;
                 ApplyFilterAndSort();
                 IsLoading = false;
+                if (!string.IsNullOrEmpty(_pendingScrollPath))
+                {
+                    string sp = _pendingScrollPath;
+                    _pendingScrollPath = null;
+                    var match = VisibleEntries.FirstOrDefault(e => e.FullPath.Equals(sp, StringComparison.OrdinalIgnoreCase));
+                    if (match != null)
+                    {
+                        match.IsRecentViewed = true;
+                        ScrollToItemRequested?.Invoke(match);
+                    }
+                }
                 StartAsyncThumbnailLoading(list, ct);
             });
         }, ct);
@@ -1820,6 +1966,7 @@ public sealed class FileManagerViewModel : ViewModelBase
         PreviewFilter = string.Empty;
         _allPreviewEntries = [];
         PreviewEntries.Clear();
+        _previewArchivePath = target;
         IsPreviewModalOpen = true;
 
         var (entries, err) = await ArchiveEngine.ListEntriesAsync(target, ExtractPassword);

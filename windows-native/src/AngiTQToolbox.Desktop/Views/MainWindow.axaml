@@ -125,18 +125,21 @@
             <Button Grid.Column="2" Classes="glass-btn" Content="关闭" Command="{Binding CloseSettingsCommand}" />
           </Grid>
 
-          <ScrollViewer Grid.Row="1">
-            <StackPanel Spacing="14">
+          <ScrollViewer Grid.Row="1" IsScrollInertiaEnabled="True" Padding="0,0,6,0">
+            <StackPanel Spacing="12">
               <!-- Theme -->
               <Border Background="{DynamicResource GlassControlBrush}" CornerRadius="14" Padding="14">
-                <StackPanel Spacing="8">
-                  <TextBlock Text="外观主题 (LiquidGlass)" FontWeight="SemiBold" FontSize="14" />
-                  <ComboBox SelectedIndex="{Binding ThemeModeIndex}" Width="260">
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Spacing="2" VerticalAlignment="Center">
+                    <TextBlock Text="外观主题 (LiquidGlass)" FontWeight="SemiBold" FontSize="14" />
+                    <TextBlock Text="所有外观、视图模式、排序与工具配置均自动持久化保存" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+                  </StackPanel>
+                  <ComboBox Grid.Column="1" SelectedIndex="{Binding ThemeModeIndex}" Width="220" VerticalAlignment="Center">
                     <ComboBoxItem Content="跟随 Windows 系统主题" />
                     <ComboBoxItem Content="浅色液态玻璃 (Light Indigo)" />
                     <ComboBoxItem Content="深邃暗夜玻璃 (OLED Dark)" />
                   </ComboBox>
-                </StackPanel>
+                </Grid>
               </Border>
 
               <!-- Native Engines -->
@@ -145,37 +148,88 @@
                   <TextBlock Text="原生内核状态" FontWeight="SemiBold" FontSize="14" />
                   <TextBlock Text="{Binding EngineSummary}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
                   <TextBlock Text="{Binding FfmpegSummary}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
-                  <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,0">
-                    <TextBox Grid.Column="0" Watermark="自定义 ffmpeg.exe 路径（留空自动探测）" Text="{Binding CustomFfmpegPath}" Margin="0,0,8,0" />
-                    <Button Grid.Column="1" Classes="glass-btn" Content="保存并检测" Command="{Binding SaveFfmpegPathCommand}" />
+                  <Grid ColumnDefinitions="*,Auto,Auto" Margin="0,4,0,0">
+                    <TextBox Grid.Column="0" Watermark="自定义 ffmpeg.exe 路径（留空自动探测）" Text="{Binding CustomFfmpegPath}" Margin="0,0,6,0" />
+                    <Button Grid.Column="1" Classes="glass-btn" Content="选择..." Margin="0,0,6,0" Command="{Binding PickFfmpegPathCommand}" />
+                    <Button Grid.Column="2" Classes="glass-btn" Content="保存并检测" Command="{Binding SaveFfmpegPathCommand}" />
                   </Grid>
                 </StackPanel>
               </Border>
 
-              <!-- AES Password Book -->
+              <!-- Compact AES Password Book (Flowing WrapPanel Pills + Capped ScrollViewer + Safe Clear-All) -->
               <Border Background="{DynamicResource GlassControlBrush}" CornerRadius="14" Padding="14">
                 <StackPanel Spacing="10">
-                  <TextBlock Text="常用解压密码本 (AES-128 加密存储)" FontWeight="SemiBold" FontSize="14" />
+                  <Grid ColumnDefinitions="*,Auto,Auto">
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                      <TextBlock Text="常用解压密码本 (AES-128 加密)" FontWeight="SemiBold" FontSize="14" />
+                      <Border Background="{DynamicResource PrimaryContainerBrush}" CornerRadius="8" Padding="7,2">
+                        <TextBlock Text="{Binding PasswordBookCountText}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" />
+                      </Border>
+                    </StackPanel>
+                    <Button Grid.Column="1" Classes="glass-btn" Content="取消" Padding="8,3" FontSize="11.5" Margin="0,0,6,0"
+                            IsVisible="{Binding IsClearAllPwdConfirming}" Command="{Binding CancelClearAllPasswordsCommand}" />
+                    <Button Grid.Column="2" Classes="glass-btn" Content="{Binding ClearAllPwdButtonText}" Padding="9,3" FontSize="11.5"
+                            Foreground="{DynamicResource DangerBrush}" IsVisible="{Binding HasCommonPasswords}"
+                            Command="{Binding RequestClearAllPasswordsCommand}" />
+                  </Grid>
+
                   <Grid ColumnDefinitions="*,Auto">
                     <TextBox Grid.Column="0" Watermark="添加新常用密码..." Text="{Binding NewCommonPassword}" Margin="0,0,8,0" />
                     <Button Grid.Column="1" Classes="primary" Content="添加" Command="{Binding AddCommonPasswordCommand}" />
                   </Grid>
-                  <ItemsControl ItemsSource="{Binding CommonPasswords}">
-                    <ItemsControl.ItemTemplate>
-                      <DataTemplate x:DataType="x:String">
-                        <Border Background="{DynamicResource GlassCardBrush}" CornerRadius="10" Padding="10,6" Margin="0,4,0,0">
-                          <Grid ColumnDefinitions="*,Auto">
-                            <TextBlock Grid.Column="0" Text="{Binding}" VerticalAlignment="Center" />
-                            <Button Grid.Column="1" Classes="glass-btn" Content="移除" Padding="8,3" FontSize="11.5"
-                                    Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).RemoveCommonPasswordCommand}"
-                                    CommandParameter="{Binding}" />
-                          </Grid>
-                        </Border>
-                      </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                  </ItemsControl>
+
+                  <!-- Compact flowing pill wrap inside capped-height ScrollViewer -->
+                  <Border Background="{DynamicResource GlassCardBrush}" CornerRadius="10" Padding="8,6"
+                          IsVisible="{Binding HasCommonPasswords}">
+                    <ScrollViewer MaxHeight="128" VerticalScrollBarVisibility="Auto" IsScrollInertiaEnabled="True">
+                      <ItemsControl ItemsSource="{Binding CommonPasswords}">
+                        <ItemsControl.ItemsPanel>
+                          <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="x:String">
+                            <Border Background="{DynamicResource GlassControlBrush}"
+                                    BorderBrush="{DynamicResource GlassSubtleBorderBrush}" BorderThickness="1"
+                                    CornerRadius="10" Padding="9,3,4,3" Margin="0,0,6,6">
+                              <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding}" FontSize="12" MaxWidth="160" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                <Button Classes="icon-circle" Width="22" Height="22" Padding="0" ToolTip.Tip="删除此密码"
+                                        Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).RemoveCommonPasswordCommand}"
+                                        CommandParameter="{Binding}">
+                                  <PathIcon Data="M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z"
+                                            Width="11" Height="11" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                </Button>
+                              </StackPanel>
+                            </Border>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </ScrollViewer>
+                  </Border>
                 </StackPanel>
               </Border>
+
+              <!-- Exact Android-Synced About & Supported Formats Card -->
+              <Border Background="{DynamicResource GlassControlBrush}" CornerRadius="14" Padding="14">
+                <StackPanel Spacing="6">
+                  <TextBlock Text="关于工具箱" FontWeight="Bold" FontSize="14" />
+                  <TextBlock Text="软件名称：AngiTQ工具箱" FontSize="12.5" FontWeight="SemiBold" />
+                  <TextBlock Text="当前版本：v3.2.0 (稳定版)" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                  <TextBlock Text="支持压缩格式：ZIP、7Z、TAR、TAR.GZ、TAR.BZ2、TAR.XZ、GZ、BZ2、XZ、WIM"
+                             FontSize="12" FontWeight="Medium" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap" />
+                  <TextBlock Text="支持解压缩格式：7z、AR、ARJ、BZIP2、CAB、CHM、CPIO、CRAMFS、DEB、DMG、EXT、FAT、GPT、GZIP、HFS、HXS、IHEX、ISO、LZH、LZMA、MBR、MSI、NSIS、NTFS、QCOW2、RAR、RAR5、RPM、SquashFS、TAR、UDF、UEFI、VDI、VHD、VMDK、WIM、XAR、XZ、Z 和 ZIP 等。支持丰富的实用功能等。"
+                             FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" LineHeight="17" />
+                </StackPanel>
+              </Border>
+
+              <!-- Exact Android-Synced Developer & Non-Commercial Disclaimer Footer -->
+              <StackPanel Spacing="4" HorizontalAlignment="Center" Margin="0,4,0,2">
+                <TextBlock Text="开发者：AngiTQ" FontSize="12.5" FontWeight="Bold"
+                           Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" />
+                <TextBlock Text="声明：该应用为个人开发仅学习交流使用，不可用于商业用途。" FontSize="11.5"
+                           Foreground="{DynamicResource DangerBrush}" TextAlignment="Center" TextWrapping="Wrap"
+                           HorizontalAlignment="Center" />
+              </StackPanel>
             </StackPanel>
           </ScrollViewer>
 

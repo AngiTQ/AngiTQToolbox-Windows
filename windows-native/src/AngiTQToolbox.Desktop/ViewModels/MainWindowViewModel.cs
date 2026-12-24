@@ -31,6 +31,7 @@ public sealed class MainWindowViewModel : ViewModelBase
     private string _ffmpegSummary = "检测中...";
     private string _customFfmpegPath;
     private string _newCommonPassword = string.Empty;
+    private bool _isClearAllPwdConfirming;
 
     public MainWindowViewModel(string? initialPathArg, Action<int> onThemeChanged)
     {
@@ -38,12 +39,14 @@ public sealed class MainWindowViewModel : ViewModelBase
         var s = AppSettingsStore.Current;
         _themeModeIndex = s.ThemeMode;
         _customFfmpegPath = s.CustomFfmpegPath;
+        _selectedTabIndex = Math.Clamp(s.LastActiveTab, 0, 2);
 
         CommonPasswords = new ObservableCollection<string>(AppSettingsStore.GetCommonPasswords());
 
         FileManager = new FileManagerViewModel(this, initialPathArg);
         AdvancedTools = new AdvancedToolsViewModel(this);
         AppManager = new AppManagerViewModel(this);
+        if (_selectedTabIndex == 2) AppManager.RefreshAppsCommand.Execute(null);
 
         SelectTabCommand = new RelayCommand(p =>
         {
@@ -66,6 +69,30 @@ public sealed class MainWindowViewModel : ViewModelBase
         AddCommonPasswordCommand = new RelayCommand(AddCommonPassword);
         RemoveCommonPasswordCommand = new RelayCommand(p => { if (p is string pwd) RemoveCommonPassword(pwd); });
         SaveFfmpegPathCommand = new RelayCommand(SaveFfmpegPath);
+        PickFfmpegPathCommand = new RelayCommand(async () =>
+        {
+            string? exe = await FilePicker.PickSingleFileAsync("选择 ffmpeg.exe 可执行文件", null, ["exe"]);
+            if (!string.IsNullOrEmpty(exe))
+            {
+                CustomFfmpegPath = exe;
+                SaveFfmpegPath();
+            }
+        });
+        RequestClearAllPasswordsCommand = new RelayCommand(() =>
+        {
+            if (CommonPasswords.Count == 0) return;
+            if (!IsClearAllPwdConfirming)
+            {
+                IsClearAllPwdConfirming = true;
+                return;
+            }
+            AppSettingsStore.ClearAllCommonPasswords();
+            CommonPasswords.Clear();
+            IsClearAllPwdConfirming = false;
+            NotifyPasswordBookChanged();
+            ShowToast("已清空全部常用密码", isSuccess: true);
+        });
+        CancelClearAllPasswordsCommand = new RelayCommand(() => IsClearAllPwdConfirming = false);
     }
 
     public FilePickerViewModel FilePicker { get; } = new();
@@ -87,6 +114,22 @@ public sealed class MainWindowViewModel : ViewModelBase
     public ICommand AddCommonPasswordCommand { get; }
     public ICommand RemoveCommonPasswordCommand { get; }
     public ICommand SaveFfmpegPathCommand { get; }
+    public ICommand PickFfmpegPathCommand { get; }
+    public ICommand RequestClearAllPasswordsCommand { get; }
+    public ICommand CancelClearAllPasswordsCommand { get; }
+
+    public bool HasCommonPasswords => CommonPasswords.Count > 0;
+    public string PasswordBookCountText => $"已存 {CommonPasswords.Count} 条";
+    public bool IsClearAllPwdConfirming
+    {
+        get => _isClearAllPwdConfirming;
+        set
+        {
+            if (SetProperty(ref _isClearAllPwdConfirming, value))
+                RaisePropertyChanged(nameof(ClearAllPwdButtonText));
+        }
+    }
+    public string ClearAllPwdButtonText => _isClearAllPwdConfirming ? "确认清空？" : "清空全部";
 
     public int SelectedTabIndex
     {
@@ -95,6 +138,7 @@ public sealed class MainWindowViewModel : ViewModelBase
         {
             if (SetProperty(ref _selectedTabIndex, value))
             {
+                AppSettingsStore.Update(st => st.LastActiveTab = value);
                 RaisePropertyChanged(nameof(IsFilesTab));
                 RaisePropertyChanged(nameof(IsToolsTab));
                 RaisePropertyChanged(nameof(IsAppsTab));
@@ -262,6 +306,13 @@ public sealed class MainWindowViewModel : ViewModelBase
         });
     }
 
+    private void NotifyPasswordBookChanged()
+    {
+        RaisePropertyChanged(nameof(HasCommonPasswords));
+        RaisePropertyChanged(nameof(PasswordBookCountText));
+        if (CommonPasswords.Count == 0) IsClearAllPwdConfirming = false;
+    }
+
     public void RememberPasswordIfNeeded(string pwd)
     {
         if (string.IsNullOrWhiteSpace(pwd)) return;
@@ -270,6 +321,7 @@ public sealed class MainWindowViewModel : ViewModelBase
         {
             CommonPasswords.Clear();
             foreach (string item in list) CommonPasswords.Add(item);
+            NotifyPasswordBookChanged();
         });
     }
 
@@ -281,6 +333,7 @@ public sealed class MainWindowViewModel : ViewModelBase
         CommonPasswords.Clear();
         foreach (string item in list) CommonPasswords.Add(item);
         NewCommonPassword = string.Empty;
+        NotifyPasswordBookChanged();
         ShowToast("已加密保存到常用密码本", isSuccess: true);
     }
 
@@ -289,6 +342,7 @@ public sealed class MainWindowViewModel : ViewModelBase
         var list = AppSettingsStore.DeleteCommonPassword(pwd);
         CommonPasswords.Clear();
         foreach (string item in list) CommonPasswords.Add(item);
+        NotifyPasswordBookChanged();
         ShowToast("已从密码本移除");
     }
 

@@ -21,6 +21,7 @@ public enum LiquidPickerMode
 public sealed class PickerEntryItem : ViewModelBase
 {
     private bool _isSelected;
+    private bool _isRecentExited;
     public string FullPath { get; init; } = string.Empty;
     public string Name { get; init; } = string.Empty;
     public string Extension { get; init; } = string.Empty;
@@ -28,6 +29,7 @@ public sealed class PickerEntryItem : ViewModelBase
     public string SizeText { get; init; } = string.Empty;
     public string ModifiedText { get; init; } = string.Empty;
     public bool IsSelected { get => _isSelected; set => SetProperty(ref _isSelected, value); }
+    public bool IsRecentExited { get => _isRecentExited; set => SetProperty(ref _isRecentExited, value); }
 }
 
 public sealed class FilePickerViewModel : ViewModelBase
@@ -46,7 +48,10 @@ public sealed class FilePickerViewModel : ViewModelBase
     private List<PickerEntryItem> _allEntries = [];
     private readonly Stack<string> _backStack = new();
     private string? _lastVisitedDir;
+    private string? _lastExitedPath;
     private TaskCompletionSource<IReadOnlyList<string>?>? _pendingTcs;
+
+    public event Action<PickerEntryItem>? ScrollToEntryRequested;
 
     public FilePickerViewModel()
     {
@@ -198,14 +203,36 @@ public sealed class FilePickerViewModel : ViewModelBase
     public void NavigateTo(string dir, bool recordBack)
     {
         if (!Directory.Exists(dir)) return;
-        if (recordBack && !string.IsNullOrEmpty(_currentDir) && !_currentDir.Equals(dir, StringComparison.OrdinalIgnoreCase))
-            _backStack.Push(_currentDir);
+        string prev = _currentDir;
+        if (recordBack && !string.IsNullOrEmpty(prev) && !prev.Equals(dir, StringComparison.OrdinalIgnoreCase))
+            _backStack.Push(prev);
+        DetectExitedFolder(dir, prev);
         LoadDir(dir);
+    }
+
+    private void DetectExitedFolder(string targetDir, string previousDir)
+    {
+        _lastExitedPath = null;
+        if (string.IsNullOrWhiteSpace(targetDir) || string.IsNullOrWhiteSpace(previousDir)) return;
+        string normParent = Path.GetFullPath(targetDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string normChild = Path.GetFullPath(previousDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (normParent.Equals(normChild, StringComparison.OrdinalIgnoreCase)) return;
+        string prefix = normParent + Path.DirectorySeparatorChar;
+        if (!normChild.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return;
+        string rest = normChild[prefix.Length..];
+        int sep = rest.IndexOfAny([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]);
+        string firstSeg = sep >= 0 ? rest[..sep] : rest;
+        if (!string.IsNullOrEmpty(firstSeg))
+            _lastExitedPath = Path.Combine(targetDir, firstSeg);
     }
 
     private void NavigateBack()
     {
-        if (_backStack.Count > 0) LoadDir(_backStack.Pop());
+        if (_backStack.Count == 0) return;
+        string prev = _currentDir;
+        string next = _backStack.Pop();
+        DetectExitedFolder(next, prev);
+        LoadDir(next);
     }
 
     private void NavigateUp()
@@ -220,6 +247,8 @@ public sealed class FilePickerViewModel : ViewModelBase
         CurrentDir = dir;
         PathInput = dir;
         _lastVisitedDir = dir;
+        AppSettingsStore.Update(st => st.PickerLastDirectory = dir);
+        UpdateActiveSidebar(dir);
 
         // Breadcrumbs
         Breadcrumbs.Clear();
@@ -247,7 +276,8 @@ public sealed class FilePickerViewModel : ViewModelBase
                     Name = sub.Name,
                     IsDirectory = true,
                     SizeText = "文件夹",
-                    ModifiedText = sub.LastWriteTime.ToString("yyyy-MM-dd HH:mm")
+                    ModifiedText = sub.LastWriteTime.ToString("yyyy-MM-dd HH:mm"),
+                    IsRecentExited = !string.IsNullOrEmpty(_lastExitedPath) && sub.FullName.Equals(_lastExitedPath, StringComparison.OrdinalIgnoreCase)
                 });
             }
             if (_mode != LiquidPickerMode.Directory)
@@ -272,6 +302,11 @@ public sealed class FilePickerViewModel : ViewModelBase
 
         _allEntries = list;
         ApplyFilter();
+        if (!string.IsNullOrEmpty(_lastExitedPath))
+        {
+            var match = VisibleEntries.FirstOrDefault(e => e.IsRecentExited);
+            if (match != null) ScrollToEntryRequested?.Invoke(match);
+        }
     }
 
     private void ApplyFilter()
@@ -321,6 +356,45 @@ public sealed class FilePickerViewModel : ViewModelBase
     }
 
     public void NotifySelectionChanged() => RaisePropertyChanged(nameof(ConfirmButtonText));
+
+    public void ClearSelection()
+    {
+        foreach (var e in VisibleEntries) e.IsSelected = false;
+        RaisePropertyChanged(nameof(ConfirmButtonText));
+    }
+
+    public void ApplyMarqueeSelection(HashSet<PickerEntryItem> hits, bool additive)
+    {
+        if (!IsMultiMode) return;
+        foreach (var e in VisibleEntries)
+        {
+            bool eligible = !e.IsDirectory || _allowDirectoriesInMulti;
+            if (!eligible) continue;
+            if (hits.Contains(e)) e.IsSelected = true;
+            else if (!additive) e.IsSelected = false;
+        }
+        RaisePropertyChanged(nameof(ConfirmButtonText));
+    }
+
+    private void UpdateActiveSidebar(string dir)
+    {
+        string norm = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        QuickPlaceItem? best = null;
+        int bestLen = -1;
+        foreach (var q in QuickPlaces)
+        {
+            q.IsActive = false;
+            string qp = q.Path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if ((norm.Equals(qp, StringComparison.OrdinalIgnoreCase) || norm.StartsWith(qp + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) && qp.Length > bestLen)
+            {
+                bestLen = qp.Length;
+                best = q;
+            }
+        }
+        if (best != null) best.IsActive = true;
+        foreach (var d in Drives)
+            d.IsActive = dir.StartsWith(d.Path, StringComparison.OrdinalIgnoreCase);
+    }
 
     private void ToggleSelectAll()
     {
