@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows.Input;
 using Avalonia.Threading;
@@ -12,16 +13,20 @@ public sealed class MainWindowViewModel : ViewModelBase
     private readonly Action<int> _onThemeChanged;
     private CancellationTokenSource? _activeTaskCts;
     private CancellationTokenSource? _toastCts;
+    private Stopwatch? _taskWatch;
 
     private int _selectedTabIndex;
     private int _themeModeIndex;
+    private bool _isSettingsDialogOpen;
     private bool _isTaskRunning;
     private string _taskTitle = string.Empty;
     private string _taskStatus = string.Empty;
+    private string _taskEta = string.Empty;
     private double _taskProgress;
     private bool _isToastVisible;
     private string _toastMessage = string.Empty;
     private bool _toastIsError;
+    private bool _toastIsSuccess;
     private string _engineSummary = "正在加载原生引擎...";
     private string _ffmpegSummary = "检测中...";
     private string _customFfmpegPath;
@@ -42,9 +47,21 @@ public sealed class MainWindowViewModel : ViewModelBase
 
         SelectTabCommand = new RelayCommand(p =>
         {
-            if (p is string str && int.TryParse(str, out int idx)) SelectedTabIndex = idx;
-            else if (p is int i) SelectedTabIndex = i;
+            int idx = p is string str && int.TryParse(str, out int parsed) ? parsed : (p is int i ? i : 0);
+            if (idx == 1 && SelectedTabIndex == 1)
+            {
+                // Exact v2.0.11 behavior: clicking Tools tab while on Tools returns to the 8-card Tool Hub
+                AdvancedTools.ReturnToHubCommand.Execute(null);
+            }
+            SelectedTabIndex = idx;
         });
+        ToggleQuickThemeCommand = new RelayCommand(() =>
+        {
+            bool currentlyDark = ThemeModeIndex == 2 || (ThemeModeIndex == 0 && AppSettingsStore.Current.LastSystemDark);
+            ThemeModeIndex = currentlyDark ? 1 : 2;
+        });
+        OpenSettingsCommand = new RelayCommand(() => IsSettingsDialogOpen = true);
+        CloseSettingsCommand = new RelayCommand(() => IsSettingsDialogOpen = false);
         CancelTaskCommand = new RelayCommand(CancelActiveTask, () => IsTaskRunning);
         AddCommonPasswordCommand = new RelayCommand(AddCommonPassword);
         RemoveCommonPasswordCommand = new RelayCommand(p => { if (p is string pwd) RemoveCommonPassword(pwd); });
@@ -55,12 +72,16 @@ public sealed class MainWindowViewModel : ViewModelBase
     public AdvancedToolsViewModel AdvancedTools { get; }
     public AppManagerViewModel AppManager { get; }
 
-    public string AppTitle => "AngiTQ工具箱 v3.0.0 NativeAOT";
+    public string AppTitle => "AngiTQ工具箱 v3.1.0";
+    public string VersionTag => "v3.1.0";
     public string ArchBadge => $"Windows {RuntimeInformation.OSArchitecture} · .NET 9 NativeAOT";
 
     public ObservableCollection<string> CommonPasswords { get; }
 
     public ICommand SelectTabCommand { get; }
+    public ICommand ToggleQuickThemeCommand { get; }
+    public ICommand OpenSettingsCommand { get; }
+    public ICommand CloseSettingsCommand { get; }
     public RelayCommand CancelTaskCommand { get; }
     public ICommand AddCommonPasswordCommand { get; }
     public ICommand RemoveCommonPasswordCommand { get; }
@@ -76,7 +97,6 @@ public sealed class MainWindowViewModel : ViewModelBase
                 RaisePropertyChanged(nameof(IsFilesTab));
                 RaisePropertyChanged(nameof(IsToolsTab));
                 RaisePropertyChanged(nameof(IsAppsTab));
-                RaisePropertyChanged(nameof(IsSettingsTab));
                 if (value == 2 && AppManager.InstalledApps.Count == 0 && !AppManager.IsScanning)
                 {
                     AppManager.RefreshAppsCommand.Execute(null);
@@ -88,7 +108,12 @@ public sealed class MainWindowViewModel : ViewModelBase
     public bool IsFilesTab => _selectedTabIndex == 0;
     public bool IsToolsTab => _selectedTabIndex == 1;
     public bool IsAppsTab => _selectedTabIndex == 2;
-    public bool IsSettingsTab => _selectedTabIndex == 3;
+
+    public bool IsSettingsDialogOpen
+    {
+        get => _isSettingsDialogOpen;
+        set => SetProperty(ref _isSettingsDialogOpen, value);
+    }
 
     public int ThemeModeIndex
     {
@@ -110,64 +135,33 @@ public sealed class MainWindowViewModel : ViewModelBase
         }
     }
 
-    public string TaskTitle
+    public string TaskTitle { get => _taskTitle; private set => SetProperty(ref _taskTitle, value); }
+    public string TaskStatus { get => _taskStatus; private set => SetProperty(ref _taskStatus, value); }
+    public string TaskEta { get => _taskEta; private set => SetProperty(ref _taskEta, value); }
+    public double TaskProgress { get => _taskProgress; private set => SetProperty(ref _taskProgress, value); }
+
+    public bool IsToastVisible { get => _isToastVisible; private set => SetProperty(ref _isToastVisible, value); }
+    public string ToastMessage { get => _toastMessage; private set => SetProperty(ref _toastMessage, value); }
+    public bool ToastIsError { get => _toastIsError; private set => SetProperty(ref _toastIsError, value); }
+    public bool ToastIsSuccess { get => _toastIsSuccess; private set => SetProperty(ref _toastIsSuccess, value); }
+
+    public string EngineSummary { get => _engineSummary; private set => SetProperty(ref _engineSummary, value); }
+    public string FfmpegSummary { get => _ffmpegSummary; private set => SetProperty(ref _ffmpegSummary, value); }
+    public string CustomFfmpegPath { get => _customFfmpegPath; set => SetProperty(ref _customFfmpegPath, value); }
+    public string NewCommonPassword { get => _newCommonPassword; set => SetProperty(ref _newCommonPassword, value); }
+
+    public void SendFilesToTool(string toolId, IReadOnlyList<string> paths)
     {
-        get => _taskTitle;
-        private set => SetProperty(ref _taskTitle, value);
+        SelectedTabIndex = 1;
+        AdvancedTools.OpenToolWithFiles(toolId, paths);
     }
 
-    public string TaskStatus
+    public void AnalyzeApkInAppManager(string apkPath)
     {
-        get => _taskStatus;
-        private set => SetProperty(ref _taskStatus, value);
-    }
-
-    public double TaskProgress
-    {
-        get => _taskProgress;
-        private set => SetProperty(ref _taskProgress, value);
-    }
-
-    public bool IsToastVisible
-    {
-        get => _isToastVisible;
-        private set => SetProperty(ref _isToastVisible, value);
-    }
-
-    public string ToastMessage
-    {
-        get => _toastMessage;
-        private set => SetProperty(ref _toastMessage, value);
-    }
-
-    public bool ToastIsError
-    {
-        get => _toastIsError;
-        private set => SetProperty(ref _toastIsError, value);
-    }
-
-    public string EngineSummary
-    {
-        get => _engineSummary;
-        private set => SetProperty(ref _engineSummary, value);
-    }
-
-    public string FfmpegSummary
-    {
-        get => _ffmpegSummary;
-        private set => SetProperty(ref _ffmpegSummary, value);
-    }
-
-    public string CustomFfmpegPath
-    {
-        get => _customFfmpegPath;
-        set => SetProperty(ref _customFfmpegPath, value);
-    }
-
-    public string NewCommonPassword
-    {
-        get => _newCommonPassword;
-        set => SetProperty(ref _newCommonPassword, value);
+        SelectedTabIndex = 2;
+        AppManager.SubTabIndex = 1;
+        AppManager.ApkFilePath = apkPath;
+        _ = AppManager.AnalyzeApkAsync();
     }
 
     public void RefreshRuntimeInfoAsync()
@@ -176,7 +170,7 @@ public sealed class MainWindowViewModel : ViewModelBase
         {
             bool loaded = NativeCoreBridge.EnsureLoaded();
             string eng = loaded
-                ? $"7-Zip {NativeCoreBridge.Get7zVersion()} · bit7z {NativeCoreBridge.GetBit7zVersion()} · UnRAR {NativeCoreBridge.GetUnrarVersion()} (C ABI 已就绪)"
+                ? $"7-Zip {NativeCoreBridge.Get7zVersion()} · bit7z {NativeCoreBridge.GetBit7zVersion()} · UnRAR {NativeCoreBridge.GetUnrarVersion()} (C ABI 原生直连)"
                 : "原生引擎 angitq-core.dll 未在当前目录找到（ZIP 托管回退可用）";
             var ff = FfmpegLocator.Detect(AppSettingsStore.Current.CustomFfmpegPath, forceRefresh: true);
             string ffText = ff.Available ? $"已就绪 · {ff.VersionInfo} ({ff.ExecutablePath})" : ff.VersionInfo;
@@ -199,19 +193,29 @@ public sealed class MainWindowViewModel : ViewModelBase
 
         using var cts = new CancellationTokenSource();
         _activeTaskCts = cts;
+        _taskWatch = Stopwatch.StartNew();
         IsTaskRunning = true;
         TaskTitle = title;
         TaskStatus = "准备中...";
+        TaskEta = string.Empty;
         TaskProgress = 0;
 
         try
         {
             await work((progress, status) =>
             {
+                double clamped = Math.Clamp(progress, 0f, 1f);
+                string eta = string.Empty;
+                if (_taskWatch != null && clamped > 0.03 && clamped < 0.995)
+                {
+                    double remSec = _taskWatch.Elapsed.TotalSeconds * (1.0 - clamped) / clamped;
+                    eta = remSec >= 60 ? $"预计剩余 {(int)(remSec / 60)}分{(int)(remSec % 60)}秒" : $"预计剩余 {Math.Max(1, (int)remSec)}秒";
+                }
                 Dispatcher.UIThread.Post(() =>
                 {
-                    TaskProgress = Math.Clamp(progress * 100.0, 0, 100);
+                    TaskProgress = clamped * 100.0;
                     if (!string.IsNullOrEmpty(status)) TaskStatus = status;
+                    TaskEta = eta;
                 });
             }, cts.Token);
         }
@@ -225,6 +229,7 @@ public sealed class MainWindowViewModel : ViewModelBase
         }
         finally
         {
+            _taskWatch?.Stop();
             _activeTaskCts = null;
             IsTaskRunning = false;
         }
@@ -236,7 +241,7 @@ public sealed class MainWindowViewModel : ViewModelBase
         TaskStatus = "正在取消...";
     }
 
-    public void ShowToast(string message, bool isError = false, int durationMs = 3600)
+    public void ShowToast(string message, bool isError = false, int durationMs = 3600, bool isSuccess = false)
     {
         Dispatcher.UIThread.Post(() =>
         {
@@ -245,6 +250,7 @@ public sealed class MainWindowViewModel : ViewModelBase
             _toastCts = cts;
             ToastMessage = message;
             ToastIsError = isError;
+            ToastIsSuccess = !isError && (isSuccess || message.Contains("完成") || message.Contains("成功") || message.Contains("已保存"));
             IsToastVisible = true;
 
             _ = Task.Delay(durationMs, cts.Token).ContinueWith(t =>
@@ -252,6 +258,17 @@ public sealed class MainWindowViewModel : ViewModelBase
                 if (!t.IsCanceled)
                     Dispatcher.UIThread.Post(() => IsToastVisible = false);
             }, TaskScheduler.Default);
+        });
+    }
+
+    public void RememberPasswordIfNeeded(string pwd)
+    {
+        if (string.IsNullOrWhiteSpace(pwd)) return;
+        var list = AppSettingsStore.SaveCommonPassword(pwd.Trim());
+        Dispatcher.UIThread.Post(() =>
+        {
+            CommonPasswords.Clear();
+            foreach (string item in list) CommonPasswords.Add(item);
         });
     }
 
@@ -263,7 +280,7 @@ public sealed class MainWindowViewModel : ViewModelBase
         CommonPasswords.Clear();
         foreach (string item in list) CommonPasswords.Add(item);
         NewCommonPassword = string.Empty;
-        ShowToast("已加密保存到常用密码本");
+        ShowToast("已加密保存到常用密码本", isSuccess: true);
     }
 
     private void RemoveCommonPassword(string pwd)
@@ -279,6 +296,6 @@ public sealed class MainWindowViewModel : ViewModelBase
         AppSettingsStore.Update(s => s.CustomFfmpegPath = CustomFfmpegPath.Trim());
         FfmpegLocator.InvalidateCache();
         RefreshRuntimeInfoAsync();
-        ShowToast("FFmpeg 路径配置已保存");
+        ShowToast("FFmpeg 路径配置已保存", isSuccess: true);
     }
 }

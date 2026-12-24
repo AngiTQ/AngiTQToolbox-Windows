@@ -5,213 +5,445 @@
              x:Class="AngiTQToolbox.Desktop.Views.AdvancedToolsView"
              x:DataType="vm:AdvancedToolsViewModel">
 
-  <Grid ColumnDefinitions="204,*">
-    <!-- Left Tool Selector -->
-    <Border Grid.Column="0" Background="{DynamicResource SidebarSurfaceBrush}"
-            BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="0,0,1,0" Padding="10,16">
-      <StackPanel Spacing="6">
-        <TextBlock Text="7 大原生高效工具" FontSize="11" FontWeight="SemiBold"
-                   Foreground="{DynamicResource TextSecondaryBrush}" Margin="8,0,8,6" />
-        <Button Classes="nav-item" Classes.active="{Binding IsCamoTool}" Command="{Binding SelectToolCommand}" CommandParameter="0" Content="🎭 图种 / 视频种伪装" />
-        <Button Classes="nav-item" Classes.active="{Binding IsImageTool}" Command="{Binding SelectToolCommand}" CommandParameter="1" Content="🧩 无损图片混淆" />
-        <Button Classes="nav-item" Classes.active="{Binding IsRenameTool}" Command="{Binding SelectToolCommand}" CommandParameter="2" Content="✏️ 智能批量重命名" />
-        <Button Classes="nav-item" Classes.active="{Binding IsBiliTool}" Command="{Binding SelectToolCommand}" CommandParameter="3" Content="📺 B站缓存无损合并" />
-        <Button Classes="nav-item" Classes.active="{Binding IsConvertTool}" Command="{Binding SelectToolCommand}" CommandParameter="4" Content="🎬 EzConvert 格式转换" />
-        <Button Classes="nav-item" Classes.active="{Binding IsExifTool}" Command="{Binding SelectToolCommand}" CommandParameter="5" Content="🛡️ EXIF 隐私清理" />
-        <Button Classes="nav-item" Classes.active="{Binding IsMagicTool}" Command="{Binding SelectToolCommand}" CommandParameter="6" Content="🔬 文件魔数深度检测" />
-      </StackPanel>
-    </Border>
+  <Grid>
 
-    <!-- Right Tool Workspace -->
-    <ScrollViewer Grid.Column="1" Padding="24">
-      <StackPanel MaxWidth="820" HorizontalAlignment="Left" Spacing="16">
+    <!-- ================================================================== -->
+    <!-- v2.0.11 8-CARD LIQUIDGLASS ADVANCED TOOLS HUB                      -->
+    <!-- ================================================================== -->
+    <ScrollViewer IsVisible="{Binding IsHubVisible}" VerticalScrollBarVisibility="Auto">
+      <StackPanel Spacing="18" Margin="6,4,6,20">
+        <StackPanel Spacing="4" Margin="4,0">
+          <TextBlock Text="高级工具箱" FontSize="22" FontWeight="Bold" />
+          <TextBlock Text="8 大原生高性能工具矩阵 · 全程本地零上传执行" FontSize="13"
+                     Foreground="{DynamicResource TextSecondaryBrush}" />
+        </StackPanel>
 
-        <!-- 0. Camouflage -->
-        <StackPanel IsVisible="{Binding IsCamoTool}" Spacing="16">
-          <TextBlock Text="🎭 图种 / 视频种无损伪装" FontSize="20" FontWeight="Bold" />
-          <Border Classes="glass-card" Padding="18">
+        <WrapPanel Orientation="Horizontal">
+
+          <!-- Card 1: Batch Compress -->
+          <Button Classes="tool-card" Width="282" Height="148" Margin="0,0,14,14"
+                  Command="{Binding OpenToolCommand}" CommandParameter="batch_compress">
             <StackPanel Spacing="10">
-              <TextBlock Text="合成伪装文件（图片/视频正常预览，改后缀或用本工具即可解压）" FontWeight="SemiBold" />
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBox Grid.Column="0" Watermark="选择载体图片或视频 (.jpg / .png / .mp4)..." Text="{Binding CamoCarrierPath}" Margin="0,0,8,0" />
-                <Button Grid.Column="1" Classes="glass-btn" Content="浏览..." Click="PickCamoCarrier_Click" />
-              </Grid>
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBox Grid.Column="0" Watermark="选择要隐藏的文件或已有压缩包..." Text="{Binding CamoPayloadPath}" Margin="0,0,8,0" />
-                <Button Grid.Column="1" Classes="glass-btn" Content="浏览..." Click="PickCamoPayload_Click" />
-              </Grid>
-              <TextBox Watermark="可选 7z 加密密码（留空则直接快速封装或无重压拼接）" PasswordChar="●" Text="{Binding CamoPassword}" />
-              <TextBox Watermark="输出文件路径（留空则自动生成 *_seed.*）" Text="{Binding CamoOutputPath}" />
-              <Button Classes="primary" Content="立即合成图种 / 视频种" Command="{Binding CreateSeedCommand}" HorizontalAlignment="Left" />
-            </StackPanel>
-          </Border>
-          <Border Classes="glass-card" Padding="18">
-            <StackPanel Spacing="10">
-              <TextBlock Text="还原 / 提取尾部嵌套压缩包（支持 128MB 深度扫描）" FontWeight="SemiBold" />
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBox Grid.Column="0" Watermark="选择待扫描的图种/视频种文件..." Text="{Binding CamoRestoreInputPath}" Margin="0,0,8,0" />
-                <Button Grid.Column="1" Classes="glass-btn" Content="浏览..." Click="PickCamoRestore_Click" />
-              </Grid>
-              <Button Classes="primary" Content="提取隐藏压缩包" Command="{Binding RestoreSeedCommand}" HorizontalAlignment="Left" />
-            </StackPanel>
-          </Border>
-        </StackPanel>
-
-        <!-- 1. Image Confusion -->
-        <StackPanel IsVisible="{Binding IsImageTool}" Spacing="16">
-          <TextBlock Text="🧩 无损像素级图片混淆 / 还原" FontSize="20" FontWeight="Bold" />
-          <Border Classes="glass-card" Padding="18">
-            <StackPanel Spacing="12">
-              <TextBlock Text="采用 SkiaSharp 原生 PNG 无损像素重排，4 种算法与 Android 端 100% 比特级互通。" Foreground="{DynamicResource TextSecondaryBrush}" />
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBox Grid.Column="0" Watermark="选择输入图片 (.png / .jpg / .webp)..." Text="{Binding ImgInputPath}" Margin="0,0,8,0" />
-                <Button Grid.Column="1" Classes="glass-btn" Content="浏览..." Click="PickImgInput_Click" />
-              </Grid>
-              <ComboBox ItemsSource="{x:Static vm:AdvancedToolsViewModel.ImageAlgorithms}" SelectedIndex="{Binding ImgAlgoIndex}" HorizontalAlignment="Stretch" />
-              <Grid ColumnDefinitions="*,*">
-                <TextBox Grid.Column="0" Watermark="随机种子密钥 (如 202601)" Text="{Binding ImgSeed}" Margin="0,0,8,0" />
-                <TextBox Grid.Column="1" Watermark="分块大小 (BlockShuffle, 默认 16)" Text="{Binding ImgBlockSize}" />
-              </Grid>
-              <TextBox Watermark="输出 PNG 路径（留空则自动输出到同目录）" Text="{Binding ImgOutputPath}" />
-              <StackPanel Orientation="Horizontal" Spacing="10">
-                <Button Classes="primary" Content="🔒 执行混淆加密" Command="{Binding EncryptImageCommand}" />
-                <Button Classes="glass-btn" Content="🔓 执行无损还原" Command="{Binding DecryptImageCommand}" />
-              </StackPanel>
-            </StackPanel>
-          </Border>
-        </StackPanel>
-
-        <!-- 2. Batch Rename -->
-        <StackPanel IsVisible="{Binding IsRenameTool}" Spacing="16">
-          <TextBlock Text="✏️ 智能批量重命名（两阶段防冲突 + 一键撤销）" FontSize="20" FontWeight="Bold" />
-          <Border Classes="glass-card" Padding="18">
-            <StackPanel Spacing="10">
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBox Grid.Column="0" Watermark="选择待批量重命名的文件夹..." Text="{Binding RenameFolderPath}" Margin="0,0,8,0" />
-                <Button Grid.Column="1" Classes="glass-btn" Content="选择文件夹..." Click="PickRenameFolder_Click" />
-              </Grid>
-              <Grid ColumnDefinitions="*,*">
-                <TextBox Grid.Column="0" Watermark="前缀 (Prefix)" Text="{Binding RenamePrefix}" Margin="0,0,8,0" />
-                <TextBox Grid.Column="1" Watermark="后缀 (Suffix)" Text="{Binding RenameSuffix}" />
-              </Grid>
-              <Grid ColumnDefinitions="*,*">
-                <TextBox Grid.Column="0" Watermark="查找内容 / 正则表达式" Text="{Binding RenameFind}" Margin="0,0,8,0" />
-                <TextBox Grid.Column="1" Watermark="替换为" Text="{Binding RenameReplace}" />
-              </Grid>
-              <Grid ColumnDefinitions="Auto,Auto,*">
-                <CheckBox Grid.Column="0" Content="正则模式" IsChecked="{Binding RenameUseRegex}" Margin="0,0,14,0" />
-                <CheckBox Grid.Column="1" Content="附加 001 编号" IsChecked="{Binding RenameAddNumbering}" Margin="0,0,14,0" />
-                <TextBox Grid.Column="2" Watermark="统一修改扩展名（如 jpg，留空不变）" Text="{Binding RenameNewExt}" />
-              </Grid>
-              <StackPanel Orientation="Horizontal" Spacing="10">
-                <Button Classes="glass-btn" Content="生成预览" Command="{Binding PreviewRenameCommand}" />
-                <Button Classes="primary" Content="执行批量重命名" Command="{Binding ExecuteRenameCommand}" />
-                <Button Classes="glass-btn" Content="↩ 撤销上次操作" Command="{Binding UndoRenameCommand}" />
-              </StackPanel>
-            </StackPanel>
-          </Border>
-          <Border Classes="glass-card" Padding="12" MaxHeight="300">
-            <ListBox ItemsSource="{Binding RenamePreviewItems}" Background="Transparent">
-              <ListBox.ItemTemplate>
-                <DataTemplate x:DataType="tools:RenamePlanItem">
-                  <Grid ColumnDefinitions="*,Auto,*">
-                    <TextBlock Grid.Column="0" Text="{Binding OldName}" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextSecondaryBrush}" />
-                    <TextBlock Grid.Column="1" Text="  →  " Foreground="{DynamicResource AccentBrush}" FontWeight="Bold" />
-                    <TextBlock Grid.Column="2" Text="{Binding NewName}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
-                  </Grid>
-                </DataTemplate>
-              </ListBox.ItemTemplate>
-            </ListBox>
-          </Border>
-        </StackPanel>
-
-        <!-- 3. Bilibili Cache Merge -->
-        <StackPanel IsVisible="{Binding IsBiliTool}" Spacing="16">
-          <TextBlock Text="📺 B 站缓存 (.m4s) 无损合并为 MP4" FontSize="20" FontWeight="Bold" />
-          <Border Classes="glass-card" Padding="18">
-            <StackPanel Spacing="12">
-              <TextBlock Text="自动识别并剥离 B 站 Windows PC 客户端 9 字节 000000000 混淆头，通过 FFmpeg 零重编码极速合成。" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBox Grid.Column="0" Watermark="选择视频流 .m4s 文件..." Text="{Binding BiliVideoM4sPath}" Margin="0,0,8,0" />
-                <Button Grid.Column="1" Classes="glass-btn" Content="浏览..." Click="PickBiliVideo_Click" />
-              </Grid>
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBox Grid.Column="0" Watermark="选择音频流 .m4s 文件..." Text="{Binding BiliAudioM4sPath}" Margin="0,0,8,0" />
-                <Button Grid.Column="1" Classes="glass-btn" Content="浏览..." Click="PickBiliAudio_Click" />
-              </Grid>
-              <TextBox Watermark="输出 MP4 路径（留空则自动保存至同目录）" Text="{Binding BiliOutputMp4Path}" />
-              <Button Classes="primary" Content="立即无损合并" Command="{Binding MergeBiliCommand}" HorizontalAlignment="Left" />
-            </StackPanel>
-          </Border>
-        </StackPanel>
-
-        <!-- 4. EzConvert -->
-        <StackPanel IsVisible="{Binding IsConvertTool}" Spacing="16">
-          <TextBlock Text="🎬 EzConvert 多媒体格式转换" FontSize="20" FontWeight="Bold" />
-          <Border Classes="glass-card" Padding="18">
-            <StackPanel Spacing="12">
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBox Grid.Column="0" Watermark="选择源音视频文件..." Text="{Binding ConvInputPath}" Margin="0,0,8,0" />
-                <Button Grid.Column="1" Classes="glass-btn" Content="浏览..." Click="PickConvInput_Click" />
-              </Grid>
-              <Grid ColumnDefinitions="*,*">
-                <StackPanel Grid.Column="0" Spacing="4" Margin="0,0,8,0">
-                  <TextBlock Text="目标格式" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
-                  <ComboBox ItemsSource="{x:Static vm:AdvancedToolsViewModel.ConvertFormats}" SelectedIndex="{Binding ConvFormatIndex}" HorizontalAlignment="Stretch" />
-                </StackPanel>
-                <StackPanel Grid.Column="1" Spacing="4">
-                  <TextBlock Text="{Binding ConvCrf, StringFormat='画质 CRF: {0} (越小画质越高)'}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
-                  <Slider Minimum="14" Maximum="35" Value="{Binding ConvCrf}" IsSnapToTickEnabled="True" TickFrequency="1" />
-                </StackPanel>
-              </Grid>
-              <Grid ColumnDefinitions="*,*">
-                <TextBox Grid.Column="0" Watermark="可选起始时间 (如 00:00:10)" Text="{Binding ConvStartTime}" Margin="0,0,8,0" />
-                <TextBox Grid.Column="1" Watermark="可选截取时长 (如 00:00:30)" Text="{Binding ConvDuration}" />
-              </Grid>
-              <TextBox Watermark="输出路径（留空自动生成）" Text="{Binding ConvOutputPath}" />
-              <Button Classes="primary" Content="开始转换" Command="{Binding RunEzConvertCommand}" HorizontalAlignment="Left" />
-            </StackPanel>
-          </Border>
-        </StackPanel>
-
-        <!-- 5. EXIF Tool -->
-        <StackPanel IsVisible="{Binding IsExifTool}" Spacing="16">
-          <TextBlock Text="🛡️ EXIF 隐私元数据检测与无损清理" FontSize="20" FontWeight="Bold" />
-          <Border Classes="glass-card" Padding="18">
-            <StackPanel Spacing="12">
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBox Grid.Column="0" Watermark="选择 JPEG 图片 (.jpg / .jpeg)..." Text="{Binding ExifInputPath}" Margin="0,0,8,0" />
-                <Button Grid.Column="1" Classes="glass-btn" Content="浏览..." Click="PickExifInput_Click" />
-              </Grid>
-              <StackPanel Orientation="Horizontal" Spacing="10">
-                <Button Classes="glass-btn" Content="扫描 EXIF / GPS" Command="{Binding InspectExifCommand}" />
-                <Button Classes="primary" Content="一键无损抹除隐私信息" Command="{Binding StripExifCommand}" />
-              </StackPanel>
-              <Border Background="{DynamicResource GlassControlBrush}" CornerRadius="10" Padding="14">
-                <TextBlock Text="{Binding ExifReport}" TextWrapping="Wrap" FontFamily="Consolas, Microsoft YaHei UI" FontSize="12.5" />
+              <Border Width="42" Height="42" CornerRadius="12" Background="#244F46E5" HorizontalAlignment="Left">
+                <PathIcon Data="M20,6H12L10,4H4A2,2 0 0,0 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8A2,2 0 0,0 20,6M14,17H10V15H14V17M14,13H10V11H14V13Z"
+                          Width="20" Height="20" Foreground="#4F46E5" />
               </Border>
+              <TextBlock Text="批量压缩引擎" FontSize="15.5" FontWeight="Bold" />
+              <TextBlock Text="支持多文件/目录合并压缩 (yyyyMMdd) 或分别打包为 ZIP / 7Z，可选 AES-256 加密。"
+                         FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
             </StackPanel>
-          </Border>
-        </StackPanel>
+          </Button>
 
-        <!-- 6. Magic Byte Detector -->
-        <StackPanel IsVisible="{Binding IsMagicTool}" Spacing="16">
-          <TextBlock Text="🔬 文件头魔数与后缀伪装深度检测" FontSize="20" FontWeight="Bold" />
-          <Border Classes="glass-card" Padding="18">
-            <StackPanel Spacing="12">
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBox Grid.Column="0" Watermark="选择任意待检验文件..." Text="{Binding MagicInputPath}" Margin="0,0,8,0" />
-                <Button Grid.Column="1" Classes="glass-btn" Content="浏览..." Click="PickMagicInput_Click" />
-              </Grid>
-              <Button Classes="primary" Content="开始二进制魔数分析" Command="{Binding RunMagicInspectCommand}" HorizontalAlignment="Left" />
-              <Border Background="{DynamicResource GlassControlBrush}" CornerRadius="10" Padding="14">
-                <TextBlock Text="{Binding MagicReport}" TextWrapping="Wrap" FontFamily="Consolas, Microsoft YaHei UI" FontSize="12.5" />
+          <!-- Card 2: EzConvert -->
+          <Button Classes="tool-card" Width="282" Height="148" Margin="0,0,14,14"
+                  Command="{Binding OpenToolCommand}" CommandParameter="media_convert">
+            <StackPanel Spacing="10">
+              <Border Width="42" Height="42" CornerRadius="12" Background="#240EA5E9" HorizontalAlignment="Left">
+                <PathIcon Data="M18,4L20,8H17L15,4H13L15,8H12L10,4H8L10,8H7L5,4H4A2,2 0 0,0 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V4H18Z"
+                          Width="20" Height="20" Foreground="#0EA5E9" />
               </Border>
+              <TextBlock Text="音视频格式转换" FontSize="15.5" FontWeight="Bold" />
+              <TextBlock Text="基于 FFmpeg 支持 MP4 / MKV / MP3 / FLAC / GIF 转换、CRF 画质控制与精准时间裁剪。"
+                         FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
             </StackPanel>
-          </Border>
-        </StackPanel>
+          </Button>
 
+          <!-- Card 3: Bilibili Merge -->
+          <Button Classes="tool-card" Width="282" Height="148" Margin="0,0,14,14"
+                  Command="{Binding OpenToolCommand}" CommandParameter="bili_merge">
+            <StackPanel Spacing="10">
+              <Border Width="42" Height="42" CornerRadius="12" Background="#24EC4899" HorizontalAlignment="Left">
+                <PathIcon Data="M21,3H3A2,2 0 0,0 1,5V17A2,2 0 0,0 3,19H8V21H16V19H21A2,2 0 0,0 23,17V5A2,2 0 0,0 21,3M21,17H3V5H21V17M10,8V14L15,11L10,8Z"
+                          Width="20" Height="20" Foreground="#EC4899" />
+              </Border>
+              <TextBlock Text="B 站缓存音视频合并" FontSize="15.5" FontWeight="Bold" />
+              <TextBlock Text="自动识别并剥离 PC 客户端 9 字节 0x30 混淆头，零重编码高速无损合成为 MP4。"
+                         FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+            </StackPanel>
+          </Button>
+
+          <!-- Card 4: File Camouflage -->
+          <Button Classes="tool-card" Width="282" Height="148" Margin="0,0,14,14"
+                  Command="{Binding OpenToolCommand}" CommandParameter="disguise">
+            <StackPanel Spacing="10">
+              <Border Width="42" Height="42" CornerRadius="12" Background="#248B5CF6" HorizontalAlignment="Left">
+                <PathIcon Data="M12,1L3,5V11C3,16.55 6.84,21.74 12,23C17.16,21.74 21,16.55 21,11V5L12,1M12,7A2,2 0 0,1 14,9C14,9.74 13.6,10.39 13,10.73V14H11V10.73C10.4,10.39 10,9.74 10,9A2,2 0 0,1 12,7Z"
+                          Width="20" Height="20" Foreground="#8B5CF6" />
+              </Border>
+              <TextBlock Text="文件伪装 / 图种加密" FontSize="15.5" FontWeight="Bold" />
+              <TextBlock Text="将任意文件隐藏至图片/视频尾部，合成可正常预览的图种，支持一键扫描剥离还原。"
+                         FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+            </StackPanel>
+          </Button>
+
+          <!-- Card 5: Image Confusion -->
+          <Button Classes="tool-card" Width="282" Height="148" Margin="0,0,14,14"
+                  Command="{Binding OpenToolCommand}" CommandParameter="image_confusion">
+            <StackPanel Spacing="10">
+              <Border Width="42" Height="42" CornerRadius="12" Background="#2410B981" HorizontalAlignment="Left">
+                <PathIcon Data="M21,19V5C21,3.89 20.1,3 19,3H5A2,2 0 0,0 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19M8.5,13.5L11,16.5L14.5,12L19,18H5L8.5,13.5Z"
+                          Width="20" Height="20" Foreground="#10B981" />
+              </Border>
+              <TextBlock Text="图片像素混淆 &amp; 还原" FontSize="15.5" FontWeight="Bold" />
+              <TextBlock Text="支持 Gilbert2D 希尔伯特曲线 / 分块 / 行列 / XOR 四大无损可逆算法，附带双图实时预览。"
+                         FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+            </StackPanel>
+          </Button>
+
+          <!-- Card 6: EXIF Editor -->
+          <Button Classes="tool-card" Width="282" Height="148" Margin="0,0,14,14"
+                  Command="{Binding OpenToolCommand}" CommandParameter="exif_editor">
+            <StackPanel Spacing="10">
+              <Border Width="42" Height="42" CornerRadius="12" Background="#24F59E0B" HorizontalAlignment="Left">
+                <PathIcon Data="M4,4H7L9,2H15L17,4H20A2,2 0 0,1 22,6V18A2,2 0 0,1 20,20H4A2,2 0 0,1 2,18V6A2,2 0 0,1 4,4M12,7A5,5 0 0,0 7,12A5,5 0 0,0 12,17A5,5 0 0,0 17,12A5,5 0 0,0 12,7Z"
+                          Width="20" Height="20" Foreground="#F59E0B" />
+              </Border>
+              <TextBlock Text="EXIF 检测 &amp; 隐私去 GPS" FontSize="15.5" FontWeight="Bold" />
+              <TextBlock Text="检测照片内嵌的机型、快门与经纬度坐标，二进制无损剥离元数据段而不重新压缩画质。"
+                         FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+            </StackPanel>
+          </Button>
+
+          <!-- Card 7: Batch Rename -->
+          <Button Classes="tool-card" Width="282" Height="148" Margin="0,0,14,14"
+                  Command="{Binding OpenToolCommand}" CommandParameter="batch_rename">
+            <StackPanel Spacing="10">
+              <Border Width="42" Height="42" CornerRadius="12" Background="#2406B6D4" HorizontalAlignment="Left">
+                <PathIcon Data="M18.41,5.8L17.2,4.59C16.41,3.8 15.14,3.8 14.36,4.59L4,14.95V19H8.05L18.41,8.64C19.2,7.86 19.2,6.59 18.41,5.8M6.88,17H6V16.12L14.06,8.06L14.94,8.94L6.88,17Z"
+                          Width="20" Height="20" Foreground="#06B6D4" />
+              </Border>
+              <TextBlock Text="批量重命名引擎" FontSize="15.5" FontWeight="Bold" />
+              <TextBlock Text="前缀/后缀/正则查找替换/智能序号/统一扩展名，支持实时 Diff 预览与一键撤销。"
+                         FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+            </StackPanel>
+          </Button>
+
+          <!-- Card 8: Magic Detector -->
+          <Button Classes="tool-card" Width="282" Height="148" Margin="0,0,14,14"
+                  Command="{Binding OpenToolCommand}" CommandParameter="magic_detect">
+            <StackPanel Spacing="10">
+              <Border Width="42" Height="42" CornerRadius="12" Background="#24EF4444" HorizontalAlignment="Left">
+                <PathIcon Data="M9.5,3A6.5,6.5 0 0,1 16,9.5C16,11.11 15.41,12.59 14.44,13.73L14.71,14H15.5L20.5,19L19,20.5L14,15.5V14.71L13.73,14.44C12.59,15.41 11.11,16 9.5,16A6.5,6.5 0 0,1 3,9.5A6.5,6.5 0 0,1 9.5,3M9.5,5C7,5 5,7 5,9.5C5,12 7,14 9.5,14C12,14 14,12 14,9.5C14,7 12,5 9.5,5Z"
+                          Width="20" Height="20" Foreground="#EF4444" />
+              </Border>
+              <TextBlock Text="魔数检测 &amp; 伪装修复" FontSize="15.5" FontWeight="Bold" />
+              <TextBlock Text="绕过后缀名直读二进制魔数、识别 RAR5/7z/ZIP 真实分卷号，并支持一键修复伪装扩展名。"
+                         FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+            </StackPanel>
+          </Button>
+
+        </WrapPanel>
       </StackPanel>
     </ScrollViewer>
+
+    <!-- ================================================================== -->
+    <!-- ACTIVE TOOL WORKSPACE (With "← 返回高级工具箱" Header)              -->
+    <!-- ================================================================== -->
+    <Grid IsVisible="{Binding IsToolActive}" RowDefinitions="Auto,12,*">
+
+      <!-- Top Back Bar -->
+      <Border Grid.Row="0" Classes="glass-card" Padding="14,10">
+        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+          <Button Classes="glass-btn" Command="{Binding ReturnToHubCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <PathIcon Data="M20,11V13H8L13.5,18.5L12.08,19.92L4.16,12L12.08,4.08L13.5,5.5L8,11H20Z"
+                        Width="14" Height="14" />
+              <TextBlock Text="返回高级工具箱" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <TextBlock Text="{Binding ActiveToolTitle}" FontSize="17" FontWeight="Bold" VerticalAlignment="Center" />
+        </StackPanel>
+      </Border>
+
+      <!-- Tool Content Area -->
+      <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+        <StackPanel MaxWidth="920" HorizontalAlignment="Left" Spacing="14" Margin="0,0,12,20">
+
+          <!-- 1. BATCH COMPRESS -->
+          <Border Classes="glass-card" Padding="20" IsVisible="{Binding IsBatchCompressTool}">
+            <StackPanel Spacing="14">
+              <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+                <TextBlock Text="待压缩文件 / 文件夹队列" FontSize="14.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Classes="glass-btn" Margin="8,0,0,0" Content="+ 添加文件" Click="PickBatchCompressFiles_Click" />
+                <Button Grid.Column="2" Classes="glass-btn" Margin="8,0,0,0" Content="+ 添加目录" Click="PickBatchCompressFolder_Click" />
+                <Button Grid.Column="3" Classes="glass-btn" Margin="8,0,0,0" Content="清空" Command="{Binding ClearBatchCompressItemsCommand}" />
+              </Grid>
+
+              <Border Background="{DynamicResource GlassControlBrush}" CornerRadius="12" Padding="8" MinHeight="120" MaxHeight="220">
+                <ListBox ItemsSource="{Binding BatchCompressItems}" Background="Transparent" BorderThickness="0">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="x:String">
+                      <Grid ColumnDefinitions="*,Auto" Margin="2">
+                        <TextBlock Text="{Binding}" FontSize="12.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                        <Button Grid.Column="1" Classes="crumb-btn" Content="移除" FontSize="11.5"
+                                Command="{Binding $parent[UserControl].((vm:AdvancedToolsViewModel)DataContext).RemoveBatchCompressItemCommand}"
+                                CommandParameter="{Binding}" />
+                      </Grid>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+              </Border>
+
+              <Grid ColumnDefinitions="*,14,*">
+                <StackPanel Grid.Column="0" Spacing="4">
+                  <TextBlock Text="目标格式" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                  <ComboBox ItemsSource="{Binding BatchCompressFormats}" SelectedIndex="{Binding BcFormatIndex}" HorizontalAlignment="Stretch" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Spacing="4">
+                  <TextBlock Text="输出目录（留空则默认首个文件所在目录）" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBox Text="{Binding BcOutputDir}" />
+                    <Button Grid.Column="1" Classes="glass-btn" Margin="8,0,0,0" Content="选择..." Click="PickBatchCompressOutDir_Click" />
+                  </Grid>
+                </StackPanel>
+              </Grid>
+
+              <StackPanel Orientation="Horizontal" Spacing="20">
+                <RadioButton GroupName="HubBcMode" IsChecked="{Binding BcMerged}" Content="合并为一个压缩包" FontSize="13" />
+                <RadioButton GroupName="HubBcMode" IsChecked="{Binding BcSeparate}" Content="每个条目分别独立打包" FontSize="13" />
+              </StackPanel>
+
+              <StackPanel Spacing="4" IsVisible="{Binding BcMerged}">
+                <TextBlock Text="合并压缩包文件名（默认当日日期 yyyyMMdd）" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                <TextBox Text="{Binding BcMergedName}" />
+              </StackPanel>
+
+              <Grid ColumnDefinitions="*,14,Auto">
+                <StackPanel Grid.Column="0" Spacing="4">
+                  <TextBlock Text="加密密码（可选，留空不加密）" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                  <TextBox Text="{Binding BcPassword}" PasswordChar="•" />
+                </StackPanel>
+                <CheckBox Grid.Column="2" IsChecked="{Binding BcRememberPassword}" Content="记住密码" VerticalAlignment="Bottom" Margin="0,0,0,6" />
+              </Grid>
+
+              <Button Classes="primary" Content="立即开始批量压缩" Command="{Binding RunBatchCompressCommand}" HorizontalAlignment="Left" />
+            </StackPanel>
+          </Border>
+
+          <!-- 2. EZCONVERT -->
+          <Border Classes="glass-card" Padding="20" IsVisible="{Binding IsEzConvertTool}">
+            <StackPanel Spacing="12">
+              <TextBlock Text="输入媒体文件" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBox Text="{Binding ConvInputPath}" Watermark="选择 MP4 / MKV / MOV / AVI / MP3 / WAV..." />
+                <Button Grid.Column="1" Classes="glass-btn" Margin="8,0,0,0" Content="浏览..." Click="PickConvInput_Click" />
+              </Grid>
+
+              <Grid ColumnDefinitions="*,14,*" >
+                <StackPanel Grid.Column="0" Spacing="4">
+                  <TextBlock Text="目标封装格式" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                  <ComboBox ItemsSource="{Binding ConvertFormats}" SelectedIndex="{Binding ConvFormatIndex}" HorizontalAlignment="Stretch" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Spacing="4">
+                  <TextBlock Text="输出路径（留空自动生成）" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                  <TextBox Text="{Binding ConvOutputPath}" Watermark="自动生成 *_converted.ext" />
+                </StackPanel>
+              </Grid>
+
+              <Grid ColumnDefinitions="*,14,*,14,*">
+                <StackPanel Grid.Column="0" Spacing="4">
+                  <TextBlock Text="视频画质 CRF (14-35)" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                  <NumericUpDown Value="{Binding ConvCrf}" Minimum="14" Maximum="35" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Spacing="4">
+                  <TextBlock Text="起始时间（如 00:00:10）" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                  <TextBox Text="{Binding ConvStartTime}" Watermark="可选" />
+                </StackPanel>
+                <StackPanel Grid.Column="4" Spacing="4">
+                  <TextBlock Text="截取时长（如 00:00:30）" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                  <TextBox Text="{Binding ConvDuration}" Watermark="可选" />
+                </StackPanel>
+              </Grid>
+
+              <Button Classes="primary" Content="开始高速转换" Command="{Binding RunEzConvertCommand}" HorizontalAlignment="Left" Margin="0,4,0,0" />
+            </StackPanel>
+          </Border>
+
+          <!-- 3. BILIBILI CACHE MERGE -->
+          <Border Classes="glass-card" Padding="20" IsVisible="{Binding IsBiliTool}">
+            <StackPanel Spacing="12">
+              <TextBlock Text="支持 PC 客户端加密 9 字节 0x30 头部自动脱壳 + FFmpeg 零重编码合并。"
+                         FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBox Text="{Binding BiliVideoM4sPath}" Watermark="视频流缓存文件 (.m4s)" />
+                <Button Grid.Column="1" Classes="glass-btn" Margin="8,0,0,0" Content="选视频流..." Click="PickBiliVideo_Click" />
+              </Grid>
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBox Text="{Binding BiliAudioM4sPath}" Watermark="音频流缓存文件 (.m4s)" />
+                <Button Grid.Column="1" Classes="glass-btn" Margin="8,0,0,0" Content="选音频流..." Click="PickBiliAudio_Click" />
+              </Grid>
+              <TextBox Text="{Binding BiliOutputMp4Path}" Watermark="输出 MP4 路径（留空则自动生成在视频流同目录）" />
+              <Button Classes="primary" Content="开始无损封装 MP4" Command="{Binding MergeBiliCommand}" HorizontalAlignment="Left" />
+            </StackPanel>
+          </Border>
+
+          <!-- 4. FILE CAMOUFLAGE -->
+          <StackPanel Spacing="14" IsVisible="{Binding IsCamoTool}">
+            <Border Classes="glass-card" Padding="20">
+              <StackPanel Spacing="12">
+                <TextBlock Text="合成图种 / 视频种" FontSize="15.5" FontWeight="Bold" />
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBox Text="{Binding CamoCarrierPath}" Watermark="载体图片或视频 (JPG / PNG / MP4)..." />
+                  <Button Grid.Column="1" Classes="glass-btn" Margin="8,0,0,0" Content="选载体..." Click="PickCamoCarrier_Click" />
+                </Grid>
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBox Text="{Binding CamoPayloadPath}" Watermark="待隐藏的私密文件或压缩包..." />
+                  <Button Grid.Column="1" Classes="glass-btn" Margin="8,0,0,0" Content="选载荷..." Click="PickCamoPayload_Click" />
+                </Grid>
+                <Grid ColumnDefinitions="*,14,*">
+                  <TextBox Grid.Column="0" Text="{Binding CamoPassword}" PasswordChar="•" Watermark="内嵌归档密码（可选）" />
+                  <TextBox Grid.Column="2" Text="{Binding CamoOutputPath}" Watermark="输出路径（留空自动生成）" />
+                </Grid>
+                <Button Classes="primary" Content="立即合成伪装图种" Command="{Binding CreateSeedCommand}" HorizontalAlignment="Left" />
+              </StackPanel>
+            </Border>
+
+            <Border Classes="glass-card" Padding="20">
+              <StackPanel Spacing="12">
+                <TextBlock Text="图种还原（二进制扫描尾部嵌套归档）" FontSize="15.5" FontWeight="Bold" />
+                <Grid ColumnDefinitions="*,Auto,Auto">
+                  <TextBox Text="{Binding CamoRestoreInputPath}" Watermark="选择疑似包含隐藏压缩包的图片或视频..." />
+                  <Button Grid.Column="1" Classes="glass-btn" Margin="8,0,0,0" Content="浏览..." Click="PickCamoRestore_Click" />
+                  <Button Grid.Column="2" Classes="primary" Margin="8,0,0,0" Content="扫描并提取" Command="{Binding RestoreSeedCommand}" />
+                </Grid>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+
+          <!-- 5. IMAGE CONFUSION (WITH LIVE SIDE-BY-SIDE PREVIEW) -->
+          <Border Classes="glass-card" Padding="20" IsVisible="{Binding IsImageTool}">
+            <StackPanel Spacing="14">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBox Text="{Binding ImgInputPath}" Watermark="选择输入图片 (PNG / JPG / WEBP / BMP)..." />
+                <Button Grid.Column="1" Classes="glass-btn" Margin="8,0,0,0" Content="选图片..." Click="PickImgInput_Click" />
+              </Grid>
+
+              <Grid ColumnDefinitions="2*,12,*,12,*">
+                <StackPanel Grid.Column="0" Spacing="4">
+                  <TextBlock Text="混淆算法" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                  <ComboBox ItemsSource="{Binding ImageAlgorithms}" SelectedIndex="{Binding ImgAlgoIndex}" HorizontalAlignment="Stretch" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Spacing="4">
+                  <TextBlock Text="数字密钥 (Seed)" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                  <TextBox Text="{Binding ImgSeed}" />
+                </StackPanel>
+                <StackPanel Grid.Column="4" Spacing="4">
+                  <TextBlock Text="分块大小 (px)" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                  <TextBox Text="{Binding ImgBlockSize}" />
+                </StackPanel>
+              </Grid>
+
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <Button Classes="primary" Content="执行无损混淆" Command="{Binding EncryptImageCommand}" />
+                <Button Classes="glass-btn" Content="执行无损还原" Command="{Binding DecryptImageCommand}" />
+                <Button Classes="glass-btn" Content="将结果设为输入（验证还原）"
+                        IsVisible="{Binding HasImgOutput}"
+                        Command="{Binding SwapImageOutputToInputCommand}" />
+              </StackPanel>
+
+              <!-- Side-by-side Live Preview -->
+              <Grid ColumnDefinitions="*,14,*">
+                <Border Grid.Column="0" Background="{DynamicResource GlassControlBrush}" CornerRadius="14" Padding="10" Height="260">
+                  <Grid RowDefinitions="Auto,*">
+                    <TextBlock Text="原始 / 输入图片预览" FontSize="11.5" FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,6" />
+                    <Image Grid.Row="1" Source="{Binding ImgInputPreview}" Stretch="Uniform" />
+                  </Grid>
+                </Border>
+                <Border Grid.Column="2" Background="{DynamicResource GlassControlBrush}" CornerRadius="14" Padding="10" Height="260">
+                  <Grid RowDefinitions="Auto,*">
+                    <TextBlock Text="处理后结果预览" FontSize="11.5" FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,6" />
+                    <Image Grid.Row="1" Source="{Binding ImgOutputPreview}" Stretch="Uniform" />
+                  </Grid>
+                </Border>
+              </Grid>
+            </StackPanel>
+          </Border>
+
+          <!-- 6. EXIF EDITOR -->
+          <Border Classes="glass-card" Padding="20" IsVisible="{Binding IsExifTool}">
+            <StackPanel Spacing="12">
+              <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+                <TextBox Text="{Binding ExifInputPath}" Watermark="选择 JPEG / JPG 照片..." />
+                <Button Grid.Column="1" Classes="glass-btn" Margin="8,0,0,0" Content="浏览..." Click="PickExifInput_Click" />
+                <Button Grid.Column="2" Classes="glass-btn" Margin="8,0,0,0" Content="读取 EXIF" Command="{Binding InspectExifCommand}" />
+                <Button Grid.Column="3" Classes="primary" Margin="8,0,0,0" Content="无损清除隐私" Command="{Binding StripExifCommand}" />
+              </Grid>
+              <Border Background="{DynamicResource GlassControlBrush}" CornerRadius="12" Padding="14">
+                <SelectableTextBlock Text="{Binding ExifReport}" FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
+                                     FontSize="12.5" LineHeight="20" TextWrapping="Wrap" />
+              </Border>
+            </StackPanel>
+          </Border>
+
+          <!-- 7. BATCH RENAME -->
+          <Border Classes="glass-card" Padding="20" IsVisible="{Binding IsRenameTool}">
+            <StackPanel Spacing="12">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBox Text="{Binding RenameFolderPath}" Watermark="选择目标文件夹..." />
+                <Button Grid.Column="1" Classes="glass-btn" Margin="8,0,0,0" Content="选目录..." Click="PickRenameFolder_Click" />
+              </Grid>
+              <Grid ColumnDefinitions="*,12,*,12,*">
+                <TextBox Grid.Column="0" Text="{Binding RenamePrefix}" Watermark="添加前缀" />
+                <TextBox Grid.Column="2" Text="{Binding RenameSuffix}" Watermark="添加后缀" />
+                <TextBox Grid.Column="4" Text="{Binding RenameNewExt}" Watermark="新扩展名（不含点）" />
+              </Grid>
+              <Grid ColumnDefinitions="*,12,*">
+                <TextBox Grid.Column="0" Text="{Binding RenameFind}" Watermark="查找文本或正则表达式" />
+                <TextBox Grid.Column="2" Text="{Binding RenameReplace}" Watermark="替换为" />
+              </Grid>
+              <StackPanel Orientation="Horizontal" Spacing="16">
+                <CheckBox IsChecked="{Binding RenameUseRegex}" Content="启用正则表达式" />
+                <CheckBox IsChecked="{Binding RenameAddNumbering}" Content="自动附加序号 (_001)" />
+              </StackPanel>
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <Button Classes="glass-btn" Content="生成预览" Command="{Binding PreviewRenameCommand}" />
+                <Button Classes="primary" Content="执行重命名" Command="{Binding ExecuteRenameCommand}" />
+                <Button Classes="glass-btn" Content="撤销上次操作" Command="{Binding UndoRenameCommand}" />
+              </StackPanel>
+              <Border Background="{DynamicResource GlassControlBrush}" CornerRadius="12" Padding="10" MaxHeight="260">
+                <ListBox ItemsSource="{Binding RenamePreviewItems}" Background="Transparent" BorderThickness="0">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="tools:RenamePlanItem">
+                      <Grid ColumnDefinitions="*,Auto,*">
+                        <TextBlock Grid.Column="0" Text="{Binding OldName}" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="1" Text="→" Margin="10,0" Foreground="{DynamicResource AccentBrush}" FontWeight="Bold" />
+                        <TextBlock Grid.Column="2" Text="{Binding NewName}" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                      </Grid>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+              </Border>
+            </StackPanel>
+          </Border>
+
+          <!-- 8. MAGIC DETECTOR & ONE-CLICK DISGUISE FIX -->
+          <Border Classes="glass-card" Padding="20" IsVisible="{Binding IsMagicTool}">
+            <StackPanel Spacing="12">
+              <Grid ColumnDefinitions="*,Auto,Auto">
+                <TextBox Text="{Binding MagicInputPath}" Watermark="选择任意疑似伪装、改后缀或乱码分卷文件..." />
+                <Button Grid.Column="1" Classes="glass-btn" Margin="8,0,0,0" Content="浏览..." Click="PickMagicInput_Click" />
+                <Button Grid.Column="2" Classes="primary" Margin="8,0,0,0" Content="深度检测" Command="{Binding RunMagicInspectCommand}" />
+              </Grid>
+              <Border Background="{DynamicResource GlassControlBrush}" CornerRadius="12" Padding="14">
+                <SelectableTextBlock Text="{Binding MagicReport}" FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
+                                     FontSize="12.5" LineHeight="21" TextWrapping="Wrap" />
+              </Border>
+              <Border IsVisible="{Binding HasMagicFixSuggestion}"
+                      Background="{DynamicResource PrimaryContainerBrush}" CornerRadius="12" Padding="14,10">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock VerticalAlignment="Center" FontSize="12.5" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap">
+                    <Run Text="检测到可修复后缀，建议更名为：" /><Run Text="{Binding MagicSuggestedFixName}" FontWeight="Bold" />
+                  </TextBlock>
+                  <Button Grid.Column="1" Classes="primary" Margin="12,0,0,0" Content="一键修复文件名" Command="{Binding ApplyMagicFixExtensionCommand}" />
+                </Grid>
+              </Border>
+            </StackPanel>
+          </Border>
+
+        </StackPanel>
+      </ScrollViewer>
+    </Grid>
   </Grid>
 </UserControl>

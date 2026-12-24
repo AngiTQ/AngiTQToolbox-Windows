@@ -1,3 +1,4 @@
+using System.Linq;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
@@ -26,6 +27,16 @@ public partial class AppManagerView : UserControl
         {
             vm.ApkFilePath = p;
             await vm.AnalyzeApkAsync();
+        }
+    }
+
+    private async void CopyUninstallCommand_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string cmd } && !string.IsNullOrWhiteSpace(cmd))
+        {
+            var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+            if (clipboard != null)
+                await clipboard.SetTextAsync(cmd);
         }
     }
 }

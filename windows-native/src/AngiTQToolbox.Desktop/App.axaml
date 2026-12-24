@@ -5,30 +5,40 @@
   <Application.Styles>
     <FluentTheme />
 
-    <!-- Global Typography & LiquidGlass Controls -->
     <Style Selector="Window">
       <Setter Property="FontFamily" Value="Microsoft YaHei UI, Segoe UI, Noto Sans CJK SC, sans-serif" />
-      <Setter Property="Background" Value="{DynamicResource AppCanvasBrush}" />
+      <Setter Property="Background" Value="{DynamicResource AppBackdropBrush}" />
       <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
     </Style>
 
+    <!-- Exact v2.0.11 LiquidGlassCard -->
     <Style Selector="Border.glass-card">
-      <Setter Property="Background" Value="{DynamicResource GlassSurfaceBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource GlassBorderBrush}" />
+      <Setter Property="Background" Value="{DynamicResource GlassCardBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource GlassBorderGradientBrush}" />
       <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="14" />
+      <Setter Property="CornerRadius" Value="18" />
+    </Style>
+
+    <!-- Exact v2.0.11 LiquidGlassCapsule (Floating Nav Rail & Bottom Multi-Select Bar) -->
+    <Style Selector="Border.glass-capsule">
+      <Setter Property="Background" Value="{DynamicResource GlassCapsuleBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource GlassCapsuleBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="24" />
+      <Setter Property="BoxShadow" Value="{DynamicResource CapsuleShadow}" />
     </Style>
 
     <Style Selector="Border.glass-sidebar">
-      <Setter Property="Background" Value="{DynamicResource SidebarSurfaceBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource GlassBorderBrush}" />
-      <Setter Property="BorderThickness" Value="0,0,1,0" />
+      <Setter Property="Background" Value="{DynamicResource GlassCardBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource GlassBorderGradientBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="18" />
     </Style>
 
     <Style Selector="Button.primary">
       <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
       <Setter Property="Foreground" Value="#FFFFFF" />
-      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="CornerRadius" Value="12" />
       <Setter Property="Padding" Value="14,8" />
       <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
@@ -37,79 +47,191 @@
       <Setter Property="Foreground" Value="#FFFFFF" />
     </Style>
 
+    <Style Selector="Button.danger">
+      <Setter Property="Background" Value="{DynamicResource DangerBrush}" />
+      <Setter Property="Foreground" Value="#FFFFFF" />
+      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="Padding" Value="14,8" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+
     <Style Selector="Button.glass-btn">
       <Setter Property="Background" Value="{DynamicResource GlassControlBrush}" />
       <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource GlassBorderBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource GlassSubtleBorderBrush}" />
       <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="10" />
-      <Setter Property="Padding" Value="12,7" />
+      <Setter Property="CornerRadius" Value="11" />
+      <Setter Property="Padding" Value="11,6" />
     </Style>
     <Style Selector="Button.glass-btn:pointerover /template/ ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource GlassControlHoverBrush}" />
+    </Style>
+
+    <Style Selector="Button.icon-circle">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+      <Setter Property="CornerRadius" Value="20" />
+      <Setter Property="Width" Value="40" />
+      <Setter Property="Height" Value="40" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.icon-circle:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource GlassControlBrush}" />
+    </Style>
+
+    <Style Selector="Button.rail-tab">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+      <Setter Property="CornerRadius" Value="16" />
+      <Setter Property="Padding" Value="4,10" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.rail-tab:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource GlassControlBrush}" />
+    </Style>
+    <Style Selector="Button.rail-tab.active">
+      <Setter Property="Background" Value="{DynamicResource PrimaryContainerBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+      <Setter Property="FontWeight" Value="Bold" />
     </Style>
 
     <Style Selector="Button.nav-item">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
       <Setter Property="CornerRadius" Value="10" />
-      <Setter Property="Padding" Value="12,10" />
+      <Setter Property="Padding" Value="10,7" />
       <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="HorizontalContentAlignment" Value="Left" />
     </Style>
+    <Style Selector="Button.nav-item:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource GlassControlBrush}" />
+    </Style>
     <Style Selector="Button.nav-item.active">
-      <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+      <Setter Property="Background" Value="{DynamicResource PrimaryContainerBrush}" />
       <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
       <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
 
+    <Style Selector="Button.crumb-btn">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="7,4" />
+      <Setter Property="FontSize" Value="12.5" />
+    </Style>
+    <Style Selector="Button.crumb-btn:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource PrimaryContainerBrush}" />
+    </Style>
+
+    <Style Selector="Button.tool-card">
+      <Setter Property="Background" Value="{DynamicResource GlassCardBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource GlassBorderGradientBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="18" />
+      <Setter Property="Padding" Value="18" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="VerticalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="VerticalContentAlignment" Value="Top" />
+    </Style>
+    <Style Selector="Button.tool-card:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource GlassControlBrush}" />
+    </Style>
+
     <Style Selector="TextBox">
-      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="CornerRadius" Value="11" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
     <Style Selector="ComboBox">
-      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="CornerRadius" Value="11" />
+    </Style>
+    <Style Selector="ContextMenu">
+      <Setter Property="Background" Value="{DynamicResource GlassCapsuleBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource GlassCapsuleBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="14" />
+      <Setter Property="Padding" Value="4" />
     </Style>
   </Application.Styles>
 
   <Application.Resources>
     <ResourceDictionary>
       <ResourceDictionary.ThemeDictionaries>
-        <!-- LiquidGlass Light Indigo -->
+        <!-- Exact v2.0.11 LightColorScheme (Indigo + Frosted White LiquidGlass) -->
         <ResourceDictionary x:Key="Light">
-          <SolidColorBrush x:Key="AppCanvasBrush" Color="#F4F6FB" />
-          <SolidColorBrush x:Key="SidebarSurfaceBrush" Color="#FBFDFE" />
-          <SolidColorBrush x:Key="GlassSurfaceBrush" Color="#FFFFFF" />
-          <SolidColorBrush x:Key="GlassControlBrush" Color="#F1F4FA" />
-          <SolidColorBrush x:Key="GlassControlHoverBrush" Color="#E6ECF7" />
-          <SolidColorBrush x:Key="GlassBorderBrush" Color="#E2E8F0" />
+          <LinearGradientBrush x:Key="AppBackdropBrush" StartPoint="0%,0%" EndPoint="100%,100%">
+            <GradientStop Color="#EEF2FF" Offset="0" />
+            <GradientStop Color="#F6F8FC" Offset="0.5" />
+            <GradientStop Color="#F0F9FF" Offset="1" />
+          </LinearGradientBrush>
+          <LinearGradientBrush x:Key="GlassCardBrush" StartPoint="0%,0%" EndPoint="0%,100%">
+            <GradientStop Color="#F6FFFFFF" Offset="0" />
+            <GradientStop Color="#EEFFFFFF" Offset="1" />
+          </LinearGradientBrush>
+          <LinearGradientBrush x:Key="GlassBorderGradientBrush" StartPoint="0%,0%" EndPoint="0%,100%">
+            <GradientStop Color="#CCFFFFFF" Offset="0" />
+            <GradientStop Color="#2E4F46E5" Offset="1" />
+          </LinearGradientBrush>
+          <SolidColorBrush x:Key="GlassCapsuleBrush" Color="#F2FFFFFF" />
+          <SolidColorBrush x:Key="GlassCapsuleBorderBrush" Color="#344F46E5" />
+          <SolidColorBrush x:Key="GlassSubtleBorderBrush" Color="#220F172A" />
+          <SolidColorBrush x:Key="GlassControlBrush" Color="#F1F5F9" />
+          <SolidColorBrush x:Key="GlassControlHoverBrush" Color="#E2E8F0" />
+          <SolidColorBrush x:Key="PrimaryContainerBrush" Color="#E0E7FF" />
           <SolidColorBrush x:Key="AccentBrush" Color="#4F46E5" />
           <SolidColorBrush x:Key="AccentHoverBrush" Color="#4338CA" />
           <SolidColorBrush x:Key="AccentSoftBrush" Color="#EEF2FF" />
-          <SolidColorBrush x:Key="SuccessBrush" Color="#059669" />
-          <SolidColorBrush x:Key="DangerBrush" Color="#DC2626" />
-          <SolidColorBrush x:Key="WarningBrush" Color="#D97706" />
+          <SolidColorBrush x:Key="SecondaryBrush" Color="#2563EB" />
+          <SolidColorBrush x:Key="SuccessBrush" Color="#10B981" />
+          <SolidColorBrush x:Key="DangerBrush" Color="#EF4444" />
+          <SolidColorBrush x:Key="WarningBrush" Color="#F59E0B" />
           <SolidColorBrush x:Key="TextPrimaryBrush" Color="#0F172A" />
-          <SolidColorBrush x:Key="TextSecondaryBrush" Color="#64748B" />
+          <SolidColorBrush x:Key="TextSecondaryBrush" Color="#475569" />
           <SolidColorBrush x:Key="OverlayBackdropBrush" Color="#660F172A" />
+          <SolidColorBrush x:Key="MarqueeFillBrush" Color="#264F46E5" />
+          <SolidColorBrush x:Key="MarqueeBorderBrush" Color="#CC4F46E5" />
+          <SolidColorBrush x:Key="SelectedRowBrush" Color="#264F46E5" />
+          <BoxShadows x:Key="CapsuleShadow">0 6 20 0 #1A0F172A</BoxShadows>
         </ResourceDictionary>
 
-        <!-- LiquidGlass OLED Dark Indigo -->
+        <!-- Exact v2.0.11 DarkColorScheme (Deep OLED Dark + Vibrant Indigo LiquidGlass) -->
         <ResourceDictionary x:Key="Dark">
-          <SolidColorBrush x:Key="AppCanvasBrush" Color="#060811" />
-          <SolidColorBrush x:Key="SidebarSurfaceBrush" Color="#0B0F1E" />
-          <SolidColorBrush x:Key="GlassSurfaceBrush" Color="#11162A" />
-          <SolidColorBrush x:Key="GlassControlBrush" Color="#192038" />
-          <SolidColorBrush x:Key="GlassControlHoverBrush" Color="#232D4D" />
-          <SolidColorBrush x:Key="GlassBorderBrush" Color="#252E4A" />
+          <LinearGradientBrush x:Key="AppBackdropBrush" StartPoint="0%,0%" EndPoint="100%,100%">
+            <GradientStop Color="#02040A" Offset="0" />
+            <GradientStop Color="#090B16" Offset="0.55" />
+            <GradientStop Color="#000000" Offset="1" />
+          </LinearGradientBrush>
+          <LinearGradientBrush x:Key="GlassCardBrush" StartPoint="0%,0%" EndPoint="0%,100%">
+            <GradientStop Color="#1F253D" Offset="0" />
+            <GradientStop Color="#EB161A28" Offset="1" />
+          </LinearGradientBrush>
+          <LinearGradientBrush x:Key="GlassBorderGradientBrush" StartPoint="0%,0%" EndPoint="0%,100%">
+            <GradientStop Color="#55A5B4FC" Offset="0" />
+            <GradientStop Color="#28CBD5E1" Offset="1" />
+          </LinearGradientBrush>
+          <SolidColorBrush x:Key="GlassCapsuleBrush" Color="#F0181D2E" />
+          <SolidColorBrush x:Key="GlassCapsuleBorderBrush" Color="#55A5B4FC" />
+          <SolidColorBrush x:Key="GlassSubtleBorderBrush" Color="#3B455E" />
+          <SolidColorBrush x:Key="GlassControlBrush" Color="#23293D" />
+          <SolidColorBrush x:Key="GlassControlHoverBrush" Color="#2D3550" />
+          <SolidColorBrush x:Key="PrimaryContainerBrush" Color="#2B2E66" />
           <SolidColorBrush x:Key="AccentBrush" Color="#686DF5" />
           <SolidColorBrush x:Key="AccentHoverBrush" Color="#7C80FF" />
-          <SolidColorBrush x:Key="AccentSoftBrush" Color="#1D2246" />
+          <SolidColorBrush x:Key="AccentSoftBrush" Color="#21274A" />
+          <SolidColorBrush x:Key="SecondaryBrush" Color="#3B82F6" />
           <SolidColorBrush x:Key="SuccessBrush" Color="#10B981" />
           <SolidColorBrush x:Key="DangerBrush" Color="#EF4444" />
           <SolidColorBrush x:Key="WarningBrush" Color="#F59E0B" />
           <SolidColorBrush x:Key="TextPrimaryBrush" Color="#F8FAFC" />
-          <SolidColorBrush x:Key="TextSecondaryBrush" Color="#94A3B8" />
+          <SolidColorBrush x:Key="TextSecondaryBrush" Color="#CBD5E1" />
           <SolidColorBrush x:Key="OverlayBackdropBrush" Color="#88020617" />
+          <SolidColorBrush x:Key="MarqueeFillBrush" Color="#33686DF5" />
+          <SolidColorBrush x:Key="MarqueeBorderBrush" Color="#DD818CF8" />
+          <SolidColorBrush x:Key="SelectedRowBrush" Color="#38686DF5" />
+          <BoxShadows x:Key="CapsuleShadow">0 8 24 0 #66000000</BoxShadows>
         </ResourceDictionary>
       </ResourceDictionary.ThemeDictionaries>
     </ResourceDictionary>

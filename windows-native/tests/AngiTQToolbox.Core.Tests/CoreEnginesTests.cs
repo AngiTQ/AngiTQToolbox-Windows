@@ -168,4 +168,69 @@ public class CoreEnginesTests
         Assert.StartsWith("ENC:", enc);
         Assert.Equal("AngiTQ@2026!", AppSettingsStore.DecryptPassword(enc));
     }
+
+    [Fact]
+    public void SplitArchiveAdvancedEngine_ReconstructsCrossPrefixRar5_AndSuggestsCleanName()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"angitq_rar5_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            // Minimal valid RAR5 signature + MAIN header (type=1, flags=0, arcFlags=0x03 [VOLUME|VOLNUM], volNum=v)
+            static byte[] MakeRar5Vol(byte volNum) =>
+                [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x01, 0x00, 0x03, volNum];
+
+            string p2 = Path.Combine(tmp, "random_b_part.bin");
+            string p1 = Path.Combine(tmp, "other_a_head.dat");
+            File.WriteAllBytes(p2, MakeRar5Vol(1));
+            File.WriteAllBytes(p1, MakeRar5Vol(0));
+
+            var recon = SplitArchiveAdvancedEngine.Reconstruct(p2);
+            Assert.True(recon.IsMultiVolume);
+            Assert.True(recon.UsedCrossPrefixChain);
+            Assert.Equal(2, recon.OrderedVolumes.Count);
+            Assert.Equal(p1, recon.PrimaryFile);
+
+            Assert.Equal("demo.7z.001", SplitArchiveAdvancedEngine.SuggestCleanSplitName("demo.7z.001.mp4"));
+            Assert.Equal("movie.part1.rar", SplitArchiveAdvancedEngine.SuggestCleanSplitName("movie.part1.rar.txt"));
+        }
+        finally
+        {
+            Directory.Delete(tmp, true);
+        }
+    }
+
+    [Fact]
+    public async Task FileOperations_ConflictDetection_HexDump_AndSha256_Work()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"angitq_ops_{Guid.NewGuid():N}");
+        string srcDir = Path.Combine(tmp, "src");
+        string dstDir = Path.Combine(tmp, "dst");
+        Directory.CreateDirectory(srcDir);
+        Directory.CreateDirectory(dstDir);
+        try
+        {
+            string s1 = Path.Combine(srcDir, "hello.txt");
+            string d1 = Path.Combine(dstDir, "hello.txt");
+            File.WriteAllText(s1, "AngiTQ-v3");
+            File.WriteAllText(d1, "OldContent");
+
+            var check = FileOperationsEngine.DetectPasteConflicts([s1], dstDir);
+            Assert.True(check.HasConflicts);
+            Assert.Equal(1, check.TotalConflicts);
+
+            FileOperationsEngine.ExecuteTransfer(s1, dstDir, isMove: false, ConflictStrategy.Rename);
+            Assert.True(File.Exists(Path.Combine(dstDir, "hello (1).txt")));
+
+            string sha = await FileOperationsEngine.ComputeSha256Async(s1);
+            Assert.Equal(64, sha.Length);
+
+            string hex = FileOperationsEngine.ReadHexDump(s1, 64);
+            Assert.Contains("41 6E 67 69 54 51", hex);
+        }
+        finally
+        {
+            Directory.Delete(tmp, true);
+        }
+    }
 }

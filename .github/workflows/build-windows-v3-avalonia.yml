@@ -1,4 +1,4 @@
-name: Build Windows v3.0 NativeAOT (.NET 9 + Avalonia + C++ Core)
+name: Build Windows v3.1 NativeAOT (.NET 9 + Avalonia + C++ Core)
 
 on:
   push:
@@ -16,7 +16,7 @@ on:
           - arm64
           - x64
       release_tag:
-        description: 'Optional tag (e.g. v3.0.0) to attach release assets to'
+        description: 'Optional tag (e.g. v3.1.0) to attach release assets to'
         required: false
         default: ''
         type: string
@@ -86,15 +86,15 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           Get-ChildItem dist-v3-x64 -Filter "*.pdb" | Remove-Item -Force
-          Compress-Archive -Path "dist-v3-x64\*" -DestinationPath "AngiTQToolbox-v3.0.0-Windows-x64-Portable.zip" -Force
+          Compress-Archive -Path "dist-v3-x64\*" -DestinationPath "AngiTQToolbox-v3.1.0-Windows-x64-Portable.zip" -Force
           & native/build-v3/Release/AngiTQPacker.exe `
             native/build-v3/Release/AngiTQSetup.exe `
             (Resolve-Path "dist-v3-x64").Path `
-            (Join-Path (Get-Location).Path "AngiTQToolbox-3.0.0.exe")
+            (Join-Path (Get-Location).Path "AngiTQToolbox-3.1.0.exe")
           if ($LASTEXITCODE -ne 0) { throw "AngiTQPacker failed" }
-          & ./AngiTQToolbox-3.0.0.exe --verify-payload
+          & ./AngiTQToolbox-3.1.0.exe --verify-payload
           if ($LASTEXITCODE -ne 0) { throw "Installer self-verification failed" }
-          Get-Item AngiTQToolbox-v3.0.0-Windows-x64-Portable.zip, AngiTQToolbox-3.0.0.exe | Format-Table Name, Length
+          Get-Item AngiTQToolbox-v3.1.0-Windows-x64-Portable.zip, AngiTQToolbox-3.1.0.exe | Format-Table Name, Length
 
       - name: Publish x64 NativeAOT Release Assets
         if: startsWith(github.ref, 'refs/tags/v3') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
@@ -109,19 +109,24 @@ jobs:
 
             ### 下载说明
             - **Windows x64 原生版（Intel / AMD 64位）**：
-              - 液态玻璃安装版：`AngiTQToolbox-3.0.0.exe`
-              - 绿色便携版：`AngiTQToolbox-v3.0.0-Windows-x64-Portable.zip`
+              - 液态玻璃安装版：`AngiTQToolbox-3.1.0.exe`
+              - 绿色便携版：`AngiTQToolbox-v3.1.0-Windows-x64-Portable.zip`
             - **Windows ARM64 原生版（骁龙 Snapdragon X / Surface Pro X / Windows 11 ARM64）**：
-              - 液态玻璃安装版：`AngiTQToolbox-3.0.0-arm64.exe`
-              - 绿色便携版：`AngiTQToolbox-v3.0.0-Windows-arm64-Portable.zip`
+              - 液态玻璃安装版：`AngiTQToolbox-3.1.0-arm64.exe`
+              - 绿色便携版：`AngiTQToolbox-v3.1.0-Windows-arm64-Portable.zip`
 
-            ### v3.0.0 核心升级
+            ### v3.1.0 核心升级（v2.0.11 全量功能与液态玻璃体验 100% 还原 + NativeAOT 秒开）
+            - **液态玻璃 UI 100% 还原**：完整复刻 v2.0.11 悬浮圆角导航栏、双态液态玻璃色彩与高光边框、全新矢量文件/文件夹/压缩包/APK 图标与圆形进度环
+            - **文件管理器满血交互**：列表 / 网格缩略图双视图（图片/视频帧/EXE 图标异步缩略图缓存）、鼠标拖拽框选多选、底部悬浮多选胶囊栏、文件与空白处右键菜单、全套桌面快捷键（Ctrl+Shift+N / Ctrl+A/C/X/V / F2 / F5 / Del / Shift+Del / Backspace / Esc）、粘贴与解压冲突解决弹窗、文本/Hex 十六进制查看器与 SHA-256 属性弹窗
+            - **智能压缩与批量解压引擎**：支持 RAR5/RAR4/7z/ZIP 二进制头分卷深度探测与跨前缀重建、批量压缩（合并 yyyyMMdd / 分别打包）、智能批量解压圆形进度+ETA+交互式密码/损坏恢复（重试/应用至全部/跳过并移入失败目录）
+            - **8 卡片高级工具箱 & 应用管理**：新增批量压缩引擎卡片、图片混淆双图实时预览、魔数检测一键修复伪装/分卷后缀、Windows 已装软件真实高清图标提取
+            - **原生 NativeAOT 架构**
             - **零 JVM · NativeAOT 极速冷启动**：启动速度相比 v2.x 提升 5–10 倍，内存占用显著降低，ARM64 端提升尤为明显。
             - **纯 C ABI 原生内核 (`angitq-core.dll`)**：集成 7-Zip 26.06（x64 MASM 汇编 / ARM64 NEON+Crypto 硬件加速）、bit7z 4.1.0、UnRAR 7.30 Final、0% 极速密码预检与 64 位零拷贝多卷流引擎。
             - **完整功能覆盖**：文件与压缩管理（支持拖拽、多卷、密码本、零解压预览、魔数检测）、7 大高级工具（图种/视频种伪装、4 种无损图片混淆、两阶段批量重命名+撤销、B站缓存无损合并、EzConvert 转换、EXIF 隐私清理、魔数检测）、Windows 已装软件管理与 Android APK AXML 解析器。
           files: |
-            AngiTQToolbox-v3.0.0-Windows-x64-Portable.zip
-            AngiTQToolbox-3.0.0.exe
+            AngiTQToolbox-v3.1.0-Windows-x64-Portable.zip
+            AngiTQToolbox-3.1.0.exe
           generate_release_notes: false
 
       - name: Upload x64 Build Artifacts
@@ -131,8 +136,8 @@ jobs:
           name: AngiTQToolbox-v3-Windows-x64
           retention-days: 5
           path: |
-            AngiTQToolbox-v3.0.0-Windows-x64-Portable.zip
-            AngiTQToolbox-3.0.0.exe
+            AngiTQToolbox-v3.1.0-Windows-x64-Portable.zip
+            AngiTQToolbox-3.1.0.exe
 
   build-v3-arm64:
     if: github.event_name != 'workflow_dispatch' || inputs.arch == 'all' || inputs.arch == 'arm64'
@@ -196,15 +201,15 @@ jobs:
           Assert-Arm64Pe "dist-v3-arm64/ffmpeg.exe"
           if (Test-Path "dist-v3-arm64/libSkiaSharp.dll") { Assert-Arm64Pe "dist-v3-arm64/libSkiaSharp.dll" }
           Get-ChildItem dist-v3-arm64 -Filter "*.pdb" | Remove-Item -Force
-          Compress-Archive -Path "dist-v3-arm64\*" -DestinationPath "AngiTQToolbox-v3.0.0-Windows-arm64-Portable.zip" -Force
+          Compress-Archive -Path "dist-v3-arm64\*" -DestinationPath "AngiTQToolbox-v3.1.0-Windows-arm64-Portable.zip" -Force
           & native/build-v3/Release/AngiTQPacker.exe `
             native/build-v3/Release/AngiTQSetup.exe `
             (Resolve-Path "dist-v3-arm64").Path `
-            (Join-Path (Get-Location).Path "AngiTQToolbox-3.0.0-arm64.exe")
+            (Join-Path (Get-Location).Path "AngiTQToolbox-3.1.0-arm64.exe")
           if ($LASTEXITCODE -ne 0) { throw "AngiTQPacker failed" }
-          & ./AngiTQToolbox-3.0.0-arm64.exe --verify-payload
+          & ./AngiTQToolbox-3.1.0-arm64.exe --verify-payload
           if ($LASTEXITCODE -ne 0) { throw "Installer self-verification failed" }
-          Get-Item AngiTQToolbox-v3.0.0-Windows-arm64-Portable.zip, AngiTQToolbox-3.0.0-arm64.exe | Format-Table Name, Length
+          Get-Item AngiTQToolbox-v3.1.0-Windows-arm64-Portable.zip, AngiTQToolbox-3.1.0-arm64.exe | Format-Table Name, Length
 
       - name: Publish ARM64 NativeAOT Release Assets
         if: startsWith(github.ref, 'refs/tags/v3') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
@@ -213,8 +218,8 @@ jobs:
           tag_name: ${{ inputs.release_tag || github.ref_name }}
           name: "AngiTQ工具箱 Windows 原生版 ${{ inputs.release_tag || github.ref_name }} (.NET 9 NativeAOT)"
           files: |
-            AngiTQToolbox-v3.0.0-Windows-arm64-Portable.zip
-            AngiTQToolbox-3.0.0-arm64.exe
+            AngiTQToolbox-v3.1.0-Windows-arm64-Portable.zip
+            AngiTQToolbox-3.1.0-arm64.exe
           generate_release_notes: false
 
       - name: Upload ARM64 Build Artifacts
@@ -224,5 +229,5 @@ jobs:
           name: AngiTQToolbox-v3-Windows-arm64
           retention-days: 5
           path: |
-            AngiTQToolbox-v3.0.0-Windows-arm64-Portable.zip
-            AngiTQToolbox-3.0.0-arm64.exe
+            AngiTQToolbox-v3.1.0-Windows-arm64-Portable.zip
+            AngiTQToolbox-3.1.0-arm64.exe

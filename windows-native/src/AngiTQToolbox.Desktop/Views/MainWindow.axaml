@@ -2,164 +2,187 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:AngiTQToolbox.Desktop.ViewModels"
         xmlns:views="using:AngiTQToolbox.Desktop.Views"
+        xmlns:ctrl="using:AngiTQToolbox.Desktop.Controls"
         x:Class="AngiTQToolbox.Desktop.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Title="{Binding AppTitle}"
         Icon="avares://AngiTQToolbox/Assets/app_icon.ico"
-        MinWidth="920" MinHeight="620"
+        MinWidth="760" MinHeight="540"
         DragDrop.AllowDrop="True">
 
-  <Grid ColumnDefinitions="212,*">
-    <!-- LiquidGlass Navigation Rail -->
-    <Border Grid.Column="0" Classes="glass-sidebar" Padding="14,18">
-      <Grid RowDefinitions="Auto,*,Auto">
-        <!-- App Identity -->
-        <StackPanel Grid.Row="0" Spacing="6" Margin="4,0,4,18">
-          <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-            <Border Width="36" Height="36" CornerRadius="10" ClipToBounds="True"
-                    Background="{DynamicResource AccentSoftBrush}">
-              <Image Source="avares://AngiTQToolbox/Assets/app_icon.png" Stretch="UniformToFill" />
-            </Border>
-            <StackPanel VerticalAlignment="Center">
-              <TextBlock Text="AngiTQ工具箱" FontSize="16" FontWeight="Bold" />
-              <TextBlock Text="v3.0 NativeAOT" FontSize="11" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" />
-            </StackPanel>
-          </StackPanel>
-        </StackPanel>
-
-        <!-- Primary Navigation -->
-        <StackPanel Grid.Row="1" Spacing="6">
-          <Button Classes="nav-item" Classes.active="{Binding IsFilesTab}"
-                  Command="{Binding SelectTabCommand}" CommandParameter="0">
-            <StackPanel Orientation="Horizontal" Spacing="10">
-              <TextBlock Text="📁" FontSize="15" />
-              <TextBlock Text="文件与压缩" FontSize="14" />
-            </StackPanel>
-          </Button>
-          <Button Classes="nav-item" Classes.active="{Binding IsToolsTab}"
-                  Command="{Binding SelectTabCommand}" CommandParameter="1">
-            <StackPanel Orientation="Horizontal" Spacing="10">
-              <TextBlock Text="🧰" FontSize="15" />
-              <TextBlock Text="高级工具箱" FontSize="14" />
-            </StackPanel>
-          </Button>
-          <Button Classes="nav-item" Classes.active="{Binding IsAppsTab}"
-                  Command="{Binding SelectTabCommand}" CommandParameter="2">
-            <StackPanel Orientation="Horizontal" Spacing="10">
-              <TextBlock Text="📦" FontSize="15" />
-              <TextBlock Text="应用与 APK" FontSize="14" />
-            </StackPanel>
-          </Button>
-          <Button Classes="nav-item" Classes.active="{Binding IsSettingsTab}"
-                  Command="{Binding SelectTabCommand}" CommandParameter="3">
-            <StackPanel Orientation="Horizontal" Spacing="10">
-              <TextBlock Text="⚙️" FontSize="15" />
-              <TextBlock Text="设置与密码本" FontSize="14" />
-            </StackPanel>
-          </Button>
-        </StackPanel>
-
-        <!-- Bottom Runtime Badge -->
-        <Border Grid.Row="2" Classes="glass-card" Padding="10,8">
-          <StackPanel Spacing="3">
-            <TextBlock Text="{Binding ArchBadge}" FontSize="11" FontWeight="SemiBold"
-                       Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap" />
-            <TextBlock Text="原生 C++ 引擎 · 零 JVM" FontSize="11"
+  <Grid>
+    <Grid ColumnDefinitions="Auto,*">
+      <!-- Exact v2.0.11 Floating 86dp LiquidGlassCapsule Navigation Rail -->
+      <Border Grid.Column="0" Classes="glass-capsule" Width="86" Margin="12,12,0,12" Padding="6,14">
+        <Grid RowDefinitions="Auto,*,Auto">
+          <!-- App Icon + Version -->
+          <StackPanel Grid.Row="0" HorizontalAlignment="Center" Spacing="4" Margin="0,0,0,18">
+            <Button Background="Transparent" Padding="0" Command="{Binding OpenSettingsCommand}" ToolTip.Tip="设置与关于">
+              <Border Width="46" Height="46" CornerRadius="14" ClipToBounds="True"
+                      BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1.5">
+                <Image Source="avares://AngiTQToolbox/Assets/app_icon.png" Stretch="UniformToFill" />
+              </Border>
+            </Button>
+            <TextBlock Text="AngiTQ" FontSize="11" FontWeight="Bold" HorizontalAlignment="Center"
+                       Foreground="{DynamicResource AccentBrush}" />
+            <TextBlock Text="{Binding VersionTag}" FontSize="9.5" HorizontalAlignment="Center"
                        Foreground="{DynamicResource TextSecondaryBrush}" />
           </StackPanel>
-        </Border>
+
+          <!-- 3 Primary Tabs (文件 / 工具 / 应用) -->
+          <StackPanel Grid.Row="1" Spacing="6">
+            <Button Classes="rail-tab" Classes.active="{Binding IsFilesTab}"
+                    Command="{Binding SelectTabCommand}" CommandParameter="0">
+              <StackPanel Spacing="4" HorizontalAlignment="Center">
+                <PathIcon Data="M10,4H4C2.89,4 2,4.89 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8C22,6.89 21.1,6 20,6H12L10,4Z"
+                          Width="20" Height="20" />
+                <TextBlock Text="文件" FontSize="11" HorizontalAlignment="Center" />
+              </StackPanel>
+            </Button>
+
+            <Button Classes="rail-tab" Classes.active="{Binding IsToolsTab}"
+                    Command="{Binding SelectTabCommand}" CommandParameter="1">
+              <StackPanel Spacing="4" HorizontalAlignment="Center">
+                <PathIcon Data="M22.7,19L13.6,9.9C14.5,7.6 14,4.9 12.1,3C10.1,1 7.1,0.6 4.7,1.7L9,6L6,9L1.6,4.7C0.4,7.1 0.9,10.1 2.9,12.1C4.8,14 7.5,14.5 9.8,13.6L18.9,22.7C19.3,23.1 19.9,23.1 20.3,22.7L22.6,20.4C23.1,20 23.1,19.3 22.7,19Z"
+                          Width="19" Height="19" />
+                <TextBlock Text="工具" FontSize="11" HorizontalAlignment="Center" />
+              </StackPanel>
+            </Button>
+
+            <Button Classes="rail-tab" Classes.active="{Binding IsAppsTab}"
+                    Command="{Binding SelectTabCommand}" CommandParameter="2">
+              <StackPanel Spacing="4" HorizontalAlignment="Center">
+                <PathIcon Data="M4,8H8V4H4M10,20H14V16H10M4,20H8V16H4M4,14H8V10H4M10,14H14V10H10M16,4V8H20V4M10,8H14V4H10M16,14H20V10H16M16,20H20V16H16V20Z"
+                          Width="19" Height="19" />
+                <TextBlock Text="应用" FontSize="11" HorizontalAlignment="Center" />
+              </StackPanel>
+            </Button>
+          </StackPanel>
+
+          <!-- Bottom Theme Toggle & Settings Buttons -->
+          <StackPanel Grid.Row="2" Spacing="6" HorizontalAlignment="Center">
+            <Button Classes="icon-circle" Command="{Binding ToggleQuickThemeCommand}" ToolTip.Tip="切换浅色 / 深色主题">
+              <PathIcon Data="M12,18C11.11,18 10.26,17.8 9.5,17.45C11.56,16.5 13,14.42 13,12C13,9.58 11.56,7.5 9.5,6.55C10.26,6.2 11.11,6 12,6A6,6 0 0,1 18,12A6,6 0 0,1 12,18M20,8.69V4H15.31L12,0.69L8.69,4H4V8.69L0.69,12L4,15.31V20H8.69L12,23.31L15.31,20H20V15.31L23.31,12L20,8.69Z"
+                        Width="19" Height="19" />
+            </Button>
+            <Button Classes="icon-circle" Command="{Binding OpenSettingsCommand}" ToolTip.Tip="设置、密码本与关于">
+              <PathIcon Data="M12,15.5A3.5,3.5 0 0,1 8.5,12A3.5,3.5 0 0,1 12,8.5A3.5,3.5 0 0,1 15.5,12A3.5,3.5 0 0,1 12,15.5M19.43,12.97C19.47,12.65 19.5,12.33 19.5,12C19.5,11.67 19.47,11.34 19.43,11L21.54,9.37C21.73,9.22 21.78,8.95 21.66,8.73L19.66,5.27C19.54,5.05 19.27,4.96 19.05,5.05L16.56,6.05C16.04,5.66 15.5,5.32 14.87,5.07L14.5,2.42C14.46,2.18 14.25,2 14,2H10C9.75,2 9.54,2.18 9.5,2.42L9.13,5.07C8.5,5.32 7.96,5.66 7.44,6.05L4.95,5.05C4.73,4.96 4.46,5.05 4.34,5.27L2.34,8.73C2.21,8.95 2.27,9.22 2.46,9.37L4.57,11C4.53,11.34 4.5,11.67 4.5,12C4.5,12.33 4.53,12.65 4.57,12.97L2.46,14.63C2.27,14.78 2.21,15.05 2.34,15.27L4.34,18.73C4.46,18.95 4.73,19.03 4.95,18.95L7.44,17.94C7.96,18.34 8.5,18.68 9.13,18.93L9.5,21.58C9.54,21.82 9.75,22 10,22H14C14.25,22 14.46,21.82 14.5,21.58L14.87,18.93C15.5,18.67 16.04,18.34 16.56,17.94L19.05,18.95C19.27,19.03 19.54,18.95 19.66,18.73L21.66,15.27C21.78,15.05 21.73,14.78 21.54,14.63L19.43,12.97Z"
+                        Width="19" Height="19" />
+            </Button>
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- Active Tab Workspace -->
+      <Grid Grid.Column="1">
+        <views:FileManagerView DataContext="{Binding FileManager}" IsVisible="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).IsFilesTab}" />
+        <views:AdvancedToolsView DataContext="{Binding AdvancedTools}" IsVisible="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).IsToolsTab}" />
+        <views:AppManagerView DataContext="{Binding AppManager}" IsVisible="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).IsAppsTab}" />
+      </Grid>
+    </Grid>
+
+    <!-- Exact v2.0.11 Bottom-Right Persistent Floating Task Progress Card (Non-blocking!) -->
+    <Border IsVisible="{Binding IsTaskRunning}"
+            Classes="glass-capsule" CornerRadius="18" Width="360" Padding="14"
+            HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,18,18">
+      <Grid ColumnDefinitions="56,*,Auto">
+        <ctrl:CircularProgressRing Grid.Column="0" Width="48" Height="48" StrokeThickness="5"
+                                   Value="{Binding TaskProgress}"
+                                   AccentBrush="{DynamicResource AccentBrush}" />
+        <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center" Margin="8,0">
+          <TextBlock Text="{Binding TaskTitle}" FontSize="13.5" FontWeight="Bold" TextTrimming="CharacterEllipsis" />
+          <TextBlock Text="{Binding TaskStatus}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+          <TextBlock Text="{Binding TaskEta}" FontSize="11" Foreground="{DynamicResource AccentBrush}" IsVisible="{Binding TaskEta.Length}" />
+        </StackPanel>
+        <Button Grid.Column="2" Classes="glass-btn" Content="取消" Padding="10,5" VerticalAlignment="Center"
+                Command="{Binding CancelTaskCommand}" />
       </Grid>
     </Border>
 
-    <!-- Main Workspace Area -->
-    <Grid Grid.Column="1">
-      <views:FileManagerView DataContext="{Binding FileManager}" IsVisible="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).IsFilesTab}" />
-      <views:AdvancedToolsView DataContext="{Binding AdvancedTools}" IsVisible="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).IsToolsTab}" />
-      <views:AppManagerView DataContext="{Binding AppManager}" IsVisible="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).IsAppsTab}" />
+    <!-- Exact v2.0.11 Top-Right Color-Coded Floating Toast Stack -->
+    <Border IsVisible="{Binding IsToastVisible}"
+            Classes="glass-capsule" CornerRadius="14" Padding="16,10"
+            HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,14,18,0" MaxWidth="460">
+      <StackPanel Orientation="Horizontal" Spacing="10">
+        <Ellipse Width="10" Height="10" VerticalAlignment="Center" Fill="{DynamicResource AccentBrush}" IsVisible="{Binding !ToastIsError}" />
+        <Ellipse Width="10" Height="10" VerticalAlignment="Center" Fill="{DynamicResource DangerBrush}" IsVisible="{Binding ToastIsError}" />
+        <TextBlock Text="{Binding ToastMessage}" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap" MaxWidth="400" />
+      </StackPanel>
+    </Border>
 
-      <!-- Settings & Password Book Tab -->
-      <ScrollViewer IsVisible="{Binding IsSettingsTab}" Padding="24">
-        <StackPanel Spacing="18" MaxWidth="780" HorizontalAlignment="Left">
-          <TextBlock Text="设置与引擎状态" FontSize="22" FontWeight="Bold" />
-
-          <!-- Theme Card -->
-          <Border Classes="glass-card" Padding="18">
-            <StackPanel Spacing="12">
-              <TextBlock Text="外观主题 (LiquidGlass)" FontSize="15" FontWeight="SemiBold" />
-              <ComboBox SelectedIndex="{Binding ThemeModeIndex}" Width="240">
-                <ComboBoxItem Content="跟随 Windows 系统主题" />
-                <ComboBoxItem Content="浅色毛玻璃 (Light Indigo)" />
-                <ComboBoxItem Content="深邃暗夜 (OLED Dark)" />
-              </ComboBox>
+    <!-- Exact v2.0.11 Settings & About Modal Dialog -->
+    <Border IsVisible="{Binding IsSettingsDialogOpen}" Background="{DynamicResource OverlayBackdropBrush}">
+      <Border Classes="glass-card" Width="620" MaxHeight="680" Padding="24" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <Grid RowDefinitions="Auto,*,Auto">
+          <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,16">
+            <Border Grid.Column="0" Width="44" Height="44" CornerRadius="12" ClipToBounds="True" Margin="0,0,12,0">
+              <Image Source="avares://AngiTQToolbox/Assets/app_icon.png" Stretch="UniformToFill" />
+            </Border>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+              <TextBlock Text="设置、密码本与关于" FontSize="18" FontWeight="Bold" />
+              <TextBlock Text="{Binding ArchBadge}" FontSize="12" Foreground="{DynamicResource AccentBrush}" />
             </StackPanel>
-          </Border>
+            <Button Grid.Column="2" Classes="glass-btn" Content="关闭" Command="{Binding CloseSettingsCommand}" />
+          </Grid>
 
-          <!-- Engine Status Card -->
-          <Border Classes="glass-card" Padding="18">
-            <StackPanel Spacing="10">
-              <TextBlock Text="核心引擎运行状态" FontSize="15" FontWeight="SemiBold" />
-              <TextBlock Text="{Binding EngineSummary}" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
-              <TextBlock Text="{Binding FfmpegSummary}" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
-              <Grid ColumnDefinitions="*,Auto" Margin="0,6,0,0">
-                <TextBox Grid.Column="0" Watermark="自定义 ffmpeg.exe 路径（留空则自动探测）"
-                         Text="{Binding CustomFfmpegPath}" Margin="0,0,8,0" />
-                <Button Grid.Column="1" Classes="glass-btn" Content="保存并重新检测" Command="{Binding SaveFfmpegPathCommand}" />
-              </Grid>
+          <ScrollViewer Grid.Row="1">
+            <StackPanel Spacing="14">
+              <!-- Theme -->
+              <Border Background="{DynamicResource GlassControlBrush}" CornerRadius="14" Padding="14">
+                <StackPanel Spacing="8">
+                  <TextBlock Text="外观主题 (LiquidGlass)" FontWeight="SemiBold" FontSize="14" />
+                  <ComboBox SelectedIndex="{Binding ThemeModeIndex}" Width="260">
+                    <ComboBoxItem Content="跟随 Windows 系统主题" />
+                    <ComboBoxItem Content="浅色液态玻璃 (Light Indigo)" />
+                    <ComboBoxItem Content="深邃暗夜玻璃 (OLED Dark)" />
+                  </ComboBox>
+                </StackPanel>
+              </Border>
+
+              <!-- Native Engines -->
+              <Border Background="{DynamicResource GlassControlBrush}" CornerRadius="14" Padding="14">
+                <StackPanel Spacing="8">
+                  <TextBlock Text="原生内核状态" FontWeight="SemiBold" FontSize="14" />
+                  <TextBlock Text="{Binding EngineSummary}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                  <TextBlock Text="{Binding FfmpegSummary}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                  <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,0">
+                    <TextBox Grid.Column="0" Watermark="自定义 ffmpeg.exe 路径（留空自动探测）" Text="{Binding CustomFfmpegPath}" Margin="0,0,8,0" />
+                    <Button Grid.Column="1" Classes="glass-btn" Content="保存并检测" Command="{Binding SaveFfmpegPathCommand}" />
+                  </Grid>
+                </StackPanel>
+              </Border>
+
+              <!-- AES Password Book -->
+              <Border Background="{DynamicResource GlassControlBrush}" CornerRadius="14" Padding="14">
+                <StackPanel Spacing="10">
+                  <TextBlock Text="常用解压密码本 (AES-128 加密存储)" FontWeight="SemiBold" FontSize="14" />
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBox Grid.Column="0" Watermark="添加新常用密码..." Text="{Binding NewCommonPassword}" Margin="0,0,8,0" />
+                    <Button Grid.Column="1" Classes="primary" Content="添加" Command="{Binding AddCommonPasswordCommand}" />
+                  </Grid>
+                  <ItemsControl ItemsSource="{Binding CommonPasswords}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="x:String">
+                        <Border Background="{DynamicResource GlassCardBrush}" CornerRadius="10" Padding="10,6" Margin="0,4,0,0">
+                          <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Grid.Column="0" Text="{Binding}" VerticalAlignment="Center" />
+                            <Button Grid.Column="1" Classes="glass-btn" Content="移除" Padding="8,3" FontSize="11.5"
+                                    Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).RemoveCommonPasswordCommand}"
+                                    CommandParameter="{Binding}" />
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </Border>
             </StackPanel>
-          </Border>
+          </ScrollViewer>
 
-          <!-- Encrypted Common Password Book -->
-          <Border Classes="glass-card" Padding="18">
-            <StackPanel Spacing="12">
-              <TextBlock Text="常用解压密码本 (AES-128 加密存储)" FontSize="15" FontWeight="SemiBold" />
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBox Grid.Column="0" Watermark="输入新的常用密码..." Text="{Binding NewCommonPassword}" Margin="0,0,8,0" />
-                <Button Grid.Column="1" Classes="primary" Content="添加密码" Command="{Binding AddCommonPasswordCommand}" />
-              </Grid>
-              <ItemsControl ItemsSource="{Binding CommonPasswords}">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate x:DataType="x:String">
-                    <Border Background="{DynamicResource GlassControlBrush}" CornerRadius="8" Padding="12,6" Margin="0,4,0,0">
-                      <Grid ColumnDefinitions="*,Auto">
-                        <TextBlock Grid.Column="0" Text="{Binding}" VerticalAlignment="Center" />
-                        <Button Grid.Column="1" Classes="glass-btn" Content="删除" Padding="10,4"
-                                Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).RemoveCommonPasswordCommand}"
-                                CommandParameter="{Binding}" />
-                      </Grid>
-                    </Border>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-            </StackPanel>
-          </Border>
-        </StackPanel>
-      </ScrollViewer>
-
-      <!-- Global Background Task Progress Overlay -->
-      <Border IsVisible="{Binding IsTaskRunning}" Background="{DynamicResource OverlayBackdropBrush}">
-        <Border Classes="glass-card" Width="420" Padding="22" HorizontalAlignment="Center" VerticalAlignment="Center">
-          <StackPanel Spacing="12">
-            <TextBlock Text="{Binding TaskTitle}" FontSize="16" FontWeight="Bold" />
-            <TextBlock Text="{Binding TaskStatus}" FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
-            <ProgressBar Minimum="0" Maximum="100" Value="{Binding TaskProgress}" Height="8" CornerRadius="4"
-                         Foreground="{DynamicResource AccentBrush}" />
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock Grid.Column="0" Text="{Binding TaskProgress, StringFormat='{}{0:F0}%'}" FontSize="12"
-                         Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-              <Button Grid.Column="1" Classes="glass-btn" Content="取消任务" Command="{Binding CancelTaskCommand}" />
-            </Grid>
-          </StackPanel>
-        </Border>
+          <TextBlock Grid.Row="2" Text="AngiTQ工具箱 v3.1.0 · .NET 9 NativeAOT + Avalonia + C++ Core (7-Zip 26.06 / UnRAR 7.30)"
+                     FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" Margin="0,12,0,0" />
+        </Grid>
       </Border>
-
-      <!-- Floating Toast Banner -->
-      <Border IsVisible="{Binding IsToastVisible}"
-              HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="20"
-              Padding="16,10" CornerRadius="12"
-              Background="{DynamicResource GlassSurfaceBrush}"
-              BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1.5">
-        <TextBlock Text="{Binding ToastMessage}" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" MaxWidth="560" />
-      </Border>
-    </Grid>
+    </Border>
   </Grid>
 </Window>

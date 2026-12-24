@@ -31,7 +31,8 @@ public static class ArchiveEngine
     {
         try
         {
-            var group = SplitArchiveHelper.ResolveVolumes(archivePath);
+            var smart = SplitArchiveAdvancedEngine.Reconstruct(archivePath);
+            var group = new SplitVolumeGroup(smart.PrimaryFile, smart.OrderedVolumes, smart.DetectedFormat, smart.IsMultiVolume);
             var magic = FileDetector.InspectFile(group.PrimaryFile);
 
             string finalDest = destDir;
@@ -196,7 +197,8 @@ public static class ArchiveEngine
         string password = "",
         uint codePage = 0) => Task.Run(() =>
     {
-        var group = SplitArchiveHelper.ResolveVolumes(archivePath);
+        var smart = SplitArchiveAdvancedEngine.Reconstruct(archivePath);
+            var group = new SplitVolumeGroup(smart.PrimaryFile, smart.OrderedVolumes, smart.DetectedFormat, smart.IsMultiVolume);
         var magic = FileDetector.InspectFile(group.PrimaryFile);
 
         if (group.Format == "rar" || magic.EmbeddedArchiveFormat == "rar")
@@ -265,5 +267,48 @@ public static class ArchiveEngine
         if (string.IsNullOrEmpty(msg)) return false;
         string lower = msg.ToLowerInvariant();
         return lower.Contains("password") || lower.Contains("wrong") || lower.Contains("encrypted") || lower.Contains("crc") || lower.Contains("data error");
+    }
+
+    public static async Task<Tools.ConflictCheckResult> DetectExtractConflictsAsync(
+        string archivePath,
+        string destDir,
+        string password = "",
+        uint codePage = 0,
+        bool extractToSubfolder = true)
+    {
+        string finalDest = extractToSubfolder
+            ? Path.Combine(destDir, SplitArchiveHelper.GetArchiveBaseName(archivePath))
+            : destDir;
+        if (!Directory.Exists(finalDest))
+            return new Tools.ConflictCheckResult(0, [], false);
+
+        var (entries, _) = await ListEntriesAsync(archivePath, password, codePage);
+        var samples = new List<string>();
+        int count = 0;
+        foreach (var e in entries)
+        {
+            if (e.IsDirectory) continue;
+            string rel = e.Name.Replace('/', Path.DirectorySeparatorChar).TrimStart(Path.DirectorySeparatorChar);
+            string target = Path.Combine(finalDest, rel);
+            if (File.Exists(target))
+            {
+                count++;
+                if (samples.Count < 6) samples.Add(e.Name);
+            }
+        }
+        return new Tools.ConflictCheckResult(count, samples, false);
+    }
+
+    public static void MoveArchiveAndVolumesToFailedDir(string archivePath, string failedDir)
+    {
+        Directory.CreateDirectory(failedDir);
+        var smart = SplitArchiveAdvancedEngine.Reconstruct(archivePath);
+        foreach (string vol in smart.OrderedVolumes)
+        {
+            if (File.Exists(vol))
+            {
+                Tools.FileOperationsEngine.ExecuteTransfer(vol, failedDir, isMove: true, Tools.ConflictStrategy.Rename);
+            }
+        }
     }
 }
