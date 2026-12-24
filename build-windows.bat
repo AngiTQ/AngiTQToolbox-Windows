@@ -41,13 +41,13 @@ copy /Y native\build-v3\Release\angitq-core.dll %OUT_DIR%\angitq-core.dll
 if errorlevel 1 exit /b 1
 
 echo [4/4] 打包液态玻璃单文件安装程序...
-native\build-v3\Release\AngiTQPacker.exe native\build-v3\Release\AngiTQSetup.exe %CD%\%OUT_DIR% %CD%\AngiTQToolbox-3.1.0-%RID%.exe
+native\build-v3\Release\AngiTQPacker.exe native\build-v3\Release\AngiTQSetup.exe %CD%\%OUT_DIR% %CD%\AngiTQToolbox-3.2.0-%RID%.exe
 if errorlevel 1 exit /b 1
-%CD%\AngiTQToolbox-3.1.0-%RID%.exe --verify-payload
+%CD%\AngiTQToolbox-3.2.0-%RID%.exe --verify-payload
 if errorlevel 1 exit /b 1
 
 echo.
 echo [完成] 构建成功！
 echo   - 免安装便携目录: %OUT_DIR%\AngiTQToolbox.exe
-echo   - 单文件安装程序: AngiTQToolbox-3.1.0-%RID%.exe
+echo   - 单文件安装程序: AngiTQToolbox-3.2.0-%RID%.exe
 endlocal

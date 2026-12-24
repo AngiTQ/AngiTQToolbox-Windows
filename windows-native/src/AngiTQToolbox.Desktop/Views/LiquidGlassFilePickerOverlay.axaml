@@ -1,0 +1,181 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AngiTQToolbox.Desktop.ViewModels"
+             xmlns:ctrl="using:AngiTQToolbox.Desktop.Controls"
+             x:Class="AngiTQToolbox.Desktop.Views.LiquidGlassFilePickerOverlay"
+             x:DataType="vm:FilePickerViewModel">
+
+  <Border IsVisible="{Binding IsOpen}" Background="{DynamicResource OverlayBackdropBrush}" Padding="28">
+    <Border Classes="glass-capsule" Width="880" Height="600"
+            HorizontalAlignment="Center" VerticalAlignment="Center" Padding="18">
+      <Grid RowDefinitions="Auto,10,*,10,Auto">
+
+        <!-- Header -->
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+          <StackPanel Spacing="2">
+            <TextBlock Text="{Binding Title}" FontSize="17" FontWeight="Bold" />
+            <TextBlock Text="{Binding FilterSummary}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+          </StackPanel>
+          <Button Grid.Column="1" Classes="icon-circle" Width="34" Height="34" Command="{Binding CancelCommand}" ToolTip.Tip="关闭">
+            <PathIcon Data="M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z"
+                      Width="16" Height="16" />
+          </Button>
+        </Grid>
+
+        <!-- Body: Sidebar + Directory Browser -->
+        <Grid Grid.Row="2" ColumnDefinitions="188,12,*">
+          <!-- Left Quick Access & Drives -->
+          <Border Grid.Column="0" Background="{DynamicResource GlassControlBrush}" CornerRadius="14" Padding="8,10">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+              <StackPanel Spacing="10">
+                <TextBlock Text="快速访问" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" Margin="8,0,0,2" />
+                <ItemsControl ItemsSource="{Binding QuickPlaces}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:QuickPlaceItem">
+                      <Button Classes="nav-item"
+                              Command="{Binding $parent[UserControl].((vm:FilePickerViewModel)DataContext).NavigateToCommand}"
+                              CommandParameter="{Binding Path}">
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                          <PathIcon Data="{Binding IconGeometry}" Width="15" Height="15" Foreground="{DynamicResource AccentBrush}" />
+                          <TextBlock Text="{Binding Name}" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <TextBlock Text="磁盘驱动器" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" Margin="8,4,0,2" />
+                <ItemsControl ItemsSource="{Binding Drives}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:QuickPlaceItem">
+                      <Button Classes="nav-item"
+                              Command="{Binding $parent[UserControl].((vm:FilePickerViewModel)DataContext).NavigateToCommand}"
+                              CommandParameter="{Binding Path}">
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                          <PathIcon Data="{Binding IconGeometry}" Width="15" Height="15" Foreground="{DynamicResource AccentBrush}" />
+                          <TextBlock Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </ScrollViewer>
+          </Border>
+
+          <!-- Right Navigation + Entries -->
+          <Grid Grid.Column="2" RowDefinitions="Auto,8,Auto,8,*">
+            <!-- Back / Up / Refresh / Breadcrumbs -->
+            <Grid Grid.Row="0" ColumnDefinitions="Auto,*">
+              <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" Margin="0,0,8,0">
+                <Button Classes="icon-circle" Width="32" Height="32" Command="{Binding NavigateBackCommand}" ToolTip.Tip="后退">
+                  <PathIcon Data="M20,11V13H8L13.5,18.5L12.08,19.92L4.16,12L12.08,4.08L13.5,5.5L8,11H20Z" Width="15" Height="15" />
+                </Button>
+                <Button Classes="icon-circle" Width="32" Height="32" Command="{Binding NavigateUpCommand}" ToolTip.Tip="上级目录">
+                  <PathIcon Data="M13,20H11V8L5.5,13.5L4.08,12.08L12,4.16L19.92,12.08L18.5,13.5L13,8V20Z" Width="15" Height="15" />
+                </Button>
+                <Button Classes="icon-circle" Width="32" Height="32" Command="{Binding RefreshCommand}" ToolTip.Tip="刷新">
+                  <PathIcon Data="M17.65,6.35A7.958,7.958 0 0,0 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z" Width="15" Height="15" />
+                </Button>
+              </StackPanel>
+
+              <Border Grid.Column="1" Background="{DynamicResource GlassControlBrush}"
+                      BorderBrush="{DynamicResource GlassSubtleBorderBrush}" BorderThickness="1"
+                      CornerRadius="10" Padding="8,2" MinHeight="34">
+                <Grid ColumnDefinitions="*,Auto">
+                  <ScrollViewer IsVisible="{Binding !IsEditingPath}" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                    <ItemsControl ItemsSource="{Binding Breadcrumbs}">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><StackPanel Orientation="Horizontal" VerticalAlignment="Center" /></ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:BreadcrumbItem">
+                          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Classes="crumb-btn"
+                                    Command="{Binding $parent[UserControl].((vm:FilePickerViewModel)DataContext).NavigateToCommand}"
+                                    CommandParameter="{Binding FullPath}">
+                              <TextBlock Text="{Binding Label}" FontSize="12" />
+                            </Button>
+                            <TextBlock Text="›" IsVisible="{Binding !IsLast}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                          </StackPanel>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </ScrollViewer>
+                  <TextBox IsVisible="{Binding IsEditingPath}" Text="{Binding PathInput}" BorderThickness="0" Background="Transparent"
+                           VerticalContentAlignment="Center" FontSize="12" KeyDown="OnPathKeyDown" />
+                  <Button Grid.Column="1" Classes="crumb-btn" Command="{Binding ToggleEditPathCommand}" ToolTip.Tip="手动输入路径">
+                    <PathIcon Data="M20.71,7.04C21.1,6.65 21.1,6 20.71,5.63L18.37,3.29C18,2.9 17.35,2.9 16.96,3.29L15.12,5.12L18.87,8.87M3,17.25V21H6.75L17.81,9.93L14.06,6.18L3,17.25Z" Width="13" Height="13" />
+                  </Button>
+                </Grid>
+              </Border>
+            </Grid>
+
+            <!-- Search + Select All -->
+            <Grid Grid.Row="2" ColumnDefinitions="*,Auto">
+              <TextBox Text="{Binding SearchQuery}" Watermark="按文件名筛选当前目录..." Height="34" VerticalContentAlignment="Center" FontSize="12.5" />
+              <Button Grid.Column="1" Margin="8,0,0,0" Classes="glass-btn" IsVisible="{Binding IsMultiMode}"
+                      Command="{Binding ToggleSelectAllCommand}" Content="全选 / 取消全选" FontSize="12" />
+            </Grid>
+
+            <!-- File List -->
+            <Border Grid.Row="4" Background="{DynamicResource GlassControlBrush}" CornerRadius="14" Padding="6">
+              <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <ItemsControl ItemsSource="{Binding VisibleEntries}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:PickerEntryItem">
+                      <Border CornerRadius="10" Padding="8,6" Margin="0,1" BorderThickness="1"
+                              Background="Transparent" BorderBrush="Transparent"
+                              Classes.selected="{Binding IsSelected}"
+                              Tag="{Binding}"
+                              PointerPressed="OnItemPressed"
+                              DoubleTapped="OnItemDoubleTapped">
+                        <Border.Styles>
+                          <Style Selector="Border:pointerover">
+                            <Setter Property="Background" Value="{DynamicResource GlassControlHoverBrush}" />
+                          </Style>
+                          <Style Selector="Border.selected">
+                            <Setter Property="Background" Value="{DynamicResource SelectedRowBrush}" />
+                            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                          </Style>
+                        </Border.Styles>
+                        <Grid ColumnDefinitions="Auto,34,*,Auto">
+                          <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}"
+                                    IsVisible="{Binding $parent[UserControl].((vm:FilePickerViewModel)DataContext).IsMultiMode}"
+                                    Click="OnCheckClicked" Margin="0,0,6,0" />
+                          <ctrl:ModernFileIcon Grid.Column="1" Width="28" Height="28"
+                                               IsDirectory="{Binding IsDirectory}"
+                                               FolderName="{Binding Name}"
+                                               Extension="{Binding Extension}" />
+                          <StackPanel Grid.Column="2" Margin="8,0" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Name}" FontSize="12.5" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+                            <TextBlock FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}">
+                              <Run Text="{Binding SizeText}" /><Run Text=" · " /><Run Text="{Binding ModifiedText}" />
+                            </TextBlock>
+                          </StackPanel>
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </Border>
+          </Grid>
+        </Grid>
+
+        <!-- Footer: Optional Save File Name + Cancel / Confirm -->
+        <Grid Grid.Row="4" ColumnDefinitions="*,Auto,Auto">
+          <Grid Grid.Column="0" IsVisible="{Binding IsSaveMode}" ColumnDefinitions="Auto,*" Margin="0,0,12,0">
+            <TextBlock Text="文件名：" VerticalAlignment="Center" FontSize="12.5" Margin="0,0,8,0" />
+            <TextBox Grid.Column="1" Text="{Binding SaveFileName}" VerticalContentAlignment="Center" />
+          </Grid>
+          <TextBlock Grid.Column="0" IsVisible="{Binding !IsSaveMode}" Text="{Binding CurrentDir}"
+                     FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}"
+                     VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,12,0" />
+          <Button Grid.Column="1" Classes="glass-btn" Command="{Binding CancelCommand}" Content="取消" Margin="0,0,8,0" />
+          <Button Grid.Column="2" Classes="primary" Command="{Binding ConfirmCommand}" Content="{Binding ConfirmButtonText}" />
+        </Grid>
+      </Grid>
+    </Border>
+  </Border>
+</UserControl>

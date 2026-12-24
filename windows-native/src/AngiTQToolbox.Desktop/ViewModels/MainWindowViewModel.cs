@@ -68,12 +68,13 @@ public sealed class MainWindowViewModel : ViewModelBase
         SaveFfmpegPathCommand = new RelayCommand(SaveFfmpegPath);
     }
 
+    public FilePickerViewModel FilePicker { get; } = new();
     public FileManagerViewModel FileManager { get; }
     public AdvancedToolsViewModel AdvancedTools { get; }
     public AppManagerViewModel AppManager { get; }
 
-    public string AppTitle => "AngiTQ工具箱 v3.1.0";
-    public string VersionTag => "v3.1.0";
+    public string AppTitle => "AngiTQ工具箱 v3.2.0";
+    public string VersionTag => "v3.2.0";
     public string ArchBadge => $"Windows {RuntimeInformation.OSArchitecture} · .NET 9 NativeAOT";
 
     public ObservableCollection<string> CommonPasswords { get; }

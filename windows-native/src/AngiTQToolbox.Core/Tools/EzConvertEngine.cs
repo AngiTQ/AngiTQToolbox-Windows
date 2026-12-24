@@ -1,93 +1,156 @@
 using System.Diagnostics;
-using System.Text.RegularExpressions;
 using AngiTQToolbox.Core.Archive;
 
 namespace AngiTQToolbox.Core.Tools;
 
+public enum EzConvertMode
+{
+    VideoTranscode = 0,
+    ExtractAudio = 1,
+    TrimClip = 2,
+    MakeGif = 3
+}
+
 public sealed record EzConvertOptions(
+    EzConvertMode Mode = EzConvertMode.VideoTranscode,
     string OutputFormat = "mp4",
-    string VideoCodec = "copy",
-    string AudioCodec = "copy",
+    string VideoCodec = "libx264",
+    string AudioCodec = "aac",
     int Crf = 23,
+    int MaxHeight = 0,
+    string AudioBitrate = "192k",
     string? StartTime = null,
-    string? Duration = null,
+    string? EndTime = null,
+    bool LosslessTrim = true,
     int GifFps = 12,
     int GifWidth = 480);
 
-public static partial class EzConvertEngine
+public static class EzConvertEngine
 {
-    [GeneratedRegex(@"time=(\d{2}):(\d{2}):(\d{2})\.(\d{2})")]
-    private static partial Regex FfmpegTimeRegex();
-
     public static async Task<OperationResult> ConvertAsync(
         string inputPath,
         string outputPath,
-        EzConvertOptions opt,
+        EzConvertOptions options,
         string? customFfmpeg = null,
         Action<float, string>? onProgress = null,
         CancellationToken ct = default)
     {
-        var ffmpeg = FfmpegLocator.Detect(customFfmpeg);
-        if (!ffmpeg.Available || ffmpeg.ExecutablePath == null)
-            return new OperationResult(false, "未找到 FFmpeg");
+        string? ffmpeg = FfmpegLocator.Detect(customFfmpeg).ExecutablePath;
+        if (string.IsNullOrEmpty(ffmpeg))
+            return new OperationResult(false, "未找到 ffmpeg.exe，请在设置中指定 FFmpeg 路径");
 
-        string? outDir = Path.GetDirectoryName(outputPath);
-        if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);
-
-        using var proc = new Process
+        Directory.CreateDirectory(Path.GetDirectoryName(outputPath) ?? ".");
+        var psi = new ProcessStartInfo(ffmpeg)
         {
-            StartInfo = new ProcessStartInfo(ffmpeg.ExecutablePath)
-            {
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            }
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardError = true,
+            RedirectStandardOutput = true
         };
-        var args = proc.StartInfo.ArgumentList;
-        args.Add("-y");
-        if (!string.IsNullOrWhiteSpace(opt.StartTime)) { args.Add("-ss"); args.Add(opt.StartTime); }
-        args.Add("-i");
-        args.Add(inputPath);
-        if (!string.IsNullOrWhiteSpace(opt.Duration)) { args.Add("-t"); args.Add(opt.Duration); }
 
-        string fmt = opt.OutputFormat.ToLowerInvariant();
-        if (fmt == "gif")
-        {
-            args.Add("-vf");
-            args.Add($"fps={Math.Clamp(opt.GifFps, 5, 30)},scale={Math.Clamp(opt.GifWidth, 160, 1280)}:-1:flags=lanczos");
-        }
-        else if (fmt is "mp3" or "flac" or "wav" or "aac" or "m4a" or "ogg")
-        {
-            args.Add("-vn");
-            if (fmt == "mp3") { args.Add("-c:a"); args.Add("libmp3lame"); args.Add("-q:a"); args.Add("2"); }
-            else if (fmt == "flac") { args.Add("-c:a"); args.Add("flac"); }
-            else if (fmt == "aac" || fmt == "m4a") { args.Add("-c:a"); args.Add("aac"); args.Add("-b:a"); args.Add("192k"); }
-        }
-        else
-        {
-            args.Add("-c:v"); args.Add(opt.VideoCodec);
-            if (opt.VideoCodec != "copy") { args.Add("-crf"); args.Add(opt.Crf.ToString()); }
-            args.Add("-c:a"); args.Add(opt.AudioCodec);
-        }
-        args.Add(outputPath);
+        psi.ArgumentList.Add("-y");
 
-        proc.Start();
-        string lastLine = string.Empty;
-        while (await proc.StandardError.ReadLineAsync(ct) is { } line)
+        if (!string.IsNullOrWhiteSpace(options.StartTime))
         {
-            if (!string.IsNullOrWhiteSpace(line)) lastLine = line;
-            var m = FfmpegTimeRegex().Match(line);
-            if (m.Success)
-            {
-                onProgress?.Invoke(0.5f, $"已处理至 {m.Groups[1].Value}:{m.Groups[2].Value}:{m.Groups[3].Value}");
-            }
+            psi.ArgumentList.Add("-ss");
+            psi.ArgumentList.Add(options.StartTime.Trim());
         }
+
+        psi.ArgumentList.Add("-i");
+        psi.ArgumentList.Add(inputPath);
+
+        if (!string.IsNullOrWhiteSpace(options.EndTime))
+        {
+            psi.ArgumentList.Add("-to");
+            psi.ArgumentList.Add(options.EndTime.Trim());
+        }
+
+        switch (options.Mode)
+        {
+            case EzConvertMode.VideoTranscode:
+                psi.ArgumentList.Add("-c:v");
+                psi.ArgumentList.Add(options.VideoCodec);
+                if (options.VideoCodec != "copy")
+                {
+                    psi.ArgumentList.Add("-crf");
+                    psi.ArgumentList.Add(options.Crf.ToString());
+                    if (options.MaxHeight > 0)
+                    {
+                        psi.ArgumentList.Add("-vf");
+                        psi.ArgumentList.Add($"scale=-2:'min({options.MaxHeight},ih)'");
+                    }
+                }
+                psi.ArgumentList.Add("-c:a");
+                psi.ArgumentList.Add(options.VideoCodec == "copy" ? "copy" : "aac");
+                psi.ArgumentList.Add("-b:a");
+                psi.ArgumentList.Add(options.AudioBitrate);
+                break;
+
+            case EzConvertMode.ExtractAudio:
+                psi.ArgumentList.Add("-vn");
+                psi.ArgumentList.Add("-c:a");
+                psi.ArgumentList.Add(options.OutputFormat switch
+                {
+                    "mp3" => "libmp3lame",
+                    "flac" => "flac",
+                    "wav" => "pcm_s16le",
+                    "ogg" => "libvorbis",
+                    "opus" => "libopus",
+                    _ => "aac"
+                });
+                if (options.OutputFormat is not ("flac" or "wav"))
+                {
+                    psi.ArgumentList.Add("-b:a");
+                    psi.ArgumentList.Add(options.AudioBitrate);
+                }
+                break;
+
+            case EzConvertMode.TrimClip:
+                if (options.LosslessTrim)
+                {
+                    psi.ArgumentList.Add("-c");
+                    psi.ArgumentList.Add("copy");
+                }
+                else
+                {
+                    psi.ArgumentList.Add("-c:v");
+                    psi.ArgumentList.Add("libx264");
+                    psi.ArgumentList.Add("-crf");
+                    psi.ArgumentList.Add(options.Crf.ToString());
+                    psi.ArgumentList.Add("-c:a");
+                    psi.ArgumentList.Add("aac");
+                }
+                break;
+
+            case EzConvertMode.MakeGif:
+                psi.ArgumentList.Add("-vf");
+                psi.ArgumentList.Add($"fps={options.GifFps},scale={options.GifWidth}:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse");
+                break;
+        }
+
+        psi.ArgumentList.Add(outputPath);
+
+        using var proc = Process.Start(psi);
+        if (proc == null) return new OperationResult(false, "无法启动 FFmpeg");
+
+        onProgress?.Invoke(0.15f, $"正在处理 {Path.GetFileName(inputPath)}...");
+        var errLines = new List<string>();
+        while (!proc.StandardError.EndOfStream)
+        {
+            ct.ThrowIfCancellationRequested();
+            string? line = await proc.StandardError.ReadLineAsync(ct);
+            if (line == null) break;
+            if (line.Contains("time="))
+                onProgress?.Invoke(0.55f, line.Trim());
+            if (errLines.Count > 40) errLines.RemoveAt(0);
+            errLines.Add(line);
+        }
+
         await proc.WaitForExitAsync(ct);
-        if (proc.ExitCode == 0)
-        {
-            onProgress?.Invoke(1.0f, "转换完成");
-            return new OperationResult(true, $"转换成功：{outputPath}");
-        }
-        return new OperationResult(false, $"FFmpeg 转换失败：{lastLine}");
+        if (proc.ExitCode != 0)
+            return new OperationResult(false, $"转换失败：{errLines.LastOrDefault(l => !string.IsNullOrWhiteSpace(l))}");
+
+        onProgress?.Invoke(1.0f, "完成");
+        return new OperationResult(true, $"媒体转换完成：{Path.GetFileName(outputPath)}");
     }
 }

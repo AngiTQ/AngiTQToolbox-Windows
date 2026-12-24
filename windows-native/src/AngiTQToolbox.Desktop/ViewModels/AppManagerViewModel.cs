@@ -1,100 +1,161 @@
-using System;
-using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.IO;
-using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
+using System.Diagnostics;
 using System.Windows.Input;
+using Avalonia;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using AngiTQToolbox.Core.Archive;
 using AngiTQToolbox.Core.Tools;
 
 namespace AngiTQToolbox.Desktop.ViewModels;
 
-public sealed class InstalledAppItem : ViewModelBase
+public sealed class WindowsAppRowViewModel : ViewModelBase
 {
-    private Bitmap? _appIcon;
+    private Bitmap? _iconBitmap;
 
-    public InstalledAppItem(InstalledWindowsApp app)
+    public WindowsAppRowViewModel(InstalledWindowsApp app)
     {
         App = app;
+        InstallDir = WindowsAppManagerEngine.ResolveInstallDirectory(app);
     }
 
     public InstalledWindowsApp App { get; }
     public string DisplayName => App.DisplayName;
-    public string DisplayVersion => string.IsNullOrWhiteSpace(App.DisplayVersion) ? "—" : App.DisplayVersion;
+    public string DisplayVersion => string.IsNullOrWhiteSpace(App.DisplayVersion) ? "未知版本" : $"v{App.DisplayVersion}";
     public string Publisher => string.IsNullOrWhiteSpace(App.Publisher) ? "未知发布者" : App.Publisher;
     public string Scope => App.Scope;
-    public string InstallLocation => App.InstallLocation;
-    public string UninstallString => App.UninstallString;
-    public string DisplayIcon => App.DisplayIcon;
+    public string? InstallDir { get; }
+    public bool HasInstallDir => !string.IsNullOrEmpty(InstallDir);
+    public bool HasUninstall => !string.IsNullOrWhiteSpace(App.UninstallString);
+    public string InitialLetter => string.IsNullOrWhiteSpace(App.DisplayName) ? "A" : App.DisplayName.Trim()[0].ToString().ToUpperInvariant();
 
-    public Bitmap? AppIcon
+    public string SizeText => App.EstimatedSizeKb > 0
+        ? FileManagerViewModel.FormatBytes(App.EstimatedSizeKb * 1024L)
+        : string.Empty;
+
+    public string FormattedDate
     {
-        get => _appIcon;
-        set => SetProperty(ref _appIcon, value);
+        get
+        {
+            string raw = App.InstallDate?.Trim() ?? string.Empty;
+            if (raw.Length == 8 && raw.All(char.IsDigit))
+                return $"{raw[..4]}-{raw[4..6]}-{raw[6..8]}";
+            return raw;
+        }
     }
+
+    public string MetadataLine
+    {
+        get
+        {
+            var parts = new List<string> { Publisher };
+            if (!string.IsNullOrEmpty(SizeText)) parts.Add(SizeText);
+            if (!string.IsNullOrEmpty(FormattedDate)) parts.Add($"安装于 {FormattedDate}");
+            parts.Add(Scope);
+            return string.Join("  ·  ", parts);
+        }
+    }
+
+    public Bitmap? IconBitmap
+    {
+        get => _iconBitmap;
+        set
+        {
+            if (SetProperty(ref _iconBitmap, value))
+                RaisePropertyChanged(nameof(HasIcon));
+        }
+    }
+
+    public bool HasIcon => _iconBitmap != null;
 }
 
 public sealed class AppManagerViewModel : ViewModelBase
 {
     private readonly MainWindowViewModel _host;
-    private int _subTabIndex; // 0 = Windows Apps, 1 = APK Analyzer
-    private string _appSearchQuery = string.Empty;
-    private bool _isScanning;
-    private string _appsSummary = "正在扫描已安装软件...";
-    private List<InstalledAppItem> _allApps = [];
+    private readonly List<WindowsAppRowViewModel> _allApps = [];
     private CancellationTokenSource? _iconLoadCts;
 
+    private int _subTabIndex; // 0=Windows Software, 1=APK/XAPK
+    private bool _isScanning;
+    private string _searchQuery = string.Empty;
+    private int _scopeFilterIndex; // 0=全部, 1=系统(64位), 2=系统(32位), 3=当前用户
+    private int _sortModeIndex; // 0=按名称, 1=按大小, 2=按安装日期
+    private string _statusText = "点击刷新扫描本机已安装的 Windows 软件";
+
+    // APK / XAPK state
     private string _apkFilePath = string.Empty;
-    private ApkPackageInfo? _apkInfo;
+    private bool _hasApkResult;
+    private string _apkName = string.Empty;
+    private string _apkPackage = string.Empty;
+    private string _apkVersion = string.Empty;
+    private string _apkSdk = string.Empty;
+    private string _apkSizeText = string.Empty;
     private Bitmap? _apkIconBitmap;
 
     public AppManagerViewModel(MainWindowViewModel host)
     {
         _host = host;
-        InstalledApps = new ObservableCollection<InstalledAppItem>();
-        ApkPermissions = new ObservableCollection<string>();
 
-        SelectSubTabCommand = new RelayCommand(p =>
+        SetSubTabCommand = new RelayCommand(p => { if (int.TryParse(p?.ToString(), out int i)) SubTabIndex = i; });
+        RefreshAppsCommand = new RelayCommand(async () => await ScanAppsAsync());
+        SetScopeFilterCommand = new RelayCommand(p => { if (int.TryParse(p?.ToString(), out int s)) ScopeFilterIndex = s; });
+        SetSortModeCommand = new RelayCommand(p => { if (int.TryParse(p?.ToString(), out int s)) SortModeIndex = s; });
+        ClearSearchCommand = new RelayCommand(() => SearchQuery = string.Empty);
+
+        OpenInstallDirCommand = new RelayCommand(p =>
         {
-            if (p is string s && int.TryParse(s, out int idx)) SubTabIndex = idx;
-        });
-        RefreshAppsCommand = new AsyncRelayCommand(RefreshAppsAsync);
-        OpenInstallFolderCommand = new RelayCommand(p =>
-        {
-            if (p is InstalledAppItem item)
+            if (p is WindowsAppRowViewModel row && !string.IsNullOrEmpty(row.InstallDir) && Directory.Exists(row.InstallDir))
             {
-                if (string.IsNullOrWhiteSpace(item.InstallLocation) || !Directory.Exists(item.InstallLocation))
-                {
-                    _host.ShowToast("该软件未注册安装目录", isError: true);
-                    return;
-                }
-                FileOperationsEngine.RevealInExplorer(item.InstallLocation);
+                try { Process.Start(new ProcessStartInfo("explorer.exe", $"\"{row.InstallDir}\"") { UseShellExecute = true }); }
+                catch (Exception ex) { _host.ShowToast($"打开目录失败：{ex.Message}", isError: true); }
             }
         });
+
+        CopyUninstallCommand = new RelayCommand(async p =>
+        {
+            if (p is WindowsAppRowViewModel row && !string.IsNullOrWhiteSpace(row.App.UninstallString))
+            {
+                try
+                {
+                    var lifetime = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
+                    var clipboard = lifetime?.MainWindow?.Clipboard;
+                    if (clipboard != null)
+                        await clipboard.SetTextAsync(row.App.UninstallString);
+                    _host.ShowToast("已复制卸载命令到剪贴板", isSuccess: true);
+                }
+                catch (Exception ex)
+                {
+                    _host.ShowToast($"复制失败：{ex.Message}", isError: true);
+                }
+            }
+        });
+
         UninstallAppCommand = new RelayCommand(p =>
         {
-            if (p is InstalledAppItem item)
+            if (p is WindowsAppRowViewModel row && row.HasUninstall)
             {
-                bool ok = WindowsAppManagerEngine.LaunchUninstaller(item.UninstallString);
-                _host.ShowToast(ok ? $"已启动卸载程序: {item.DisplayName}" : "无法启动该软件的卸载命令", isError: !ok);
+                bool ok = WindowsAppManagerEngine.LaunchUninstaller(row.App.UninstallString);
+                _host.ShowToast(ok ? $"已启动 {row.DisplayName} 卸载程序" : "无法启动卸载程序", isError: !ok, isSuccess: ok);
             }
         });
-        AnalyzeApkCommand = new AsyncRelayCommand(AnalyzeApkAsync);
 
-        _ = RefreshAppsAsync();
+        PickApkFileCommand = new RelayCommand(async () =>
+        {
+            string? file = await _host.FilePicker.PickSingleFileAsync("选择 APK / XAPK / APKS 安装包", null, ["apk", "xapk", "apks"]);
+            if (!string.IsNullOrEmpty(file))
+            {
+                ApkFilePath = file;
+                await AnalyzeApkAsync();
+            }
+        });
+
+        AnalyzeApkCommand = new RelayCommand(async () => await AnalyzeApkAsync());
+        UnpackApkCommand = new RelayCommand(async () => await UnpackApkAsync());
     }
 
-    public ObservableCollection<InstalledAppItem> InstalledApps { get; }
-    public ObservableCollection<string> ApkPermissions { get; }
-
-    public ICommand SelectSubTabCommand { get; }
-    public ICommand RefreshAppsCommand { get; }
-    public ICommand OpenInstallFolderCommand { get; }
-    public ICommand UninstallAppCommand { get; }
-    public ICommand AnalyzeApkCommand { get; }
+    public ObservableCollection<WindowsAppRowViewModel> InstalledApps { get; } = [];
+    public ObservableCollection<string> ApkPermissions { get; } = [];
 
     public int SubTabIndex
     {
@@ -104,122 +165,209 @@ public sealed class AppManagerViewModel : ViewModelBase
             if (SetProperty(ref _subTabIndex, value))
             {
                 RaisePropertyChanged(nameof(IsWindowsAppsTab));
-                RaisePropertyChanged(nameof(IsApkAnalyzerTab));
+                RaisePropertyChanged(nameof(IsApkTab));
             }
         }
     }
-
     public bool IsWindowsAppsTab => _subTabIndex == 0;
-    public bool IsApkAnalyzerTab => _subTabIndex == 1;
+    public bool IsApkTab => _subTabIndex == 1;
 
-    public string AppSearchQuery
-    {
-        get => _appSearchQuery;
-        set { if (SetProperty(ref _appSearchQuery, value)) ApplyAppFilter(); }
-    }
+    public string WindowsTabLabel => $"Windows 软件 ({_allApps.Count})";
 
-    public string AppsSummary
-    {
-        get => _appsSummary;
-        private set => SetProperty(ref _appsSummary, value);
-    }
+    public bool IsScanning { get => _isScanning; private set => SetProperty(ref _isScanning, value); }
+    public string StatusText { get => _statusText; private set => SetProperty(ref _statusText, value); }
 
-    public string ApkFilePath { get => _apkFilePath; set => SetProperty(ref _apkFilePath, value); }
-    public ApkPackageInfo? ApkInfo
+    public string SearchQuery
     {
-        get => _apkInfo;
-        private set
+        get => _searchQuery;
+        set
         {
-            if (SetProperty(ref _apkInfo, value))
+            if (SetProperty(ref _searchQuery, value))
+                ApplyFilterAndSort();
+        }
+    }
+
+    public int ScopeFilterIndex
+    {
+        get => _scopeFilterIndex;
+        set
+        {
+            if (SetProperty(ref _scopeFilterIndex, value))
             {
-                RaisePropertyChanged(nameof(HasApkInfo));
-                RaisePropertyChanged(nameof(ApkSizeText));
+                RaisePropertyChanged(nameof(IsScopeAll));
+                RaisePropertyChanged(nameof(IsScope64));
+                RaisePropertyChanged(nameof(IsScope32));
+                RaisePropertyChanged(nameof(IsScopeUser));
+                ApplyFilterAndSort();
             }
         }
     }
-    public bool IsScanning { get => _isScanning; private set => SetProperty(ref _isScanning, value); }
-    public bool HasApkInfo => _apkInfo != null;
-    public string ApkSizeText => _apkInfo == null ? "" : FileOperationsEngine.FormatSize(_apkInfo.FileSize);
+    public bool IsScopeAll => _scopeFilterIndex == 0;
+    public bool IsScope64 => _scopeFilterIndex == 1;
+    public bool IsScope32 => _scopeFilterIndex == 2;
+    public bool IsScopeUser => _scopeFilterIndex == 3;
+
+    public int SortModeIndex
+    {
+        get => _sortModeIndex;
+        set
+        {
+            if (SetProperty(ref _sortModeIndex, value))
+            {
+                RaisePropertyChanged(nameof(IsSortName));
+                RaisePropertyChanged(nameof(IsSortSize));
+                RaisePropertyChanged(nameof(IsSortDate));
+                ApplyFilterAndSort();
+            }
+        }
+    }
+    public bool IsSortName => _sortModeIndex == 0;
+    public bool IsSortSize => _sortModeIndex == 1;
+    public bool IsSortDate => _sortModeIndex == 2;
+
+    // APK Properties
+    public string ApkFilePath { get => _apkFilePath; set => SetProperty(ref _apkFilePath, value); }
+    public bool HasApkResult { get => _hasApkResult; private set => SetProperty(ref _hasApkResult, value); }
+    public string ApkName { get => _apkName; private set => SetProperty(ref _apkName, value); }
+    public string ApkPackage { get => _apkPackage; private set => SetProperty(ref _apkPackage, value); }
+    public string ApkVersion { get => _apkVersion; private set => SetProperty(ref _apkVersion, value); }
+    public string ApkSdk { get => _apkSdk; private set => SetProperty(ref _apkSdk, value); }
+    public string ApkSizeText { get => _apkSizeText; private set => SetProperty(ref _apkSizeText, value); }
     public Bitmap? ApkIconBitmap { get => _apkIconBitmap; private set => SetProperty(ref _apkIconBitmap, value); }
 
-    public async Task RefreshAppsAsync()
+    // Commands
+    public ICommand SetSubTabCommand { get; }
+    public ICommand RefreshAppsCommand { get; }
+    public ICommand SetScopeFilterCommand { get; }
+    public ICommand SetSortModeCommand { get; }
+    public ICommand ClearSearchCommand { get; }
+    public ICommand OpenInstallDirCommand { get; }
+    public ICommand CopyUninstallCommand { get; }
+    public ICommand UninstallAppCommand { get; }
+    public ICommand PickApkFileCommand { get; }
+    public ICommand AnalyzeApkCommand { get; }
+    public ICommand UnpackApkCommand { get; }
+
+    private async Task ScanAppsAsync()
     {
-        _iconLoadCts?.Cancel();
-        _iconLoadCts = new CancellationTokenSource();
-        var ct = _iconLoadCts.Token;
-
+        if (IsScanning) return;
         IsScanning = true;
-        AppsSummary = "正在从 Windows 注册表枚举已装软件...";
-        List<InstalledWindowsApp> raw;
-        try { raw = await WindowsAppManagerEngine.ScanInstalledAppsAsync(ct); }
-        finally { IsScanning = false; }
-        var wrapped = raw.Select(a => new InstalledAppItem(a)).ToList();
+        StatusText = "正在扫描注册表与 7 层真实应用图标...";
+        _iconLoadCts?.Cancel();
 
-        Dispatcher.UIThread.Post(() =>
+        try
         {
-            _allApps = wrapped;
-            ApplyAppFilter();
-        });
+            var apps = await WindowsAppManagerEngine.ScanInstalledAppsAsync();
+            _allApps.Clear();
+            foreach (var app in apps)
+                _allApps.Add(new WindowsAppRowViewModel(app));
 
-        // Bounded background HiDPI Win32 icon extraction (3 parallel workers)
-        _ = Task.Run(async () =>
+            RaisePropertyChanged(nameof(WindowsTabLabel));
+            ApplyFilterAndSort();
+            StatusText = $"共扫描到 {_allApps.Count} 个 Windows 软件 · 已启用 7 层图标深度解析";
+
+            var cts = new CancellationTokenSource();
+            _iconLoadCts = cts;
+            _ = LoadIconsInBackgroundAsync(_allApps.ToList(), cts.Token);
+        }
+        catch (Exception ex)
         {
-            using var gate = new SemaphoreSlim(3);
-            var tasks = wrapped.Select(async item =>
-            {
-                if (ct.IsCancellationRequested) return;
-                string spec = !string.IsNullOrWhiteSpace(item.DisplayIcon)
-                    ? item.DisplayIcon
-                    : item.InstallLocation;
-                if (string.IsNullOrWhiteSpace(spec)) return;
-
-                await gate.WaitAsync(ct);
-                try
-                {
-                    if (ct.IsCancellationRequested) return;
-                    byte[]? png = await ThumbnailEngine.GetAppIconPngAsync(spec, 48);
-                    if (png is { Length: > 0 } && !ct.IsCancellationRequested)
-                    {
-                        using var ms = new MemoryStream(png);
-                        var bmp = new Bitmap(ms);
-                        Dispatcher.UIThread.Post(() => item.AppIcon = bmp);
-                    }
-                }
-                catch { }
-                finally { gate.Release(); }
-            });
-            try { await Task.WhenAll(tasks); } catch { }
-        }, ct);
+            StatusText = $"扫描失败：{ex.Message}";
+            _host.ShowToast($"扫描软件失败：{ex.Message}", isError: true);
+        }
+        finally
+        {
+            IsScanning = false;
+        }
     }
 
-    private void ApplyAppFilter()
+    private static async Task LoadIconsInBackgroundAsync(List<WindowsAppRowViewModel> rows, CancellationToken ct)
     {
-        string q = AppSearchQuery.Trim();
-        var filtered = string.IsNullOrEmpty(q)
-            ? _allApps
-            : _allApps.Where(a =>
-                a.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                a.Publisher.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+        using var gate = new SemaphoreSlim(6);
+        var tasks = rows.Select(async row =>
+        {
+            if (ct.IsCancellationRequested) return;
+            await gate.WaitAsync(ct);
+            try
+            {
+                if (ct.IsCancellationRequested) return;
+                byte[]? png = await WindowsAppManagerEngine.ExtractAppIconPngAsync(row.App, 64);
+                if (png != null && png.Length > 0 && !ct.IsCancellationRequested)
+                {
+                    await Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        try
+                        {
+                            using var ms = new MemoryStream(png);
+                            row.IconBitmap = new Bitmap(ms);
+                        }
+                        catch { }
+                    });
+                }
+            }
+            catch { }
+            finally
+            {
+                gate.Release();
+            }
+        });
+        try { await Task.WhenAll(tasks); } catch { }
+    }
+
+    private void ApplyFilterAndSort()
+    {
+        IEnumerable<WindowsAppRowViewModel> q = _allApps;
+
+        q = _scopeFilterIndex switch
+        {
+            1 => q.Where(x => x.Scope.Contains("64", StringComparison.OrdinalIgnoreCase)),
+            2 => q.Where(x => x.Scope.Contains("32", StringComparison.OrdinalIgnoreCase)),
+            3 => q.Where(x => x.Scope.Contains("用户", StringComparison.OrdinalIgnoreCase)),
+            _ => q
+        };
+
+        string kw = _searchQuery.Trim();
+        if (!string.IsNullOrEmpty(kw))
+        {
+            q = q.Where(x =>
+                x.DisplayName.Contains(kw, StringComparison.OrdinalIgnoreCase) ||
+                x.Publisher.Contains(kw, StringComparison.OrdinalIgnoreCase) ||
+                x.DisplayVersion.Contains(kw, StringComparison.OrdinalIgnoreCase));
+        }
+
+        q = _sortModeIndex switch
+        {
+            1 => q.OrderByDescending(x => x.App.EstimatedSizeKb).ThenBy(x => x.DisplayName, StringComparer.OrdinalIgnoreCase),
+            2 => q.OrderByDescending(x => x.App.InstallDate ?? string.Empty).ThenBy(x => x.DisplayName, StringComparer.OrdinalIgnoreCase),
+            _ => q.OrderBy(x => x.DisplayName, StringComparer.OrdinalIgnoreCase)
+        };
 
         InstalledApps.Clear();
-        foreach (var app in filtered) InstalledApps.Add(app);
-        AppsSummary = $"共 {filtered.Count} 款软件（总计 {_allApps.Count}）";
+        foreach (var item in q) InstalledApps.Add(item);
     }
 
     public async Task AnalyzeApkAsync()
     {
-        if (!File.Exists(ApkFilePath))
+        if (string.IsNullOrWhiteSpace(ApkFilePath) || !File.Exists(ApkFilePath))
         {
-            _host.ShowToast("请先选择有效的 .apk 文件", isError: true);
+            _host.ShowToast("请先选择有效的 APK / XAPK / APKS 文件", isError: true);
             return;
         }
-        var info = await Task.Run(() => ApkAnalyzerEngine.Analyze(ApkFilePath));
-        Dispatcher.UIThread.Post(() =>
+
+        try
         {
-            ApkInfo = info;
+            var info = await Task.Run(() => ApkAnalyzerEngine.Analyze(ApkFilePath));
+            ApkName = info.FileName;
+            ApkPackage = info.PackageName;
+            ApkVersion = $"{info.VersionName} (Code {info.VersionCode})";
+            ApkSdk = $"Min SDK {info.MinSdk} / Target SDK {info.TargetSdk}";
+            ApkSizeText = FileManagerViewModel.FormatBytes(info.FileSize);
+
             ApkPermissions.Clear();
             foreach (string perm in info.Permissions) ApkPermissions.Add(perm);
-            if (info.IconBytes is { Length: > 0 })
+
+            var old = _apkIconBitmap;
+            if (info.IconBytes != null && info.IconBytes.Length > 0)
             {
                 try
                 {
@@ -229,7 +377,36 @@ public sealed class AppManagerViewModel : ViewModelBase
                 catch { ApkIconBitmap = null; }
             }
             else ApkIconBitmap = null;
-            _host.ShowToast($"解析完成: {info.PackageName}", isSuccess: true);
+            old?.Dispose();
+
+            HasApkResult = true;
+            _host.ShowToast($"解析完成：{info.PackageName}", isSuccess: true);
+        }
+        catch (Exception ex)
+        {
+            _host.ShowToast($"解析 APK 失败：{ex.Message}", isError: true);
+        }
+    }
+
+    private async Task UnpackApkAsync()
+    {
+        if (string.IsNullOrWhiteSpace(ApkFilePath) || !File.Exists(ApkFilePath))
+        {
+            _host.ShowToast("请先选择 APK / XAPK 安装包", isError: true);
+            return;
+        }
+
+        string? outDir = await _host.FilePicker.PickDirectoryAsync("选择安装包解包输出目录", Path.GetDirectoryName(ApkFilePath));
+        if (string.IsNullOrEmpty(outDir)) return;
+
+        string target = FileOperationsEngine.DeduplicatePath(
+            Path.Combine(outDir, Path.GetFileNameWithoutExtension(ApkFilePath) + "_unpacked"));
+        string src = ApkFilePath;
+
+        await _host.RunGlobalTaskAsync($"解包 {Path.GetFileName(src)}", async (report, ct) =>
+        {
+            var res = await ArchiveEngine.ExtractAsync(src, target, new ExtractOptions(), report, ct);
+            _host.ShowToast(res.Success ? $"安装包已解包至：{target}" : res.Message, isError: !res.Success, isSuccess: res.Success);
         });
     }
 }

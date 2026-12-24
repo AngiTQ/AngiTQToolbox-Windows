@@ -1,146 +1,566 @@
-using System;
-using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.IO;
-using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
+using System.Diagnostics;
 using System.Windows.Input;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using SkiaSharp;
 using AngiTQToolbox.Core.Archive;
 using AngiTQToolbox.Core.Tools;
 
 namespace AngiTQToolbox.Desktop.ViewModels;
 
+public sealed record ToolCardInfo(string Id, string Title, string Subtitle, string Badge, string AccentHex, string IconPath);
+
+public sealed class SelectableFileItem : ViewModelBase
+{
+    private bool _isSelected = true;
+    public SelectableFileItem(string fullPath, bool isSelected = true)
+    {
+        FullPath = fullPath;
+        _isSelected = isSelected;
+    }
+
+    public string FullPath { get; }
+    public string FileName => Path.GetFileName(FullPath);
+    public string DisplaySize
+    {
+        get
+        {
+            if (Directory.Exists(FullPath)) return "文件夹";
+            try { return FileManagerViewModel.FormatBytes(new FileInfo(FullPath).Length); }
+            catch { return "-"; }
+        }
+    }
+    public bool IsSelected { get => _isSelected; set => SetProperty(ref _isSelected, value); }
+}
+
+public sealed class BiliTaskRowViewModel : ViewModelBase
+{
+    private bool _isSelected = true;
+    public BiliTaskRowViewModel(BiliCacheTask task)
+    {
+        Task = task;
+    }
+
+    public BiliCacheTask Task { get; }
+    public string Title => Task.Title;
+    public string SizeText => FileManagerViewModel.FormatBytes(Task.TotalBytes);
+    public string FolderText => Task.SourceFolder;
+    public bool IsSelected { get => _isSelected; set => SetProperty(ref _isSelected, value); }
+}
+
+public sealed class ConfusionQueueItem : ViewModelBase
+{
+    private string _workingPath;
+    private string _statusText = "原图";
+    private string _lastAlgorithm = "未处理";
+    private bool _isModified;
+    private bool _isCurrent;
+    private int _width;
+    private int _height;
+
+    public ConfusionQueueItem(string originalPath)
+    {
+        OriginalPath = originalPath;
+        _workingPath = originalPath;
+        ReadDimensions(originalPath);
+    }
+
+    public string OriginalPath { get; }
+    public string FileName => Path.GetFileName(OriginalPath);
+    public string Extension => Path.GetExtension(OriginalPath).TrimStart('.').ToUpperInvariant();
+
+    public string WorkingPath
+    {
+        get => _workingPath;
+        set
+        {
+            if (SetProperty(ref _workingPath, value))
+                ReadDimensions(value);
+        }
+    }
+
+    public string StatusText { get => _statusText; set => SetProperty(ref _statusText, value); }
+    public string LastAlgorithm { get => _lastAlgorithm; set => SetProperty(ref _lastAlgorithm, value); }
+    public bool IsModified { get => _isModified; set => SetProperty(ref _isModified, value); }
+    public bool IsCurrent { get => _isCurrent; set => SetProperty(ref _isCurrent, value); }
+    public string DimensionsText => _width > 0 && _height > 0 ? $"{_width} × {_height} px" : "未知分辨率";
+
+    private void ReadDimensions(string path)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            using var codec = SKCodec.Create(stream);
+            if (codec != null)
+            {
+                _width = codec.Info.Width;
+                _height = codec.Info.Height;
+                RaisePropertyChanged(nameof(DimensionsText));
+            }
+        }
+        catch { }
+    }
+}
+
+public sealed class ExifQueueItem : ViewModelBase
+{
+    private bool _isCurrent;
+    private bool _hasGps;
+    private string _statusBadge = "未检查";
+
+    public ExifQueueItem(string path) => FilePath = path;
+    public string FilePath { get; }
+    public string FileName => Path.GetFileName(FilePath);
+    public bool IsCurrent { get => _isCurrent; set => SetProperty(ref _isCurrent, value); }
+    public bool HasGps { get => _hasGps; set => SetProperty(ref _hasGps, value); }
+    public string StatusBadge { get => _statusBadge; set => SetProperty(ref _statusBadge, value); }
+}
+
+public sealed class ExifTagRow
+{
+    public ExifTagRow(string key, string value) { Key = key; Value = value; }
+    public string Key { get; }
+    public string Value { get; }
+}
+
+public sealed class RenamePreviewRow : ViewModelBase
+{
+    private bool _isSelected = true;
+    public RenamePreviewRow(RenamePlanItem planItem, bool isSelected = true)
+    {
+        PlanItem = planItem;
+        _isSelected = isSelected;
+    }
+
+    public RenamePlanItem PlanItem { get; }
+    public string OriginalPath => PlanItem.OriginalPath;
+    public string OldName => PlanItem.OldName;
+    public string NewName => PlanItem.NewName;
+    public bool Changed => PlanItem.Changed;
+    public bool HasConflict => PlanItem.HasConflict;
+    public bool IsSelected { get => _isSelected; set => SetProperty(ref _isSelected, value); }
+}
+
+public sealed class MagicFixRow : ViewModelBase
+{
+    private bool _isSelected;
+    private bool _isFixed;
+
+    public MagicFixRow(string filePath, FileMagicResult magic, string? suggestedName, bool needsFix)
+    {
+        FilePath = filePath;
+        Magic = magic;
+        SuggestedName = suggestedName ?? string.Empty;
+        NeedsFix = needsFix;
+        _isSelected = needsFix;
+    }
+
+    public string FilePath { get; }
+    public string FileName => Path.GetFileName(FilePath);
+    public FileMagicResult Magic { get; }
+    public string DetectedLabel => $"{Magic.FormatName} (.{Magic.DetectedExt})";
+    public string SuggestedName { get; }
+    public bool NeedsFix { get; }
+    public bool HasEmbedded => !string.IsNullOrEmpty(Magic.EmbeddedArchiveFormat);
+    public string StatusText => _isFixed
+        ? "已修复"
+        : HasEmbedded
+            ? $"内嵌 {Magic.EmbeddedArchiveFormat!.ToUpperInvariant()}"
+            : NeedsFix
+                ? $"建议 → {SuggestedName}"
+                : "格式一致";
+
+    public bool IsSelected { get => _isSelected; set => SetProperty(ref _isSelected, value); }
+    public bool IsFixed
+    {
+        get => _isFixed;
+        set
+        {
+            if (SetProperty(ref _isFixed, value))
+                RaisePropertyChanged(nameof(StatusText));
+        }
+    }
+}
+
 public sealed class AdvancedToolsViewModel : ViewModelBase
 {
     private readonly MainWindowViewModel _host;
+    private readonly string _confusionTempDir;
     private string? _activeToolId;
 
-    // 1. Batch Compress (批量压缩引擎)
-    private int _bcFormatIndex; // 0 = zip, 1 = 7z
-    private bool _bcSeparate;
-    private string _bcMergedName = DateTime.Now.ToString("yyyyMMdd");
-    private string _bcOutputDir = string.Empty;
-    private string _bcPassword = string.Empty;
-    private bool _bcRememberPassword = true;
+    // 1. Batch Compress
+    private string _batchFormat = "zip";
+    private bool _batchMergeSingle = true;
+    private string _batchOutputDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+    private string _batchPassword = string.Empty;
+    private bool _batchRememberPwd;
 
-    // 2. EzConvert (音视频格式转换)
-    private string _convInputPath = string.Empty;
-    private string _convOutputPath = string.Empty;
-    private int _convFormatIndex;
-    private int _convCrf = 23;
-    private string _convStartTime = string.Empty;
-    private string _convDuration = string.Empty;
+    // 2. EzConvert (Media Convert)
+    private string _ffmpegStatusText = "正在检测 FFmpeg...";
+    private bool _ffmpegAvailable;
+    private string _ezOutputDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+    private int _ezModeIndex; // 0=VideoTranscode, 1=ExtractAudio, 2=TrimClip, 3=MakeGif
+    private string _ezVideoFormat = "mp4";
+    private string _ezVideoCodec = "libx264";
+    private int _ezCrf = 23;
+    private int _ezMaxHeight;
+    private string _ezAudioFormat = "mp3";
+    private string _ezAudioBitrate = "192k";
+    private string _ezStartTime = string.Empty;
+    private string _ezEndTime = string.Empty;
+    private bool _ezLosslessTrim = true;
+    private int _ezGifFps = 12;
+    private int _ezGifWidth = 480;
 
-    // 3. Bilibili Cache Merge (B站缓存无损合并)
-    private string _biliVideoM4sPath = string.Empty;
-    private string _biliAudioM4sPath = string.Empty;
-    private string _biliOutputMp4Path = string.Empty;
+    // 3. BiliMerge
+    private string _biliCacheRoot = string.Empty;
+    private string _biliOutputDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "AngiTQ_BiliMerge");
+    private bool _biliDeleteSource;
+    private string _biliManualVideo = string.Empty;
+    private string _biliManualAudio = string.Empty;
+    private string _biliManualTitle = "merged_video";
 
-    // 4. File Camouflage (文件伪装 / 图种加密)
-    private string _camoCarrierPath = string.Empty;
-    private string _camoPayloadPath = string.Empty;
-    private string _camoOutputPath = string.Empty;
+    // 4. Disguise / Camouflage
+    private int _camoModeIndex; // 0=Create, 1=Restore
+    private string _camoCoverPath = string.Empty;
+    private string _camoFormat = "7z";
+    private bool _camoDirectAppend;
     private string _camoPassword = string.Empty;
-    private string _camoRestoreInputPath = string.Empty;
+    private string _camoOutputDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+    private string _camoRestoreFile = string.Empty;
+    private string _camoProbeSummary = "请选择疑似图种或视频种文件，系统将自动扫描尾部隐藏归档";
+    private bool _camoProbeDetected;
+    private string _camoRestorePassword = string.Empty;
+    private string _camoRestoreOutputDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
 
-    // 5. Image Confusion (图片像素混淆 & 还原 + 实时预览)
-    private string _imgInputPath = string.Empty;
-    private string _imgOutputPath = string.Empty;
-    private int _imgAlgoIndex;
-    private string _imgSeed = "202601";
-    private string _imgBlockSize = "16";
-    private Bitmap? _imgInputPreview;
-    private Bitmap? _imgOutputPreview;
-    private string _imgLastOutputPath = string.Empty;
+    // 5. Image Confusion
+    private ConfusionQueueItem? _currentConfusionItem;
+    private Bitmap? _confusionPreviewBitmap;
+    private int _confusionAlgoIndex; // 0=Gilbert2D, 1=BlockShuffle, 2=RowColShuffle, 3=PixelXorShuffle
+    private string _confusionSeedText = "202601";
+    private string _confusionBlockSizeText = "16";
 
-    // 6. EXIF Editor & Privacy Cleaner (EXIF 编辑 & 隐私去 GPS)
-    private string _exifInputPath = string.Empty;
-    private string _exifReport = "请选择 JPEG 图片以查看隐藏的拍摄设备、时间与 GPS 坐标信息。";
+    // 6. EXIF Editor
+    private ExifQueueItem? _currentExifItem;
+    private Bitmap? _exifPreviewBitmap;
+    private string _exifPhotoMetaSummary = "请先从左侧或按钮添加照片";
+    private bool _exifHasGps;
+    private string _exifDateTimeOriginal = string.Empty;
+    private string _exifMake = string.Empty;
+    private string _exifModel = string.Empty;
+    private string _exifSoftware = string.Empty;
 
-    // 7. Batch Rename (批量重命名引擎)
-    private string _renameFolderPath = string.Empty;
+    // 7. Batch Rename
+    private string _renameTemplate = "{name}";
     private string _renamePrefix = string.Empty;
     private string _renameSuffix = string.Empty;
     private string _renameFind = string.Empty;
     private string _renameReplace = string.Empty;
     private bool _renameUseRegex;
-    private bool _renameAddNumbering;
+    private bool _renameApplyToExt;
+    private string _renameStartText = "1";
+    private string _renameStepText = "1";
+    private string _renamePadText = "3";
     private string _renameNewExt = string.Empty;
-    private List<RenamePlanItem> _lastExecutedRenamePlan = [];
-
-    // 8. Magic Byte Detector & Disguise Repair (魔数格式检测 & 乱码/后缀修复)
-    private string _magicInputPath = string.Empty;
-    private string _magicReport = "请选择任意文件，系统将绕过后缀名直接解析二进制文件头、分卷真实归属与尾部嵌套压缩包。";
-    private string? _magicSuggestedFixName;
+    private int _renameCaseIndex; // 0=Keep, 1=Upper, 2=Lower, 3=Title
+    private bool _renameHasConflict;
+    private List<RenamePlanItem> _lastRenameUndo = [];
 
     public AdvancedToolsViewModel(MainWindowViewModel host)
     {
         _host = host;
-        BatchCompressItems = new ObservableCollection<string>();
-        RenamePreviewItems = new ObservableCollection<RenamePlanItem>();
+        _confusionTempDir = Path.Combine(Path.GetTempPath(), "AngiTQ_Confusion_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(_confusionTempDir);
 
-        OpenToolCommand = new RelayCommand(p =>
-        {
-            if (p is string id && !string.IsNullOrWhiteSpace(id))
-                ActiveToolId = id;
-        });
+        Tools =
+        [
+            new ToolCardInfo("batch_compress", "批量压缩", "多文件/目录合并或逐个独立打包，支持密码记忆", "ZIP / 7Z / TAR", "#2E6BE6",
+                "M14,17H12V15H10V13H12V15H14M14,9H12V11H14V13H12V11H10V9H12V7H10V5H12V7H14M19,3H5C3.89,3 3,3.89 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5C21,3.89 20.1,3 19,3Z"),
+            new ToolCardInfo("media_convert", "音视频转换 (EzConvert)", "视频转码、提取音频、无损裁剪与动图 GIF 制作", "FFmpeg 引擎", "#7C3AED",
+                "M18,4L20,8H17L15,4H13L15,8H12L10,4H8L10,8H7L5,4H4A2,2 0 0,0 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V4H18Z"),
+            new ToolCardInfo("bili_merge", "B站缓存合并", "自动扫描 PC/Android m4s 缓存目录，去混淆直出 MP4", "M4S → MP4", "#EC4899",
+                "M4,6H20V16H4M20,18A2,2 0 0,0 22,16V6C22,4.89 21.1,4 20,4H4C2.89,4 2,4.89 2,6V16A2,2 0 0,0 4,18H0V20H24V18H20Z"),
+            new ToolCardInfo("disguise", "图种 / 视频种伪装", "三步零重压隐藏压缩包到图片/视频，并支持智能还原", "隐写封装", "#0EA5E9",
+                "M12,1L3,5V11C3,16.55 6.84,21.74 12,23C17.16,21.74 21,16.55 21,11V5L12,1M12,7A3,3 0 0,1 15,10A3,3 0 0,1 12,13A3,3 0 0,1 9,10A3,3 0 0,1 12,7Z"),
+            new ToolCardInfo("image_confusion", "图片像素混淆加密", "Gilbert2D 曲线/分块/行列/异或，支持批量加解密预览", "4 种算法", "#F59E0B",
+                "M8.5,13.5L11,16.5L14.5,12L19,18H5M21,19V5C21,3.89 20.1,3 19,3H5A2,2 0 0,0 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19Z"),
+            new ToolCardInfo("exif_editor", "照片 EXIF 与隐私", "无损读写 EXIF 字段、批量抹除 GPS、克隆与时间同步", "无损写入", "#10B981",
+                "M4,4H7L9,2H15L17,4H20A2,2 0 0,1 22,6V18A2,2 0 0,1 20,20H4A2,2 0 0,1 2,18V6A2,2 0 0,1 4,4M12,7A5,5 0 0,0 7,12A5,5 0 0,0 12,17A5,5 0 0,0 17,12A5,5 0 0,0 12,7Z"),
+            new ToolCardInfo("batch_rename", "批量重命名", "占位符模板、正则替换、大小写转换、冲突检测与一键撤销", "智能预览", "#6366F1",
+                "M15,16L11,20H21V16H15M12.06,7.19L3,16.25V20H6.75L15.81,10.94L12.06,7.19M18.71,8.04C19.1,7.65 19.1,7 18.71,6.63L16.37,4.29C16,3.9 15.35,3.9 14.96,4.29L13.13,6.12L16.88,9.87L18.71,8.04Z"),
+            new ToolCardInfo("magic_detect", "文件头识别与纠错", "批量深度读取二进制魔数，自动识别伪装后缀并一键修复", "魔数引擎", "#EF4444",
+                "M15.5,14H14.71L14.43,13.73C15.41,12.59 16,11.11 16,9.5A6.5,6.5 0 0,0 9.5,3A6.5,6.5 0 0,0 3,9.5A6.5,6.5 0 0,0 9.5,16C11.11,16 12.59,15.41 13.73,14.43L14,14.71V15.5L19,20.49L20.49,19L15.5,14M9.5,14A4.5,4.5 0 0,1 5,9.5A4.5,4.5 0 0,1 9.5,5A4.5,4.5 0 0,1 14,9.5A4.5,4.5 0 0,1 9.5,14Z")
+        ];
+
+        SuggestedBiliDirs = new ObservableCollection<string>(BiliMergeEngine.GetSuggestedCacheDirs());
+
+        // Hub & navigation
+        OpenToolCommand = new RelayCommand(p => { if (p is string id) OpenTool(id); });
         ReturnToHubCommand = new RelayCommand(() => ActiveToolId = null);
 
-        // Batch Compress commands
-        RemoveBatchCompressItemCommand = new RelayCommand(p =>
+        // Tool 1: Batch Compress
+        BatchAddFilesCommand = new RelayCommand(async () => await AddBatchFilesAsync(false));
+        BatchAddFolderCommand = new RelayCommand(async () => await AddBatchFilesAsync(true));
+        BatchClearCommand = new RelayCommand(() => { BatchFiles.Clear(); RaisePropertyChanged(nameof(BatchRunButtonText)); });
+        BatchRemoveItemCommand = new RelayCommand(p => { if (p is SelectableFileItem i) { BatchFiles.Remove(i); RaisePropertyChanged(nameof(BatchRunButtonText)); } });
+        BatchPickOutputDirCommand = new RelayCommand(async () =>
         {
-            if (p is string path) BatchCompressItems.Remove(path);
+            string? dir = await _host.FilePicker.PickDirectoryAsync("选择批量压缩输出目录", BatchOutputDir);
+            if (!string.IsNullOrEmpty(dir)) BatchOutputDir = dir;
         });
-        ClearBatchCompressItemsCommand = new RelayCommand(() => BatchCompressItems.Clear());
-        RunBatchCompressCommand = new AsyncRelayCommand(RunBatchCompressAsync);
+        BatchSetFormatCommand = new RelayCommand(p => { if (p is string f) BatchFormat = f; });
+        BatchSetModeCommand = new RelayCommand(p => { BatchMergeSingle = p?.ToString() == "merge"; });
+        RunBatchCompressCommand = new RelayCommand(async () => await RunBatchCompressAsync());
 
-        // Other 7 tool commands
-        RunEzConvertCommand = new AsyncRelayCommand(RunEzConvertAsync);
-        MergeBiliCommand = new AsyncRelayCommand(MergeBiliAsync);
-        CreateSeedCommand = new AsyncRelayCommand(CreateSeedAsync);
-        RestoreSeedCommand = new AsyncRelayCommand(RestoreSeedAsync);
-        EncryptImageCommand = new AsyncRelayCommand(() => RunImageConfusionAsync(decrypt: false));
-        DecryptImageCommand = new AsyncRelayCommand(() => RunImageConfusionAsync(decrypt: true));
-        SwapImageOutputToInputCommand = new RelayCommand(SwapImageOutputToInput);
-        InspectExifCommand = new AsyncRelayCommand(InspectExifAsync);
-        StripExifCommand = new AsyncRelayCommand(StripExifAsync);
-        PreviewRenameCommand = new RelayCommand(BuildRenamePreview);
-        ExecuteRenameCommand = new AsyncRelayCommand(ExecuteRenameAsync);
-        UndoRenameCommand = new AsyncRelayCommand(UndoRenameAsync);
-        RunMagicInspectCommand = new AsyncRelayCommand(RunMagicInspectAsync);
-        ApplyMagicFixExtensionCommand = new AsyncRelayCommand(ApplyMagicFixExtensionAsync);
+        // Tool 2: EzConvert
+        RefreshFfmpegCommand = new RelayCommand(RefreshFfmpegStatus);
+        PickCustomFfmpegCommand = new RelayCommand(async () =>
+        {
+            string? exe = await _host.FilePicker.PickSingleFileAsync("选择 ffmpeg.exe 可执行文件", null, ["exe"]);
+            if (!string.IsNullOrEmpty(exe))
+            {
+                _host.CustomFfmpegPath = exe;
+                _host.SaveFfmpegPathCommand.Execute(null);
+                RefreshFfmpegStatus();
+            }
+        });
+        EzAddMediaCommand = new RelayCommand(async () =>
+        {
+            var files = await _host.FilePicker.PickMultipleFilesAsync(
+                "选择音视频文件（可多选）",
+                null,
+                ["mp4", "mkv", "mov", "avi", "webm", "flv", "ts", "wmv", "m4v", "mp3", "flac", "wav", "aac", "m4a", "ogg", "opus"]);
+            foreach (string f in files)
+                if (!EzMediaFiles.Any(x => string.Equals(x.FullPath, f, StringComparison.OrdinalIgnoreCase)))
+                    EzMediaFiles.Add(new SelectableFileItem(f));
+            RaisePropertyChanged(nameof(EzRunButtonText));
+        });
+        EzRemoveMediaCommand = new RelayCommand(p => { if (p is SelectableFileItem i) { EzMediaFiles.Remove(i); RaisePropertyChanged(nameof(EzRunButtonText)); } });
+        EzClearMediaCommand = new RelayCommand(() => { EzMediaFiles.Clear(); RaisePropertyChanged(nameof(EzRunButtonText)); });
+        EzPickOutputDirCommand = new RelayCommand(async () =>
+        {
+            string? dir = await _host.FilePicker.PickDirectoryAsync("选择音视频输出目录", EzOutputDir);
+            if (!string.IsNullOrEmpty(dir)) EzOutputDir = dir;
+        });
+        EzSetModeCommand = new RelayCommand(p => { if (int.TryParse(p?.ToString(), out int m)) EzModeIndex = m; });
+        EzSetVideoFormatCommand = new RelayCommand(p => { if (p is string s) EzVideoFormat = s; });
+        EzSetVideoCodecCommand = new RelayCommand(p => { if (p is string s) EzVideoCodec = s; });
+        EzSetCrfCommand = new RelayCommand(p => { if (int.TryParse(p?.ToString(), out int c)) EzCrf = c; });
+        EzSetMaxHeightCommand = new RelayCommand(p => { if (int.TryParse(p?.ToString(), out int h)) EzMaxHeight = h; });
+        EzSetAudioFormatCommand = new RelayCommand(p => { if (p is string s) EzAudioFormat = s; });
+        EzSetAudioBitrateCommand = new RelayCommand(p => { if (p is string s) EzAudioBitrate = s; });
+        EzSetGifFpsCommand = new RelayCommand(p => { if (int.TryParse(p?.ToString(), out int fps)) EzGifFps = fps; });
+        EzSetGifWidthCommand = new RelayCommand(p => { if (int.TryParse(p?.ToString(), out int w)) EzGifWidth = w; });
+        RunEzConvertCommand = new RelayCommand(async () => await RunEzConvertAsync());
+
+        // Tool 3: BiliMerge
+        BiliPickCacheRootCommand = new RelayCommand(async () =>
+        {
+            string? dir = await _host.FilePicker.PickDirectoryAsync("选择 B站缓存根目录", string.IsNullOrEmpty(BiliCacheRoot) ? null : BiliCacheRoot);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                BiliCacheRoot = dir;
+                ScanBiliCache();
+            }
+        });
+        BiliUseSuggestedDirCommand = new RelayCommand(p =>
+        {
+            if (p is string dir && Directory.Exists(dir))
+            {
+                BiliCacheRoot = dir;
+                ScanBiliCache();
+            }
+        });
+        BiliScanCommand = new RelayCommand(ScanBiliCache);
+        BiliSelectAllCommand = new RelayCommand(() => { foreach (var t in BiliTasks) t.IsSelected = true; RaisePropertyChanged(nameof(BiliMergeButtonText)); });
+        BiliInvertSelectCommand = new RelayCommand(() => { foreach (var t in BiliTasks) t.IsSelected = !t.IsSelected; RaisePropertyChanged(nameof(BiliMergeButtonText)); });
+        BiliClearSelectCommand = new RelayCommand(() => { foreach (var t in BiliTasks) t.IsSelected = false; RaisePropertyChanged(nameof(BiliMergeButtonText)); });
+        BiliPickOutputDirCommand = new RelayCommand(async () =>
+        {
+            string? dir = await _host.FilePicker.PickDirectoryAsync("选择 MP4 输出目录", BiliOutputDir);
+            if (!string.IsNullOrEmpty(dir)) BiliOutputDir = dir;
+        });
+        BiliOpenOutputDirCommand = new RelayCommand(() =>
+        {
+            try
+            {
+                Directory.CreateDirectory(BiliOutputDir);
+                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{BiliOutputDir}\"") { UseShellExecute = true });
+            }
+            catch { }
+        });
+        BiliPickManualVideoCommand = new RelayCommand(async () =>
+        {
+            string? f = await _host.FilePicker.PickSingleFileAsync("选择视频流 (.m4s)", null, ["m4s", "mp4"]);
+            if (!string.IsNullOrEmpty(f)) BiliManualVideo = f;
+        });
+        BiliPickManualAudioCommand = new RelayCommand(async () =>
+        {
+            string? f = await _host.FilePicker.PickSingleFileAsync("选择音频流 (.m4s)", null, ["m4s", "aac", "m4a"]);
+            if (!string.IsNullOrEmpty(f)) BiliManualAudio = f;
+        });
+        RunBiliMergeSelectedCommand = new RelayCommand(async () => await RunBiliMergeSelectedAsync());
+        RunBiliMergeManualCommand = new RelayCommand(async () => await RunBiliMergeManualAsync());
+
+        // Tool 4: Disguise
+        CamoSetModeCommand = new RelayCommand(p => { if (int.TryParse(p?.ToString(), out int m)) CamoModeIndex = m; });
+        CamoPickCoverCommand = new RelayCommand(async () =>
+        {
+            string? f = await _host.FilePicker.PickSingleFileAsync("选择封面图片或视频", null, ["jpg", "jpeg", "png", "webp", "bmp", "gif", "mp4", "mkv", "mov"]);
+            if (!string.IsNullOrEmpty(f)) CamoCoverPath = f;
+        });
+        CamoSetFormatCommand = new RelayCommand(p => { if (p is string fmt) CamoFormat = fmt; });
+        CamoAddPayloadFilesCommand = new RelayCommand(async () =>
+        {
+            var files = await _host.FilePicker.PickMultipleFilesAsync("选择要隐藏的文件（可多选）");
+            foreach (string f in files)
+                if (!CamoPayloadFiles.Any(x => string.Equals(x.FullPath, f, StringComparison.OrdinalIgnoreCase)))
+                    CamoPayloadFiles.Add(new SelectableFileItem(f));
+            RaisePropertyChanged(nameof(CamoPayloadCountText));
+        });
+        CamoAddPayloadFolderCommand = new RelayCommand(async () =>
+        {
+            string? dir = await _host.FilePicker.PickDirectoryAsync("选择要隐藏的文件夹");
+            if (!string.IsNullOrEmpty(dir) && !CamoPayloadFiles.Any(x => string.Equals(x.FullPath, dir, StringComparison.OrdinalIgnoreCase)))
+            {
+                CamoPayloadFiles.Add(new SelectableFileItem(dir));
+                RaisePropertyChanged(nameof(CamoPayloadCountText));
+            }
+        });
+        CamoRemovePayloadCommand = new RelayCommand(p => { if (p is SelectableFileItem i) { CamoPayloadFiles.Remove(i); RaisePropertyChanged(nameof(CamoPayloadCountText)); } });
+        CamoClearPayloadCommand = new RelayCommand(() => { CamoPayloadFiles.Clear(); RaisePropertyChanged(nameof(CamoPayloadCountText)); });
+        CamoPickOutputDirCommand = new RelayCommand(async () =>
+        {
+            string? dir = await _host.FilePicker.PickDirectoryAsync("选择图种输出目录", CamoOutputDir);
+            if (!string.IsNullOrEmpty(dir)) CamoOutputDir = dir;
+        });
+        RunCamoCreateCommand = new RelayCommand(async () => await RunCamoCreateAsync());
+        CamoPickRestoreFileCommand = new RelayCommand(async () =>
+        {
+            string? f = await _host.FilePicker.PickSingleFileAsync("选择疑似图种或视频种文件");
+            if (!string.IsNullOrEmpty(f)) SetCamoRestoreFile(f);
+        });
+        CamoPickRestoreOutputDirCommand = new RelayCommand(async () =>
+        {
+            string? dir = await _host.FilePicker.PickDirectoryAsync("选择还原输出目录", CamoRestoreOutputDir);
+            if (!string.IsNullOrEmpty(dir)) CamoRestoreOutputDir = dir;
+        });
+        RunCamoRestoreArchiveCommand = new RelayCommand(async () => await RunCamoRestoreAsync(extractArchive: false));
+        RunCamoRestoreExtractCommand = new RelayCommand(async () => await RunCamoRestoreAsync(extractArchive: true));
+
+        // Tool 5: Image Confusion (all 10 exact v2.0.11 actions!)
+        ConfusionAddImagesCommand = new RelayCommand(async () =>
+        {
+            var files = await _host.FilePicker.PickMultipleFilesAsync("选择图片（可多选）", null, ["png", "jpg", "jpeg", "webp", "bmp"]);
+            AddConfusionImages(files);
+        });
+        ConfusionSelectItemCommand = new RelayCommand(p => { if (p is ConfusionQueueItem item) SelectConfusionItem(item); });
+        ConfusionSetAlgoCommand = new RelayCommand(p => { if (int.TryParse(p?.ToString(), out int a)) ConfusionAlgoIndex = a; });
+        ConfusionEncryptCurrentCommand = new RelayCommand(async () => await ProcessConfusionAsync(decrypt: false, batch: false));
+        ConfusionDecryptCurrentCommand = new RelayCommand(async () => await ProcessConfusionAsync(decrypt: true, batch: false));
+        ConfusionEncryptBatchCommand = new RelayCommand(async () => await ProcessConfusionAsync(decrypt: false, batch: true));
+        ConfusionDecryptBatchCommand = new RelayCommand(async () => await ProcessConfusionAsync(decrypt: true, batch: true));
+        ConfusionSaveCurrentCommand = new RelayCommand(async () => await SaveConfusionCurrentAsync());
+        ConfusionSaveBatchCommand = new RelayCommand(async () => await SaveConfusionBatchAsync());
+        ConfusionRestoreCurrentCommand = new RelayCommand(RestoreConfusionCurrent);
+        ConfusionRestoreBatchCommand = new RelayCommand(RestoreConfusionBatch);
+        ConfusionRemoveCurrentCommand = new RelayCommand(RemoveConfusionCurrent);
+        ConfusionRemoveBatchCommand = new RelayCommand(RemoveConfusionBatch);
+
+        // Tool 6: EXIF Editor
+        ExifAddPhotosCommand = new RelayCommand(async () =>
+        {
+            var files = await _host.FilePicker.PickMultipleFilesAsync("选择照片（支持批量）", null, ["jpg", "jpeg", "png", "webp"]);
+            AddExifPhotos(files);
+        });
+        ExifClearQueueCommand = new RelayCommand(() =>
+        {
+            ExifQueue.Clear();
+            CurrentExifItem = null;
+            ExifTags.Clear();
+            SetExifPreview(null);
+            ExifPhotoMetaSummary = "请先添加照片";
+        });
+        ExifSelectItemCommand = new RelayCommand(p => { if (p is ExifQueueItem item) SelectExifItem(item); });
+        ExifSaveLosslessCommand = new RelayCommand(async () => await SaveExifLosslessAsync());
+        ExifBatchStripGpsCommand = new RelayCommand(async () => await BatchStripExifAsync(onlyGpsLabel: true));
+        ExifClearAllCommand = new RelayCommand(async () => await BatchStripExifAsync(onlyGpsLabel: false));
+        ExifCloneFromRefCommand = new RelayCommand(async () => await CloneExifFromRefAsync());
+        ExifSyncFileDateFromExifCommand = new RelayCommand(SyncFileDateFromExif);
+        ExifWriteFileDateToExifCommand = new RelayCommand(WriteFileDateToExif);
+
+        // Tool 7: Batch Rename
+        RenameAddFilesCommand = new RelayCommand(async () =>
+        {
+            var files = await _host.FilePicker.PickMultipleFilesAsync("添加待重命名文件（可多选）");
+            AddRenameFiles(files);
+        });
+        RenameAddFolderCommand = new RelayCommand(async () =>
+        {
+            string? dir = await _host.FilePicker.PickDirectoryAsync("导入文件夹内全部文件");
+            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+            {
+                try { AddRenameFiles(Directory.GetFiles(dir)); }
+                catch (Exception ex) { _host.ShowToast($"读取目录失败: {ex.Message}", isError: true); }
+            }
+        });
+        RenameClearCommand = new RelayCommand(() =>
+        {
+            _renameSourcePaths.Clear();
+            RenamePreview.Clear();
+            RenameHasConflict = false;
+            RaisePropertyChanged(nameof(RenameExecuteButtonText));
+        });
+        RenameSelectAllCommand = new RelayCommand(() => { foreach (var r in RenamePreview) r.IsSelected = true; RaisePropertyChanged(nameof(RenameExecuteButtonText)); });
+        RenameInvertSelectCommand = new RelayCommand(() => { foreach (var r in RenamePreview) r.IsSelected = !r.IsSelected; RaisePropertyChanged(nameof(RenameExecuteButtonText)); });
+        RenameInsertPlaceholderCommand = new RelayCommand(p =>
+        {
+            if (p is string ph) RenameTemplate = (RenameTemplate ?? string.Empty) + ph;
+        });
+        RenameSetCaseCommand = new RelayCommand(p => { if (int.TryParse(p?.ToString(), out int c)) RenameCaseIndex = c; });
+        RunBatchRenameCommand = new RelayCommand(RunBatchRename);
+        UndoBatchRenameCommand = new RelayCommand(UndoBatchRename);
+
+        // Tool 8: Magic Detect
+        MagicAddFilesCommand = new RelayCommand(async () =>
+        {
+            var files = await _host.FilePicker.PickMultipleFilesAsync("选择待识别文件（可多选）");
+            await ScanMagicFilesAsync(files);
+        });
+        MagicScanFolderCommand = new RelayCommand(async () =>
+        {
+            string? dir = await _host.FilePicker.PickDirectoryAsync("扫描整个文件夹进行文件头体检");
+            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+            {
+                try { await ScanMagicFilesAsync(Directory.GetFiles(dir)); }
+                catch (Exception ex) { _host.ShowToast($"扫描失败: {ex.Message}", isError: true); }
+            }
+        });
+        MagicClearCommand = new RelayCommand(() => { MagicRows.Clear(); RaisePropertyChanged(nameof(MagicFixSelectedText)); });
+        MagicSelectAllCommand = new RelayCommand(() => { foreach (var r in MagicRows) if (r.NeedsFix && !r.IsFixed) r.IsSelected = true; RaisePropertyChanged(nameof(MagicFixSelectedText)); });
+        MagicInvertSelectCommand = new RelayCommand(() => { foreach (var r in MagicRows) if (r.NeedsFix && !r.IsFixed) r.IsSelected = !r.IsSelected; RaisePropertyChanged(nameof(MagicFixSelectedText)); });
+        MagicFixOneCommand = new RelayCommand(p => { if (p is MagicFixRow row) FixMagicRows([row]); });
+        MagicFixSelectedCommand = new RelayCommand(() => FixMagicRows(MagicRows.Where(r => r.IsSelected && r.NeedsFix && !r.IsFixed).ToList()));
+
+        RefreshFfmpegStatus();
     }
 
-    public static string[] BatchCompressFormats { get; } = ["ZIP 归档 (.zip)", "7Z 归档 (.7z)"];
-    public static string[] ImageAlgorithms { get; } = ["Gilbert2D 希尔伯特曲线混淆", "分块像素置乱 (BlockShuffle)", "行列交叉置乱 (RowColShuffle)", "像素异或密钥置乱 (PixelXor)"];
-    public static string[] ConvertFormats { get; } = ["mp4", "mkv", "mp3", "aac", "flac", "wav", "gif"];
+    public IReadOnlyList<ToolCardInfo> Tools { get; }
+    public ObservableCollection<SelectableFileItem> BatchFiles { get; } = [];
+    public ObservableCollection<SelectableFileItem> EzMediaFiles { get; } = [];
+    public ObservableCollection<string> SuggestedBiliDirs { get; }
+    public ObservableCollection<BiliTaskRowViewModel> BiliTasks { get; } = [];
+    public ObservableCollection<SelectableFileItem> CamoPayloadFiles { get; } = [];
+    public ObservableCollection<ConfusionQueueItem> ConfusionQueue { get; } = [];
+    public ObservableCollection<ExifQueueItem> ExifQueue { get; } = [];
+    public ObservableCollection<ExifTagRow> ExifTags { get; } = [];
+    public ObservableCollection<RenamePreviewRow> RenamePreview { get; } = [];
+    public ObservableCollection<MagicFixRow> MagicRows { get; } = [];
 
-    public ObservableCollection<string> BatchCompressItems { get; }
-    public ObservableCollection<RenamePlanItem> RenamePreviewItems { get; }
+    private readonly List<string> _renameSourcePaths = [];
 
-    public ICommand OpenToolCommand { get; }
-    public ICommand ReturnToHubCommand { get; }
-    public ICommand RemoveBatchCompressItemCommand { get; }
-    public ICommand ClearBatchCompressItemsCommand { get; }
-    public ICommand RunBatchCompressCommand { get; }
-    public ICommand RunEzConvertCommand { get; }
-    public ICommand MergeBiliCommand { get; }
-    public ICommand CreateSeedCommand { get; }
-    public ICommand RestoreSeedCommand { get; }
-    public ICommand EncryptImageCommand { get; }
-    public ICommand DecryptImageCommand { get; }
-    public ICommand SwapImageOutputToInputCommand { get; }
-    public ICommand InspectExifCommand { get; }
-    public ICommand StripExifCommand { get; }
-    public ICommand PreviewRenameCommand { get; }
-    public ICommand ExecuteRenameCommand { get; }
-    public ICommand UndoRenameCommand { get; }
-    public ICommand RunMagicInspectCommand { get; }
-    public ICommand ApplyMagicFixExtensionCommand { get; }
-
+    // Hub & Tool Visibility
     public string? ActiveToolId
     {
         get => _activeToolId;
@@ -149,546 +569,1187 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
             if (SetProperty(ref _activeToolId, value))
             {
                 RaisePropertyChanged(nameof(IsHubVisible));
-                RaisePropertyChanged(nameof(IsToolActive));
-                RaisePropertyChanged(nameof(ActiveToolTitle));
-                RaisePropertyChanged(nameof(IsBatchCompressTool));
-                RaisePropertyChanged(nameof(IsEzConvertTool));
-                RaisePropertyChanged(nameof(IsBiliTool));
-                RaisePropertyChanged(nameof(IsCamoTool));
-                RaisePropertyChanged(nameof(IsImageTool));
-                RaisePropertyChanged(nameof(IsExifTool));
-                RaisePropertyChanged(nameof(IsRenameTool));
-                RaisePropertyChanged(nameof(IsMagicTool));
+                RaisePropertyChanged(nameof(IsToolWorkspaceVisible));
+                RaisePropertyChanged(nameof(IsBatchCompressActive));
+                RaisePropertyChanged(nameof(IsMediaConvertActive));
+                RaisePropertyChanged(nameof(IsBiliMergeActive));
+                RaisePropertyChanged(nameof(IsDisguiseActive));
+                RaisePropertyChanged(nameof(IsImageConfusionActive));
+                RaisePropertyChanged(nameof(IsExifEditorActive));
+                RaisePropertyChanged(nameof(IsBatchRenameActive));
+                RaisePropertyChanged(nameof(IsMagicDetectActive));
             }
         }
     }
 
     public bool IsHubVisible => string.IsNullOrEmpty(_activeToolId);
-    public bool IsToolActive => !string.IsNullOrEmpty(_activeToolId);
+    public bool IsToolWorkspaceVisible => !IsHubVisible;
+    public bool IsBatchCompressActive => _activeToolId == "batch_compress";
+    public bool IsMediaConvertActive => _activeToolId == "media_convert";
+    public bool IsBiliMergeActive => _activeToolId == "bili_merge";
+    public bool IsDisguiseActive => _activeToolId == "disguise";
+    public bool IsImageConfusionActive => _activeToolId == "image_confusion";
+    public bool IsExifEditorActive => _activeToolId == "exif_editor";
+    public bool IsBatchRenameActive => _activeToolId == "batch_rename";
+    public bool IsMagicDetectActive => _activeToolId == "magic_detect";
 
-    public string ActiveToolTitle => _activeToolId switch
+    // Commands
+    public ICommand OpenToolCommand { get; }
+    public ICommand ReturnToHubCommand { get; }
+
+    // Tool 1 Properties & Commands
+    public string BatchFormat
     {
-        "batch_compress" => "批量压缩引擎",
-        "media_convert" => "音视频格式转换 (EzConvert)",
-        "bili_merge" => "B 站缓存音视频无损合并",
-        "disguise" => "文件伪装 / 图种加密",
-        "image_confusion" => "图片像素混淆 & 无损还原",
-        "exif_editor" => "EXIF 元数据检测 & 隐私去 GPS",
-        "batch_rename" => "批量重命名引擎",
-        "magic_detect" => "二进制魔数检测 & 伪装后缀修复",
-        _ => "高级工具箱"
-    };
-
-    public bool IsBatchCompressTool => _activeToolId == "batch_compress";
-    public bool IsEzConvertTool => _activeToolId == "media_convert";
-    public bool IsBiliTool => _activeToolId == "bili_merge";
-    public bool IsCamoTool => _activeToolId == "disguise";
-    public bool IsImageTool => _activeToolId == "image_confusion";
-    public bool IsExifTool => _activeToolId == "exif_editor";
-    public bool IsRenameTool => _activeToolId == "batch_rename";
-    public bool IsMagicTool => _activeToolId == "magic_detect";
-
-    // Batch Compress properties
-    public int BcFormatIndex { get => _bcFormatIndex; set => SetProperty(ref _bcFormatIndex, value); }
-    public bool BcSeparate
-    {
-        get => _bcSeparate;
-        set { if (SetProperty(ref _bcSeparate, value)) RaisePropertyChanged(nameof(BcMerged)); }
-    }
-    public bool BcMerged => !_bcSeparate;
-    public string BcMergedName { get => _bcMergedName; set => SetProperty(ref _bcMergedName, value); }
-    public string BcOutputDir { get => _bcOutputDir; set => SetProperty(ref _bcOutputDir, value); }
-    public string BcPassword { get => _bcPassword; set => SetProperty(ref _bcPassword, value); }
-    public bool BcRememberPassword { get => _bcRememberPassword; set => SetProperty(ref _bcRememberPassword, value); }
-
-    // EzConvert properties
-    public string ConvInputPath { get => _convInputPath; set => SetProperty(ref _convInputPath, value); }
-    public string ConvOutputPath { get => _convOutputPath; set => SetProperty(ref _convOutputPath, value); }
-    public int ConvFormatIndex { get => _convFormatIndex; set => SetProperty(ref _convFormatIndex, value); }
-    public int ConvCrf { get => _convCrf; set => SetProperty(ref _convCrf, value); }
-    public string ConvStartTime { get => _convStartTime; set => SetProperty(ref _convStartTime, value); }
-    public string ConvDuration { get => _convDuration; set => SetProperty(ref _convDuration, value); }
-
-    // Bilibili properties
-    public string BiliVideoM4sPath { get => _biliVideoM4sPath; set => SetProperty(ref _biliVideoM4sPath, value); }
-    public string BiliAudioM4sPath { get => _biliAudioM4sPath; set => SetProperty(ref _biliAudioM4sPath, value); }
-    public string BiliOutputMp4Path { get => _biliOutputMp4Path; set => SetProperty(ref _biliOutputMp4Path, value); }
-
-    // Camo properties
-    public string CamoCarrierPath { get => _camoCarrierPath; set => SetProperty(ref _camoCarrierPath, value); }
-    public string CamoPayloadPath { get => _camoPayloadPath; set => SetProperty(ref _camoPayloadPath, value); }
-    public string CamoOutputPath { get => _camoOutputPath; set => SetProperty(ref _camoOutputPath, value); }
-    public string CamoPassword { get => _camoPassword; set => SetProperty(ref _camoPassword, value); }
-    public string CamoRestoreInputPath { get => _camoRestoreInputPath; set => SetProperty(ref _camoRestoreInputPath, value); }
-
-    // Image Confusion properties
-    public string ImgInputPath
-    {
-        get => _imgInputPath;
+        get => _batchFormat;
         set
         {
-            if (SetProperty(ref _imgInputPath, value))
-                LoadPreviewBitmapAsync(value, isOutput: false);
+            if (SetProperty(ref _batchFormat, value))
+            {
+                RaisePropertyChanged(nameof(IsBatchZip));
+                RaisePropertyChanged(nameof(IsBatch7z));
+                RaisePropertyChanged(nameof(IsBatchTarGz));
+                RaisePropertyChanged(nameof(IsBatchTarXz));
+            }
         }
     }
-    public string ImgOutputPath { get => _imgOutputPath; set => SetProperty(ref _imgOutputPath, value); }
-    public int ImgAlgoIndex { get => _imgAlgoIndex; set => SetProperty(ref _imgAlgoIndex, value); }
-    public string ImgSeed { get => _imgSeed; set => SetProperty(ref _imgSeed, value); }
-    public string ImgBlockSize { get => _imgBlockSize; set => SetProperty(ref _imgBlockSize, value); }
-    public Bitmap? ImgInputPreview { get => _imgInputPreview; private set => SetProperty(ref _imgInputPreview, value); }
-    public Bitmap? ImgOutputPreview { get => _imgOutputPreview; private set => SetProperty(ref _imgOutputPreview, value); }
-    public bool HasImgOutput => !string.IsNullOrEmpty(_imgLastOutputPath) && File.Exists(_imgLastOutputPath);
-
-    // EXIF properties
-    public string ExifInputPath { get => _exifInputPath; set => SetProperty(ref _exifInputPath, value); }
-    public string ExifReport { get => _exifReport; set => SetProperty(ref _exifReport, value); }
-
-    // Batch Rename properties
-    public string RenameFolderPath { get => _renameFolderPath; set => SetProperty(ref _renameFolderPath, value); }
-    public string RenamePrefix { get => _renamePrefix; set => SetProperty(ref _renamePrefix, value); }
-    public string RenameSuffix { get => _renameSuffix; set => SetProperty(ref _renameSuffix, value); }
-    public string RenameFind { get => _renameFind; set => SetProperty(ref _renameFind, value); }
-    public string RenameReplace { get => _renameReplace; set => SetProperty(ref _renameReplace, value); }
-    public bool RenameUseRegex { get => _renameUseRegex; set => SetProperty(ref _renameUseRegex, value); }
-    public bool RenameAddNumbering { get => _renameAddNumbering; set => SetProperty(ref _renameAddNumbering, value); }
-    public string RenameNewExt { get => _renameNewExt; set => SetProperty(ref _renameNewExt, value); }
-
-    // Magic Detector properties
-    public string MagicInputPath { get => _magicInputPath; set => SetProperty(ref _magicInputPath, value); }
-    public string MagicReport { get => _magicReport; set => SetProperty(ref _magicReport, value); }
-    public string? MagicSuggestedFixName
+    public bool IsBatchZip => BatchFormat == "zip";
+    public bool IsBatch7z => BatchFormat == "7z";
+    public bool IsBatchTarGz => BatchFormat == "tar.gz";
+    public bool IsBatchTarXz => BatchFormat == "tar.xz";
+    public bool BatchMergeSingle
     {
-        get => _magicSuggestedFixName;
+        get => _batchMergeSingle;
+        set
+        {
+            if (SetProperty(ref _batchMergeSingle, value))
+                RaisePropertyChanged(nameof(BatchSeparateMode));
+        }
+    }
+    public bool BatchSeparateMode => !_batchMergeSingle;
+    public string BatchOutputDir { get => _batchOutputDir; set => SetProperty(ref _batchOutputDir, value); }
+    public string BatchPassword { get => _batchPassword; set => SetProperty(ref _batchPassword, value); }
+    public bool BatchRememberPwd { get => _batchRememberPwd; set => SetProperty(ref _batchRememberPwd, value); }
+    public string BatchRunButtonText => $"开始批量压缩 ({BatchFiles.Count})";
+
+    public ICommand BatchAddFilesCommand { get; }
+    public ICommand BatchAddFolderCommand { get; }
+    public ICommand BatchClearCommand { get; }
+    public ICommand BatchRemoveItemCommand { get; }
+    public ICommand BatchPickOutputDirCommand { get; }
+    public ICommand BatchSetFormatCommand { get; }
+    public ICommand BatchSetModeCommand { get; }
+    public ICommand RunBatchCompressCommand { get; }
+
+    // Tool 2 Properties & Commands
+    public string FfmpegStatusText { get => _ffmpegStatusText; private set => SetProperty(ref _ffmpegStatusText, value); }
+    public bool FfmpegAvailable { get => _ffmpegAvailable; private set => SetProperty(ref _ffmpegAvailable, value); }
+    public string EzOutputDir { get => _ezOutputDir; set => SetProperty(ref _ezOutputDir, value); }
+    public int EzModeIndex
+    {
+        get => _ezModeIndex;
+        set
+        {
+            if (SetProperty(ref _ezModeIndex, value))
+            {
+                RaisePropertyChanged(nameof(IsEzVideoMode));
+                RaisePropertyChanged(nameof(IsEzAudioMode));
+                RaisePropertyChanged(nameof(IsEzTrimMode));
+                RaisePropertyChanged(nameof(IsEzGifMode));
+            }
+        }
+    }
+    public bool IsEzVideoMode => _ezModeIndex == 0;
+    public bool IsEzAudioMode => _ezModeIndex == 1;
+    public bool IsEzTrimMode => _ezModeIndex == 2;
+    public bool IsEzGifMode => _ezModeIndex == 3;
+
+    public string EzVideoFormat { get => _ezVideoFormat; set { if (SetProperty(ref _ezVideoFormat, value)) { RaisePropertyChanged(nameof(IsEzFmtMp4)); RaisePropertyChanged(nameof(IsEzFmtMkv)); RaisePropertyChanged(nameof(IsEzFmtMov)); RaisePropertyChanged(nameof(IsEzFmtWebm)); RaisePropertyChanged(nameof(IsEzFmtAvi)); } } }
+    public bool IsEzFmtMp4 => EzVideoFormat == "mp4";
+    public bool IsEzFmtMkv => EzVideoFormat == "mkv";
+    public bool IsEzFmtMov => EzVideoFormat == "mov";
+    public bool IsEzFmtWebm => EzVideoFormat == "webm";
+    public bool IsEzFmtAvi => EzVideoFormat == "avi";
+
+    public string EzVideoCodec { get => _ezVideoCodec; set { if (SetProperty(ref _ezVideoCodec, value)) { RaisePropertyChanged(nameof(IsEzCodec264)); RaisePropertyChanged(nameof(IsEzCodec265)); RaisePropertyChanged(nameof(IsEzCodecCopy)); } } }
+    public bool IsEzCodec264 => EzVideoCodec == "libx264";
+    public bool IsEzCodec265 => EzVideoCodec == "libx265";
+    public bool IsEzCodecCopy => EzVideoCodec == "copy";
+
+    public int EzCrf { get => _ezCrf; set { if (SetProperty(ref _ezCrf, value)) { RaisePropertyChanged(nameof(IsEzCrf18)); RaisePropertyChanged(nameof(IsEzCrf23)); RaisePropertyChanged(nameof(IsEzCrf28)); } } }
+    public bool IsEzCrf18 => EzCrf == 18;
+    public bool IsEzCrf23 => EzCrf == 23;
+    public bool IsEzCrf28 => EzCrf == 28;
+
+    public int EzMaxHeight { get => _ezMaxHeight; set { if (SetProperty(ref _ezMaxHeight, value)) { RaisePropertyChanged(nameof(IsEzResOrig)); RaisePropertyChanged(nameof(IsEzRes1080)); RaisePropertyChanged(nameof(IsEzRes720)); RaisePropertyChanged(nameof(IsEzRes480)); } } }
+    public bool IsEzResOrig => EzMaxHeight == 0;
+    public bool IsEzRes1080 => EzMaxHeight == 1080;
+    public bool IsEzRes720 => EzMaxHeight == 720;
+    public bool IsEzRes480 => EzMaxHeight == 480;
+
+    public string EzAudioFormat { get => _ezAudioFormat; set { if (SetProperty(ref _ezAudioFormat, value)) { RaisePropertyChanged(nameof(IsEzAudMp3)); RaisePropertyChanged(nameof(IsEzAudFlac)); RaisePropertyChanged(nameof(IsEzAudAac)); RaisePropertyChanged(nameof(IsEzAudM4a)); RaisePropertyChanged(nameof(IsEzAudWav)); RaisePropertyChanged(nameof(IsEzAudOgg)); RaisePropertyChanged(nameof(IsEzAudOpus)); } } }
+    public bool IsEzAudMp3 => EzAudioFormat == "mp3";
+    public bool IsEzAudFlac => EzAudioFormat == "flac";
+    public bool IsEzAudAac => EzAudioFormat == "aac";
+    public bool IsEzAudM4a => EzAudioFormat == "m4a";
+    public bool IsEzAudWav => EzAudioFormat == "wav";
+    public bool IsEzAudOgg => EzAudioFormat == "ogg";
+    public bool IsEzAudOpus => EzAudioFormat == "opus";
+
+    public string EzAudioBitrate { get => _ezAudioBitrate; set { if (SetProperty(ref _ezAudioBitrate, value)) { RaisePropertyChanged(nameof(IsEzBr128)); RaisePropertyChanged(nameof(IsEzBr192)); RaisePropertyChanged(nameof(IsEzBr256)); RaisePropertyChanged(nameof(IsEzBr320)); } } }
+    public bool IsEzBr128 => EzAudioBitrate == "128k";
+    public bool IsEzBr192 => EzAudioBitrate == "192k";
+    public bool IsEzBr256 => EzAudioBitrate == "256k";
+    public bool IsEzBr320 => EzAudioBitrate == "320k";
+
+    public string EzStartTime { get => _ezStartTime; set => SetProperty(ref _ezStartTime, value); }
+    public string EzEndTime { get => _ezEndTime; set => SetProperty(ref _ezEndTime, value); }
+    public bool EzLosslessTrim { get => _ezLosslessTrim; set => SetProperty(ref _ezLosslessTrim, value); }
+
+    public int EzGifFps { get => _ezGifFps; set { if (SetProperty(ref _ezGifFps, value)) { RaisePropertyChanged(nameof(IsEzFps10)); RaisePropertyChanged(nameof(IsEzFps12)); RaisePropertyChanged(nameof(IsEzFps15)); RaisePropertyChanged(nameof(IsEzFps20)); } } }
+    public bool IsEzFps10 => EzGifFps == 10;
+    public bool IsEzFps12 => EzGifFps == 12;
+    public bool IsEzFps15 => EzGifFps == 15;
+    public bool IsEzFps20 => EzGifFps == 20;
+
+    public int EzGifWidth { get => _ezGifWidth; set { if (SetProperty(ref _ezGifWidth, value)) { RaisePropertyChanged(nameof(IsEzGif320)); RaisePropertyChanged(nameof(IsEzGif480)); RaisePropertyChanged(nameof(IsEzGif640)); RaisePropertyChanged(nameof(IsEzGif720)); } } }
+    public bool IsEzGif320 => EzGifWidth == 320;
+    public bool IsEzGif480 => EzGifWidth == 480;
+    public bool IsEzGif640 => EzGifWidth == 640;
+    public bool IsEzGif720 => EzGifWidth == 720;
+
+    public string EzRunButtonText => $"开始转换 ({EzMediaFiles.Count})";
+
+    public ICommand RefreshFfmpegCommand { get; }
+    public ICommand PickCustomFfmpegCommand { get; }
+    public ICommand EzAddMediaCommand { get; }
+    public ICommand EzRemoveMediaCommand { get; }
+    public ICommand EzClearMediaCommand { get; }
+    public ICommand EzPickOutputDirCommand { get; }
+    public ICommand EzSetModeCommand { get; }
+    public ICommand EzSetVideoFormatCommand { get; }
+    public ICommand EzSetVideoCodecCommand { get; }
+    public ICommand EzSetCrfCommand { get; }
+    public ICommand EzSetMaxHeightCommand { get; }
+    public ICommand EzSetAudioFormatCommand { get; }
+    public ICommand EzSetAudioBitrateCommand { get; }
+    public ICommand EzSetGifFpsCommand { get; }
+    public ICommand EzSetGifWidthCommand { get; }
+    public ICommand RunEzConvertCommand { get; }
+
+    // Tool 3 Properties & Commands
+    public string BiliCacheRoot { get => _biliCacheRoot; set => SetProperty(ref _biliCacheRoot, value); }
+    public string BiliOutputDir { get => _biliOutputDir; set => SetProperty(ref _biliOutputDir, value); }
+    public bool BiliDeleteSource { get => _biliDeleteSource; set => SetProperty(ref _biliDeleteSource, value); }
+    public string BiliManualVideo { get => _biliManualVideo; set => SetProperty(ref _biliManualVideo, value); }
+    public string BiliManualAudio { get => _biliManualAudio; set => SetProperty(ref _biliManualAudio, value); }
+    public string BiliManualTitle { get => _biliManualTitle; set => SetProperty(ref _biliManualTitle, value); }
+    public string BiliMergeButtonText => $"开始合并选中任务 ({BiliTasks.Count(t => t.IsSelected)})";
+
+    public ICommand BiliPickCacheRootCommand { get; }
+    public ICommand BiliUseSuggestedDirCommand { get; }
+    public ICommand BiliScanCommand { get; }
+    public ICommand BiliSelectAllCommand { get; }
+    public ICommand BiliInvertSelectCommand { get; }
+    public ICommand BiliClearSelectCommand { get; }
+    public ICommand BiliPickOutputDirCommand { get; }
+    public ICommand BiliOpenOutputDirCommand { get; }
+    public ICommand BiliPickManualVideoCommand { get; }
+    public ICommand BiliPickManualAudioCommand { get; }
+    public ICommand RunBiliMergeSelectedCommand { get; }
+    public ICommand RunBiliMergeManualCommand { get; }
+
+    // Tool 4 Properties & Commands
+    public int CamoModeIndex
+    {
+        get => _camoModeIndex;
+        set
+        {
+            if (SetProperty(ref _camoModeIndex, value))
+            {
+                RaisePropertyChanged(nameof(IsCamoCreateMode));
+                RaisePropertyChanged(nameof(IsCamoRestoreMode));
+            }
+        }
+    }
+    public bool IsCamoCreateMode => _camoModeIndex == 0;
+    public bool IsCamoRestoreMode => _camoModeIndex == 1;
+    public string CamoCoverPath { get => _camoCoverPath; set => SetProperty(ref _camoCoverPath, value); }
+    public string CamoFormat
+    {
+        get => _camoFormat;
+        set
+        {
+            if (SetProperty(ref _camoFormat, value))
+            {
+                RaisePropertyChanged(nameof(IsCamoZip));
+                RaisePropertyChanged(nameof(IsCamo7z));
+                RaisePropertyChanged(nameof(IsCamoRar));
+            }
+        }
+    }
+    public bool IsCamoZip => CamoFormat == "zip";
+    public bool IsCamo7z => CamoFormat == "7z";
+    public bool IsCamoRar => CamoFormat == "rar";
+    public bool CamoDirectAppend { get => _camoDirectAppend; set => SetProperty(ref _camoDirectAppend, value); }
+    public string CamoPassword { get => _camoPassword; set => SetProperty(ref _camoPassword, value); }
+    public string CamoOutputDir { get => _camoOutputDir; set => SetProperty(ref _camoOutputDir, value); }
+    public string CamoPayloadCountText => $"已选 {CamoPayloadFiles.Count} 项待隐藏内容";
+    public string CamoRestoreFile { get => _camoRestoreFile; set => SetProperty(ref _camoRestoreFile, value); }
+    public string CamoProbeSummary { get => _camoProbeSummary; private set => SetProperty(ref _camoProbeSummary, value); }
+    public bool CamoProbeDetected { get => _camoProbeDetected; private set => SetProperty(ref _camoProbeDetected, value); }
+    public string CamoRestorePassword { get => _camoRestorePassword; set => SetProperty(ref _camoRestorePassword, value); }
+    public string CamoRestoreOutputDir { get => _camoRestoreOutputDir; set => SetProperty(ref _camoRestoreOutputDir, value); }
+
+    public ICommand CamoSetModeCommand { get; }
+    public ICommand CamoPickCoverCommand { get; }
+    public ICommand CamoSetFormatCommand { get; }
+    public ICommand CamoAddPayloadFilesCommand { get; }
+    public ICommand CamoAddPayloadFolderCommand { get; }
+    public ICommand CamoRemovePayloadCommand { get; }
+    public ICommand CamoClearPayloadCommand { get; }
+    public ICommand CamoPickOutputDirCommand { get; }
+    public ICommand RunCamoCreateCommand { get; }
+    public ICommand CamoPickRestoreFileCommand { get; }
+    public ICommand CamoPickRestoreOutputDirCommand { get; }
+    public ICommand RunCamoRestoreArchiveCommand { get; }
+    public ICommand RunCamoRestoreExtractCommand { get; }
+
+    // Tool 5 Properties & Commands
+    public ConfusionQueueItem? CurrentConfusionItem
+    {
+        get => _currentConfusionItem;
         private set
         {
-            if (SetProperty(ref _magicSuggestedFixName, value))
-                RaisePropertyChanged(nameof(HasMagicFixSuggestion));
+            if (SetProperty(ref _currentConfusionItem, value))
+                RaisePropertyChanged(nameof(HasCurrentConfusionItem));
         }
     }
-    public bool HasMagicFixSuggestion => !string.IsNullOrWhiteSpace(_magicSuggestedFixName);
-
-    public void AddBatchCompressPaths(IEnumerable<string> paths)
+    public bool HasCurrentConfusionItem => _currentConfusionItem != null;
+    public Bitmap? ConfusionPreviewBitmap { get => _confusionPreviewBitmap; private set => SetProperty(ref _confusionPreviewBitmap, value); }
+    public int ConfusionAlgoIndex
     {
-        foreach (string p in paths)
+        get => _confusionAlgoIndex;
+        set
         {
-            if ((File.Exists(p) || Directory.Exists(p)) && !BatchCompressItems.Contains(p))
-                BatchCompressItems.Add(p);
+            if (SetProperty(ref _confusionAlgoIndex, value))
+            {
+                RaisePropertyChanged(nameof(IsAlgoGilbert));
+                RaisePropertyChanged(nameof(IsAlgoBlock));
+                RaisePropertyChanged(nameof(IsAlgoRowCol));
+                RaisePropertyChanged(nameof(IsAlgoPixelXor));
+            }
         }
-        if (string.IsNullOrWhiteSpace(BcOutputDir) && BatchCompressItems.Count > 0)
-            BcOutputDir = Path.GetDirectoryName(BatchCompressItems[0]) ?? string.Empty;
+    }
+    public bool IsAlgoGilbert => _confusionAlgoIndex == 0;
+    public bool IsAlgoBlock => _confusionAlgoIndex == 1;
+    public bool IsAlgoRowCol => _confusionAlgoIndex == 2;
+    public bool IsAlgoPixelXor => _confusionAlgoIndex == 3;
+    public string ConfusionSeedText { get => _confusionSeedText; set => SetProperty(ref _confusionSeedText, value); }
+    public string ConfusionBlockSizeText { get => _confusionBlockSizeText; set => SetProperty(ref _confusionBlockSizeText, value); }
+
+    public ICommand ConfusionAddImagesCommand { get; }
+    public ICommand ConfusionSelectItemCommand { get; }
+    public ICommand ConfusionSetAlgoCommand { get; }
+    public ICommand ConfusionEncryptCurrentCommand { get; }
+    public ICommand ConfusionDecryptCurrentCommand { get; }
+    public ICommand ConfusionEncryptBatchCommand { get; }
+    public ICommand ConfusionDecryptBatchCommand { get; }
+    public ICommand ConfusionSaveCurrentCommand { get; }
+    public ICommand ConfusionSaveBatchCommand { get; }
+    public ICommand ConfusionRestoreCurrentCommand { get; }
+    public ICommand ConfusionRestoreBatchCommand { get; }
+    public ICommand ConfusionRemoveCurrentCommand { get; }
+    public ICommand ConfusionRemoveBatchCommand { get; }
+
+    // Tool 6 Properties & Commands
+    public ExifQueueItem? CurrentExifItem
+    {
+        get => _currentExifItem;
+        private set
+        {
+            if (SetProperty(ref _currentExifItem, value))
+                RaisePropertyChanged(nameof(HasCurrentExifItem));
+        }
+    }
+    public bool HasCurrentExifItem => _currentExifItem != null;
+    public Bitmap? ExifPreviewBitmap { get => _exifPreviewBitmap; private set => SetProperty(ref _exifPreviewBitmap, value); }
+    public string ExifPhotoMetaSummary { get => _exifPhotoMetaSummary; private set => SetProperty(ref _exifPhotoMetaSummary, value); }
+    public bool ExifHasGps { get => _exifHasGps; private set => SetProperty(ref _exifHasGps, value); }
+    public string ExifDateTimeOriginal { get => _exifDateTimeOriginal; set => SetProperty(ref _exifDateTimeOriginal, value); }
+    public string ExifMake { get => _exifMake; set => SetProperty(ref _exifMake, value); }
+    public string ExifModel { get => _exifModel; set => SetProperty(ref _exifModel, value); }
+    public string ExifSoftware { get => _exifSoftware; set => SetProperty(ref _exifSoftware, value); }
+
+    public ICommand ExifAddPhotosCommand { get; }
+    public ICommand ExifClearQueueCommand { get; }
+    public ICommand ExifSelectItemCommand { get; }
+    public ICommand ExifSaveLosslessCommand { get; }
+    public ICommand ExifBatchStripGpsCommand { get; }
+    public ICommand ExifClearAllCommand { get; }
+    public ICommand ExifCloneFromRefCommand { get; }
+    public ICommand ExifSyncFileDateFromExifCommand { get; }
+    public ICommand ExifWriteFileDateToExifCommand { get; }
+
+    // Tool 7 Properties & Commands
+    public string RenameTemplate { get => _renameTemplate; set { if (SetProperty(ref _renameTemplate, value)) RebuildRenamePreview(); } }
+    public string RenamePrefix { get => _renamePrefix; set { if (SetProperty(ref _renamePrefix, value)) RebuildRenamePreview(); } }
+    public string RenameSuffix { get => _renameSuffix; set { if (SetProperty(ref _renameSuffix, value)) RebuildRenamePreview(); } }
+    public string RenameFind { get => _renameFind; set { if (SetProperty(ref _renameFind, value)) RebuildRenamePreview(); } }
+    public string RenameReplace { get => _renameReplace; set { if (SetProperty(ref _renameReplace, value)) RebuildRenamePreview(); } }
+    public bool RenameUseRegex { get => _renameUseRegex; set { if (SetProperty(ref _renameUseRegex, value)) RebuildRenamePreview(); } }
+    public bool RenameApplyToExt { get => _renameApplyToExt; set { if (SetProperty(ref _renameApplyToExt, value)) RebuildRenamePreview(); } }
+    public string RenameStartText { get => _renameStartText; set { if (SetProperty(ref _renameStartText, value)) RebuildRenamePreview(); } }
+    public string RenameStepText { get => _renameStepText; set { if (SetProperty(ref _renameStepText, value)) RebuildRenamePreview(); } }
+    public string RenamePadText { get => _renamePadText; set { if (SetProperty(ref _renamePadText, value)) RebuildRenamePreview(); } }
+    public string RenameNewExt { get => _renameNewExt; set { if (SetProperty(ref _renameNewExt, value)) RebuildRenamePreview(); } }
+    public int RenameCaseIndex
+    {
+        get => _renameCaseIndex;
+        set
+        {
+            if (SetProperty(ref _renameCaseIndex, value))
+            {
+                RaisePropertyChanged(nameof(IsCaseKeep));
+                RaisePropertyChanged(nameof(IsCaseUpper));
+                RaisePropertyChanged(nameof(IsCaseLower));
+                RaisePropertyChanged(nameof(IsCaseTitle));
+                RebuildRenamePreview();
+            }
+        }
+    }
+    public bool IsCaseKeep => _renameCaseIndex == 0;
+    public bool IsCaseUpper => _renameCaseIndex == 1;
+    public bool IsCaseLower => _renameCaseIndex == 2;
+    public bool IsCaseTitle => _renameCaseIndex == 3;
+    public bool RenameHasConflict { get => _renameHasConflict; private set => SetProperty(ref _renameHasConflict, value); }
+    public bool CanUndoRename => _lastRenameUndo.Count > 0;
+    public string RenameUndoButtonText => $"撤销上次 ({_lastRenameUndo.Count})";
+    public string RenameExecuteButtonText => $"执行重命名 ({RenamePreview.Count(r => r.IsSelected && r.Changed)})";
+
+    public ICommand RenameAddFilesCommand { get; }
+    public ICommand RenameAddFolderCommand { get; }
+    public ICommand RenameClearCommand { get; }
+    public ICommand RenameSelectAllCommand { get; }
+    public ICommand RenameInvertSelectCommand { get; }
+    public ICommand RenameInsertPlaceholderCommand { get; }
+    public ICommand RenameSetCaseCommand { get; }
+    public ICommand RunBatchRenameCommand { get; }
+    public ICommand UndoBatchRenameCommand { get; }
+
+    // Tool 8 Properties & Commands
+    public string MagicFixSelectedText => $"修复选中 ({MagicRows.Count(r => r.IsSelected && r.NeedsFix && !r.IsFixed)})";
+    public ICommand MagicAddFilesCommand { get; }
+    public ICommand MagicScanFolderCommand { get; }
+    public ICommand MagicClearCommand { get; }
+    public ICommand MagicSelectAllCommand { get; }
+    public ICommand MagicInvertSelectCommand { get; }
+    public ICommand MagicFixOneCommand { get; }
+    public ICommand MagicFixSelectedCommand { get; }
+
+    // ===================== PUBLIC ENTRY POINTS =====================
+
+    public void OpenTool(string toolId)
+    {
+        ActiveToolId = toolId;
+        if (toolId is "media_convert" or "bili_merge")
+            RefreshFfmpegStatus();
     }
 
     public void OpenToolWithFiles(string toolId, IReadOnlyList<string> paths)
     {
         ActiveToolId = toolId;
         if (paths.Count == 0) return;
-        string first = paths[0];
 
         switch (toolId)
         {
             case "batch_compress":
-                AddBatchCompressPaths(paths);
+                foreach (string p in paths)
+                    if (!BatchFiles.Any(x => string.Equals(x.FullPath, p, StringComparison.OrdinalIgnoreCase)))
+                        BatchFiles.Add(new SelectableFileItem(p));
+                RaisePropertyChanged(nameof(BatchRunButtonText));
                 break;
             case "media_convert":
-                ConvInputPath = first;
+                foreach (string p in paths.Where(File.Exists))
+                    if (!EzMediaFiles.Any(x => string.Equals(x.FullPath, p, StringComparison.OrdinalIgnoreCase)))
+                        EzMediaFiles.Add(new SelectableFileItem(p));
+                RaisePropertyChanged(nameof(EzRunButtonText));
                 break;
             case "bili_merge":
-                if (paths.Count >= 2)
+                if (Directory.Exists(paths[0]))
                 {
-                    BiliVideoM4sPath = paths[0];
-                    BiliAudioM4sPath = paths[1];
+                    BiliCacheRoot = paths[0];
+                    ScanBiliCache();
                 }
-                else BiliVideoM4sPath = first;
                 break;
             case "disguise":
-                if (FileDetector.ImageExtensions.Contains(Path.GetExtension(first).TrimStart('.')))
-                    CamoCarrierPath = first;
-                else
-                    CamoPayloadPath = first;
+                if (File.Exists(paths[0]))
+                {
+                    var emb = FileDetector.ScanEmbeddedArchive(paths[0]);
+                    if (emb != null)
+                    {
+                        CamoModeIndex = 1;
+                        SetCamoRestoreFile(paths[0]);
+                    }
+                    else
+                    {
+                        CamoModeIndex = 0;
+                        CamoCoverPath = paths[0];
+                    }
+                }
                 break;
             case "image_confusion":
-                ImgInputPath = first;
+                AddConfusionImages(paths.Where(File.Exists).ToList());
                 break;
             case "exif_editor":
-                ExifInputPath = first;
-                _ = InspectExifAsync();
+                AddExifPhotos(paths.Where(File.Exists).ToList());
                 break;
             case "batch_rename":
-                RenameFolderPath = Directory.Exists(first) ? first : (Path.GetDirectoryName(first) ?? first);
-                BuildRenamePreview();
+                AddRenameFiles(paths);
                 break;
             case "magic_detect":
-                MagicInputPath = first;
-                _ = RunMagicInspectAsync();
+                _ = ScanMagicFilesAsync(paths.Where(File.Exists).ToList());
                 break;
         }
+    }
+
+    public void NotifyBiliSelectionChanged() => RaisePropertyChanged(nameof(BiliMergeButtonText));
+    public void NotifyRenameSelectionChanged() => RaisePropertyChanged(nameof(RenameExecuteButtonText));
+    public void NotifyMagicSelectionChanged() => RaisePropertyChanged(nameof(MagicFixSelectedText));
+
+    // ===================== TOOL 1: BATCH COMPRESS =====================
+
+    private async Task AddBatchFilesAsync(bool pickDir)
+    {
+        if (pickDir)
+        {
+            string? dir = await _host.FilePicker.PickDirectoryAsync("添加文件夹到批量压缩队列");
+            if (!string.IsNullOrEmpty(dir) && !BatchFiles.Any(x => string.Equals(x.FullPath, dir, StringComparison.OrdinalIgnoreCase)))
+                BatchFiles.Add(new SelectableFileItem(dir));
+        }
+        else
+        {
+            var files = await _host.FilePicker.PickMultipleFilesAsync("添加文件到批量压缩队列（可多选）", allowDirectories: true);
+            foreach (string f in files)
+                if (!BatchFiles.Any(x => string.Equals(x.FullPath, f, StringComparison.OrdinalIgnoreCase)))
+                    BatchFiles.Add(new SelectableFileItem(f));
+        }
+        RaisePropertyChanged(nameof(BatchRunButtonText));
     }
 
     private async Task RunBatchCompressAsync()
     {
-        if (BatchCompressItems.Count == 0)
-        {
-            _host.ShowToast("请先添加要压缩的文件或文件夹", isError: true);
-            return;
-        }
-
-        var items = BatchCompressItems.ToList();
-        string format = BcFormatIndex == 0 ? "zip" : "7z";
-        string outDir = string.IsNullOrWhiteSpace(BcOutputDir)
-            ? (Path.GetDirectoryName(items[0]) ?? Environment.GetFolderPath(Environment.SpecialFolder.Desktop))
-            : BcOutputDir.Trim();
-        Directory.CreateDirectory(outDir);
-
-        string pwd = BcPassword;
-        if (BcRememberPassword && !string.IsNullOrWhiteSpace(pwd))
+        if (BatchFiles.Count == 0) { _host.ShowToast("请先添加待压缩的文件或文件夹", isError: true); return; }
+        Directory.CreateDirectory(BatchOutputDir);
+        var items = BatchFiles.Select(x => x.FullPath).ToList();
+        string fmt = BatchFormat;
+        string pwd = BatchPassword;
+        if (BatchRememberPwd && !string.IsNullOrWhiteSpace(pwd))
             _host.RememberPasswordIfNeeded(pwd);
 
-        OperationResult lastRes = new(false, "未执行");
-        await _host.RunGlobalTaskAsync(BcSeparate ? "正在分别批量压缩" : "正在合并批量压缩", async (report, ct) =>
+        await _host.RunGlobalTaskAsync("批量压缩", async (report, ct) =>
         {
-            if (BcSeparate)
+            if (BatchMergeSingle)
             {
-                int okCount = 0;
+                string baseName = $"Batch_{DateTime.Now:yyyyMMdd_HHmmss}";
+                string outFile = ArchiveEngine.ResolveCompressOutputPath(BatchOutputDir, baseName, fmt, items);
+                outFile = FileOperationsEngine.DeduplicatePath(outFile);
+                var opts = new CompressOptions(fmt, 5, pwd);
+                var res = await ArchiveEngine.CompressAsync(items, outFile, opts, report, ct);
+                _host.ShowToast(res.Success ? $"合并压缩完成：{Path.GetFileName(outFile)}" : res.Message, isError: !res.Success, isSuccess: res.Success);
+            }
+            else
+            {
+                int ok = 0;
                 for (int i = 0; i < items.Count; i++)
                 {
                     ct.ThrowIfCancellationRequested();
                     string src = items[i];
-                    string stem = Path.GetFileNameWithoutExtension(src);
-                    if (string.IsNullOrWhiteSpace(stem)) stem = Path.GetFileName(src);
-                    string outFile = FileOperationsEngine.DeduplicatePath(Path.Combine(outDir, $"{stem}.{format}"));
+                    string baseName = Directory.Exists(src) ? Path.GetFileName(src) : Path.GetFileNameWithoutExtension(src);
+                    string outFile = FileOperationsEngine.DeduplicatePath(ArchiveEngine.ResolveCompressOutputPath(BatchOutputDir, baseName, fmt, [src]));
                     int idx = i;
-                    var r = await ArchiveEngine.CompressAsync(
-                        [src], outFile,
-                        new CompressOptions(Format: format, Level: 5, Password: pwd, Solid: format == "7z"),
-                        (p, msg) => report((idx + p) / items.Count, Path.GetFileName(src)), ct);
-                    if (r.Success) okCount++;
+                    var res = await ArchiveEngine.CompressAsync([src], outFile, new CompressOptions(fmt, 5, pwd),
+                        (p, m) => report((idx + p) / items.Count, $"[{idx + 1}/{items.Count}] {Path.GetFileName(src)}"), ct);
+                    if (res.Success) ok++;
                 }
-                lastRes = new OperationResult(okCount > 0, $"批量分别压缩完成：成功 {okCount}/{items.Count} 项");
-            }
-            else
-            {
-                string name = string.IsNullOrWhiteSpace(BcMergedName) ? DateTime.Now.ToString("yyyyMMdd") : BcMergedName.Trim();
-                string outFile = FileOperationsEngine.DeduplicatePath(Path.Combine(outDir, $"{name}.{format}"));
-                lastRes = await ArchiveEngine.CompressAsync(
-                    items, outFile,
-                    new CompressOptions(Format: format, Level: 5, Password: pwd, Solid: format == "7z"),
-                    report, ct);
-            }
-        });
-
-        _host.ShowToast(lastRes.Message, isError: !lastRes.Success, isSuccess: lastRes.Success);
-    }
-
-    private async Task CreateSeedAsync()
-    {
-        if (!File.Exists(CamoCarrierPath) || (!File.Exists(CamoPayloadPath) && !Directory.Exists(CamoPayloadPath)))
-        {
-            _host.ShowToast("请先选择有效的载体图片/视频和隐藏文件", isError: true);
-            return;
-        }
-        string outPath = string.IsNullOrWhiteSpace(CamoOutputPath)
-            ? FileOperationsEngine.DeduplicatePath(Path.Combine(
-                Path.GetDirectoryName(CamoCarrierPath) ?? ".",
-                $"{Path.GetFileNameWithoutExtension(CamoCarrierPath)}_seed{Path.GetExtension(CamoCarrierPath)}"))
-            : CamoOutputPath.Trim();
-
-        OperationResult res = new(false, "未执行");
-        await _host.RunGlobalTaskAsync("正在合成图种 / 视频种", async (report, ct) =>
-        {
-            bool isArchivePayload = File.Exists(CamoPayloadPath) && FileDetector.InspectFile(CamoPayloadPath).IsArchive;
-            res = await FileCamouflageEngine.CreateSeedAsync(
-                CamoCarrierPath, [CamoPayloadPath], outPath, "7z", CamoPassword,
-                directAppendExistingArchive: isArchivePayload && string.IsNullOrEmpty(CamoPassword),
-                onProgress: report, ct: ct);
-        });
-        _host.ShowToast(res.Message, isError: !res.Success, isSuccess: res.Success);
-    }
-
-    private async Task RestoreSeedAsync()
-    {
-        if (!File.Exists(CamoRestoreInputPath))
-        {
-            _host.ShowToast("请选择待还原的图种/视频种文件", isError: true);
-            return;
-        }
-        string outDir = Path.GetDirectoryName(CamoRestoreInputPath) ?? ".";
-        OperationResult res = new(false, "未执行");
-        await _host.RunGlobalTaskAsync("正在扫描并还原嵌套压缩包", async (_, ct) =>
-        {
-            res = await FileCamouflageEngine.RestoreSeedArchiveAsync(CamoRestoreInputPath, outDir, ct);
-        });
-        _host.ShowToast(res.Message, isError: !res.Success, isSuccess: res.Success);
-    }
-
-    private void LoadPreviewBitmapAsync(string path, bool isOutput)
-    {
-        if (!File.Exists(path))
-        {
-            if (isOutput) ImgOutputPreview = null;
-            else ImgInputPreview = null;
-            return;
-        }
-
-        _ = Task.Run(async () =>
-        {
-            byte[]? png = await ThumbnailEngine.GetFileThumbnailPngAsync(path, maxSize: 420);
-            if (png is { Length: > 0 })
-            {
-                try
-                {
-                    using var ms = new MemoryStream(png);
-                    var bmp = new Bitmap(ms);
-                    Dispatcher.UIThread.Post(() =>
-                    {
-                        if (isOutput) ImgOutputPreview = bmp;
-                        else ImgInputPreview = bmp;
-                    });
-                }
-                catch { }
+                _host.ShowToast($"逐个压缩完成：{ok}/{items.Count} 项成功", isSuccess: ok == items.Count, isError: ok == 0);
             }
         });
     }
 
-    private async Task RunImageConfusionAsync(bool decrypt)
+    // ===================== TOOL 2: EZCONVERT =====================
+
+    private void RefreshFfmpegStatus()
     {
-        if (!File.Exists(ImgInputPath))
-        {
-            _host.ShowToast("请先选择输入图片", isError: true);
-            return;
-        }
-        string outPath = string.IsNullOrWhiteSpace(ImgOutputPath)
-            ? FileOperationsEngine.DeduplicatePath(Path.Combine(
-                Path.GetDirectoryName(ImgInputPath) ?? ".",
-                $"{Path.GetFileNameWithoutExtension(ImgInputPath)}_{(decrypt ? "restored" : "confused")}.png"))
-            : ImgOutputPath.Trim();
-
-        int seed = int.TryParse(ImgSeed, out int s) ? s : 202601;
-        int blockSize = int.TryParse(ImgBlockSize, out int b) ? Math.Clamp(b, 2, 256) : 16;
-        var algo = (ConfusionAlgorithm)Math.Clamp(ImgAlgoIndex, 0, 3);
-
-        bool ok = false;
-        await _host.RunGlobalTaskAsync(decrypt ? "正在无损还原图片" : "正在无损混淆图片", async (report, ct) =>
-        {
-            report(0.25f, Path.GetFileName(ImgInputPath));
-            ok = await ImageConfusionEngine.ProcessImageAsync(ImgInputPath, outPath, algo, decrypt, seed, blockSize, ct);
-            report(1f, "完成");
-        });
-
-        if (ok)
-        {
-            _imgLastOutputPath = outPath;
-            RaisePropertyChanged(nameof(HasImgOutput));
-            LoadPreviewBitmapAsync(outPath, isOutput: true);
-        }
-        _host.ShowToast(ok ? $"已保存至: {Path.GetFileName(outPath)}" : "图片处理失败，请确认格式有效", isError: !ok, isSuccess: ok);
-    }
-
-    private void SwapImageOutputToInput()
-    {
-        if (!File.Exists(_imgLastOutputPath)) return;
-        ImgInputPath = _imgLastOutputPath;
-        ImgOutputPath = string.Empty;
-        ImgOutputPreview = null;
-        _host.ShowToast("已将输出图设为输入源，可直接点击还原验证无损效果");
-    }
-
-    private void BuildRenamePreview()
-    {
-        if (!Directory.Exists(RenameFolderPath))
-        {
-            _host.ShowToast("请先选择有效的目标目录", isError: true);
-            return;
-        }
-        var files = Directory.EnumerateFiles(RenameFolderPath).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
-        var opt = new BatchRenameOptions(
-            Prefix: RenamePrefix, Suffix: RenameSuffix, FindText: RenameFind, ReplaceText: RenameReplace,
-            UseRegex: RenameUseRegex, AddNumbering: RenameAddNumbering, NewExtension: RenameNewExt);
-        var plan = BatchRenameEngine.BuildPlan(files, opt);
-        RenamePreviewItems.Clear();
-        foreach (var item in plan) RenamePreviewItems.Add(item);
-        _host.ShowToast($"已预览 {plan.Count(x => x.Changed)} / {plan.Count} 项变更");
-    }
-
-    private async Task ExecuteRenameAsync()
-    {
-        if (RenamePreviewItems.Count == 0) BuildRenamePreview();
-        var plan = RenamePreviewItems.ToList();
-        if (plan.Count == 0) return;
-
-        await _host.RunGlobalTaskAsync("正在执行批量重命名", async (report, _) =>
-        {
-            await Task.Run(() =>
-            {
-                report(0.5f, $"处理 {plan.Count} 个文件...");
-                _lastExecutedRenamePlan = BatchRenameEngine.ExecutePlan(plan);
-            });
-        });
-
-        BuildRenamePreview();
-        _host.ShowToast($"已重命名 {_lastExecutedRenamePlan.Count} 个文件（支持一键撤销）", isSuccess: true);
-    }
-
-    private async Task UndoRenameAsync()
-    {
-        if (_lastExecutedRenamePlan.Count == 0)
-        {
-            _host.ShowToast("当前没有可撤销的重命名操作", isError: true);
-            return;
-        }
-        var reversed = _lastExecutedRenamePlan.Select(x => new RenamePlanItem(x.NewPath, x.OriginalPath)).ToList();
-        await _host.RunGlobalTaskAsync("正在撤销重命名", async (_, _) =>
-        {
-            await Task.Run(() => BatchRenameEngine.ExecutePlan(reversed));
-        });
-        _lastExecutedRenamePlan.Clear();
-        BuildRenamePreview();
-        _host.ShowToast("已撤销上一次批量重命名", isSuccess: true);
-    }
-
-    private async Task MergeBiliAsync()
-    {
-        if (!File.Exists(BiliVideoM4sPath) || !File.Exists(BiliAudioM4sPath))
-        {
-            _host.ShowToast("请先选择视频和音频 .m4s 缓存文件", isError: true);
-            return;
-        }
-        string outMp4 = string.IsNullOrWhiteSpace(BiliOutputMp4Path)
-            ? FileOperationsEngine.DeduplicatePath(Path.Combine(Path.GetDirectoryName(BiliVideoM4sPath) ?? ".", "bili_merged.mp4"))
-            : BiliOutputMp4Path.Trim();
-
-        OperationResult res = new(false, "未执行");
-        await _host.RunGlobalTaskAsync("正在无损合并 B 站缓存", async (report, ct) =>
-        {
-            report(0.3f, "自动剥离 PC 9字节混淆头并封装 MP4...");
-            res = await BiliMergeEngine.MergeAsync(BiliVideoM4sPath, BiliAudioM4sPath, outMp4, AppSettingsStore.Current.CustomFfmpegPath, ct);
-        });
-        _host.ShowToast(res.Message, isError: !res.Success, isSuccess: res.Success);
+        var info = FfmpegLocator.Detect(AppSettingsStore.Current.CustomFfmpegPath, forceRefresh: true);
+        FfmpegAvailable = info.Available;
+        FfmpegStatusText = info.Available
+            ? $"FFmpeg 已就绪 · {info.VersionInfo}"
+            : "未检测到 ffmpeg.exe — 请点击右侧指定路径，或在设置中配置";
     }
 
     private async Task RunEzConvertAsync()
     {
-        if (!File.Exists(ConvInputPath))
-        {
-            _host.ShowToast("请先选择待转换的音视频文件", isError: true);
-            return;
-        }
-        string fmt = ConvertFormats[Math.Clamp(ConvFormatIndex, 0, ConvertFormats.Length - 1)];
-        string outPath = string.IsNullOrWhiteSpace(ConvOutputPath)
-            ? FileOperationsEngine.DeduplicatePath(Path.Combine(
-                Path.GetDirectoryName(ConvInputPath) ?? ".",
-                $"{Path.GetFileNameWithoutExtension(ConvInputPath)}_converted.{fmt}"))
-            : ConvOutputPath.Trim();
+        if (EzMediaFiles.Count == 0) { _host.ShowToast("请先添加音视频文件", isError: true); return; }
+        Directory.CreateDirectory(EzOutputDir);
+        var mode = (EzConvertMode)EzModeIndex;
+        var items = EzMediaFiles.Select(x => x.FullPath).ToList();
 
-        var opt = new EzConvertOptions(
-            OutputFormat: fmt,
-            VideoCodec: fmt is "mp4" or "mkv" ? "libx264" : "copy",
-            AudioCodec: fmt switch { "mp3" => "libmp3lame", "aac" => "aac", "flac" => "flac", "wav" => "pcm_s16le", _ => "aac" },
-            Crf: Math.Clamp(ConvCrf, 14, 35),
-            StartTime: string.IsNullOrWhiteSpace(ConvStartTime) ? null : ConvStartTime.Trim(),
-            Duration: string.IsNullOrWhiteSpace(ConvDuration) ? null : ConvDuration.Trim());
-
-        OperationResult res = new(false, "未执行");
-        await _host.RunGlobalTaskAsync($"正在转换媒体 ({fmt.ToUpperInvariant()})", async (report, ct) =>
+        string ext = mode switch
         {
-            res = await EzConvertEngine.ConvertAsync(ConvInputPath, outPath, opt, AppSettingsStore.Current.CustomFfmpegPath, report, ct);
-        });
-        _host.ShowToast(res.Message, isError: !res.Success, isSuccess: res.Success);
-    }
-
-    private async Task InspectExifAsync()
-    {
-        if (!File.Exists(ExifInputPath)) { _host.ShowToast("请先选择 JPEG 图片", isError: true); return; }
-        var summary = await Task.Run(() => ExifToolEngine.InspectJpeg(ExifInputPath));
-        if (!summary.IsJpeg)
-        {
-            ExifReport = "该文件不是标准 JPEG 图片。";
-            return;
-        }
-        var lines = new List<string>
-        {
-            $"文件: {Path.GetFileName(ExifInputPath)}",
-            $"包含 EXIF: {(summary.HasExif ? "是" : "否")} · 包含 GPS 位置: {(summary.HasGps ? "是（建议立即清理）" : "否")}",
-            $"元数据段数量: {summary.MetadataSegmentCount} · 占用 {FileOperationsEngine.FormatSize(summary.MetadataBytes)}",
-            "----------------------------------------"
+            EzConvertMode.ExtractAudio => EzAudioFormat,
+            EzConvertMode.MakeGif => "gif",
+            EzConvertMode.TrimClip => "mp4",
+            _ => EzVideoFormat
         };
-        foreach (var kv in summary.Tags) lines.Add($"{kv.Key}: {kv.Value}");
-        if (summary.Tags.Count == 0) lines.Add("未发现敏感 EXIF 标签。");
-        ExifReport = string.Join(Environment.NewLine, lines);
-    }
 
-    private async Task StripExifAsync()
-    {
-        if (!File.Exists(ExifInputPath)) { _host.ShowToast("请先选择 JPEG 图片", isError: true); return; }
-        string outPath = FileOperationsEngine.DeduplicatePath(Path.Combine(
-            Path.GetDirectoryName(ExifInputPath) ?? ".",
-            $"{Path.GetFileNameWithoutExtension(ExifInputPath)}_clean.jpg"));
-        var res = await Task.Run(() => ExifToolEngine.StripJpegMetadataLossless(ExifInputPath, outPath));
-        _host.ShowToast(res.Message, isError: !res.Success, isSuccess: res.Success);
-    }
+        var opts = new EzConvertOptions(
+            Mode: mode,
+            OutputFormat: ext,
+            VideoCodec: EzVideoCodec,
+            AudioCodec: EzAudioFormat == "flac" ? "flac" : EzAudioFormat == "wav" ? "pcm_s16le" : EzAudioFormat == "opus" ? "libopus" : EzAudioFormat == "ogg" ? "libvorbis" : EzAudioFormat == "mp3" ? "libmp3lame" : "aac",
+            Crf: EzCrf,
+            MaxHeight: EzMaxHeight,
+            AudioBitrate: EzAudioBitrate,
+            StartTime: string.IsNullOrWhiteSpace(EzStartTime) ? null : EzStartTime.Trim(),
+            EndTime: string.IsNullOrWhiteSpace(EzEndTime) ? null : EzEndTime.Trim(),
+            LosslessTrim: EzLosslessTrim,
+            GifFps: EzGifFps,
+            GifWidth: EzGifWidth);
 
-    private async Task RunMagicInspectAsync()
-    {
-        if (!File.Exists(MagicInputPath)) { _host.ShowToast("请先选择要检测的文件", isError: true); return; }
-
-        var (reportText, suggestedName) = await Task.Run(() =>
+        await _host.RunGlobalTaskAsync("音视频转换 (EzConvert)", async (report, ct) =>
         {
-            var r = FileDetector.InspectFile(MagicInputPath);
-            var probe = SplitArchiveAdvancedEngine.ProbeFile(MagicInputPath);
-            string? cleanSplit = SplitArchiveAdvancedEngine.SuggestCleanSplitName(MagicInputPath);
-
-            var lines = new List<string>
+            int ok = 0;
+            string lastErr = string.Empty;
+            for (int i = 0; i < items.Count; i++)
             {
-                $"文件名: {Path.GetFileName(MagicInputPath)}",
-                $"真实格式: {r.FormatName} (.{r.DetectedExt})",
-                $"MIME 类型: {r.MimeType}",
-                $"归类: {(r.IsArchive ? "压缩包" : r.IsOfficeDocument ? "Office 文档" : "常规文件")}",
-                $"后缀伪装检测: {(r.IsDisguised ? "检测到后缀伪装！" : "扩展名与二进制文件头一致")}"
-            };
-
-            if (probe.Kind != BinarySplitKind.Unknown)
-                lines.Add($"分卷探测: {probe.DetectedFormat} ({probe.Kind}) · {(probe.HasVolumeFlag ? $"多卷分卷 (卷号 #{probe.VolumeNumber?.ToString() ?? "?"})" : "单卷")}");
-
-            if (r.EmbeddedArchiveOffset > 0)
-                lines.Add($"尾部嵌套隐藏包: 发现 {r.EmbeddedArchiveFormat?.ToUpperInvariant()}（偏移 {r.EmbeddedArchiveOffset} 字节）");
-
-            if (!string.IsNullOrEmpty(r.Recommendation))
-                lines.Add($"诊断建议: {r.Recommendation}");
-
-            string? fix = null;
-            if (!string.IsNullOrWhiteSpace(cleanSplit))
-            {
-                fix = cleanSplit;
-                lines.Add($"一键修复建议: 还原被伪装的分卷名为 {cleanSplit}");
+                ct.ThrowIfCancellationRequested();
+                string src = items[i];
+                string targetExt = mode == EzConvertMode.TrimClip
+                    ? Path.GetExtension(src).TrimStart('.')
+                    : ext;
+                if (string.IsNullOrWhiteSpace(targetExt)) targetExt = "mp4";
+                string suffix = mode switch
+                {
+                    EzConvertMode.ExtractAudio => "_audio",
+                    EzConvertMode.TrimClip => "_trim",
+                    EzConvertMode.MakeGif => "_gif",
+                    _ => "_conv"
+                };
+                string outFile = FileOperationsEngine.DeduplicatePath(
+                    Path.Combine(EzOutputDir, $"{Path.GetFileNameWithoutExtension(src)}{suffix}.{targetExt}"));
+                int idx = i;
+                var res = await EzConvertEngine.ConvertAsync(src, outFile, opts, AppSettingsStore.Current.CustomFfmpegPath,
+                    (p, m) => report((idx + p) / items.Count, $"[{idx + 1}/{items.Count}] {Path.GetFileName(src)} · {m}"), ct);
+                if (res.Success) ok++; else lastErr = res.Message;
             }
-            else if (r.IsDisguised && !string.IsNullOrWhiteSpace(r.DetectedExt) && r.DetectedExt != "bin")
-            {
-                fix = $"{Path.GetFileNameWithoutExtension(MagicInputPath)}.{r.DetectedExt}";
-                lines.Add($"一键修复建议: 重命名为 {fix}");
-            }
-
-            return (string.Join(Environment.NewLine, lines), fix);
+            _host.ShowToast(ok > 0 ? $"转换完成：{ok}/{items.Count} 项成功" : $"转换失败：{lastErr}", isError: ok == 0, isSuccess: ok == items.Count);
         });
-
-        MagicReport = reportText;
-        MagicSuggestedFixName = suggestedName;
     }
 
-    private async Task ApplyMagicFixExtensionAsync()
+    // ===================== TOOL 3: BILI MERGE =====================
+
+    private void ScanBiliCache()
     {
-        if (!File.Exists(MagicInputPath) || string.IsNullOrWhiteSpace(MagicSuggestedFixName)) return;
-        string dir = Path.GetDirectoryName(MagicInputPath) ?? ".";
-        string dest = FileOperationsEngine.DeduplicatePath(Path.Combine(dir, MagicSuggestedFixName));
+        if (string.IsNullOrWhiteSpace(BiliCacheRoot) || !Directory.Exists(BiliCacheRoot))
+        {
+            _host.ShowToast("请先选择有效的 B站缓存目录", isError: true);
+            return;
+        }
+        var found = BiliMergeEngine.ScanCacheTasks(BiliCacheRoot);
+        BiliTasks.Clear();
+        foreach (var t in found) BiliTasks.Add(new BiliTaskRowViewModel(t));
+        RaisePropertyChanged(nameof(BiliMergeButtonText));
+        _host.ShowToast(found.Count > 0 ? $"扫描到 {found.Count} 个可合并的 B站缓存任务" : "未在所选目录发现 .m4s 音视频缓存对", isError: found.Count == 0, isSuccess: found.Count > 0);
+    }
+
+    private async Task RunBiliMergeSelectedAsync()
+    {
+        var selected = BiliTasks.Where(t => t.IsSelected).ToList();
+        if (selected.Count == 0) { _host.ShowToast("请先勾选要合并的缓存任务", isError: true); return; }
+        Directory.CreateDirectory(BiliOutputDir);
+
+        await _host.RunGlobalTaskAsync("B站缓存音视频合并", async (report, ct) =>
+        {
+            int ok = 0;
+            string lastErr = string.Empty;
+            for (int i = 0; i < selected.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var item = selected[i].Task;
+                string safeName = SanitizeFileName(item.Title);
+                string outMp4 = FileOperationsEngine.DeduplicatePath(Path.Combine(BiliOutputDir, $"{safeName}.mp4"));
+                report((float)i / selected.Count, $"[{i + 1}/{selected.Count}] 正在合并 {item.Title}");
+                var res = await BiliMergeEngine.MergeAsync(item.VideoM4sPath, item.AudioM4sPath, outMp4,
+                    AppSettingsStore.Current.CustomFfmpegPath, BiliDeleteSource, ct);
+                if (res.Success) ok++; else lastErr = res.Message;
+            }
+            report(1f, "合并完成");
+            _host.ShowToast(ok > 0 ? $"合并完成：{ok}/{selected.Count} 个视频已输出至 {BiliOutputDir}" : $"合并失败：{lastErr}",
+                isError: ok == 0, isSuccess: ok == selected.Count);
+            if (BiliDeleteSource && ok > 0)
+                Dispatcher.UIThread.Post(ScanBiliCache);
+        });
+    }
+
+    private async Task RunBiliMergeManualAsync()
+    {
+        if (!File.Exists(BiliManualVideo) || !File.Exists(BiliManualAudio))
+        {
+            _host.ShowToast("请同时选择视频流与音频流 .m4s 文件", isError: true);
+            return;
+        }
+        Directory.CreateDirectory(BiliOutputDir);
+        string safeName = SanitizeFileName(string.IsNullOrWhiteSpace(BiliManualTitle) ? "merged_video" : BiliManualTitle);
+        string outMp4 = FileOperationsEngine.DeduplicatePath(Path.Combine(BiliOutputDir, $"{safeName}.mp4"));
+
+        await _host.RunGlobalTaskAsync("手动合并 M4S", async (report, ct) =>
+        {
+            report(0.25f, "正在去除 B站 m4s 混淆头并无损封装 MP4...");
+            var res = await BiliMergeEngine.MergeAsync(BiliManualVideo, BiliManualAudio, outMp4,
+                AppSettingsStore.Current.CustomFfmpegPath, BiliDeleteSource, ct);
+            report(1f, res.Message);
+            _host.ShowToast(res.Success ? $"合并完成：{Path.GetFileName(outMp4)}" : res.Message, isError: !res.Success, isSuccess: res.Success);
+        });
+    }
+
+    // ===================== TOOL 4: DISGUISE / CAMOUFLAGE =====================
+
+    private async Task RunCamoCreateAsync()
+    {
+        if (!File.Exists(CamoCoverPath)) { _host.ShowToast("第 1 步：请先选择封面图片或视频", isError: true); return; }
+        if (CamoPayloadFiles.Count == 0) { _host.ShowToast("第 3 步：请至少添加 1 个待隐藏的文件或文件夹", isError: true); return; }
+        Directory.CreateDirectory(CamoOutputDir);
+
+        string coverExt = Path.GetExtension(CamoCoverPath);
+        string outPath = FileOperationsEngine.DeduplicatePath(
+            Path.Combine(CamoOutputDir, $"{Path.GetFileNameWithoutExtension(CamoCoverPath)}_seed{coverExt}"));
+        var payloads = CamoPayloadFiles.Select(x => x.FullPath).ToList();
+
+        await _host.RunGlobalTaskAsync("生成图种 / 视频种", async (report, ct) =>
+        {
+            var res = await FileCamouflageEngine.CreateSeedAsync(
+                CamoCoverPath, payloads, outPath, CamoFormat, CamoPassword, CamoDirectAppend, report, ct);
+            _host.ShowToast(res.Success ? $"图种制作成功：{Path.GetFileName(outPath)}" : res.Message, isError: !res.Success, isSuccess: res.Success);
+        });
+    }
+
+    private void SetCamoRestoreFile(string path)
+    {
+        CamoRestoreFile = path;
+        var emb = FileDetector.ScanEmbeddedArchive(path);
+        if (emb != null)
+        {
+            CamoProbeDetected = true;
+            CamoProbeSummary = $"已探测到隐藏 {emb.Value.Format.ToUpperInvariant()} 归档 · 起始偏移量 0x{emb.Value.Offset:X} ({FileManagerViewModel.FormatBytes(emb.Value.Offset)})";
+        }
+        else
+        {
+            CamoProbeDetected = false;
+            CamoProbeSummary = "未在该文件尾部探测到隐藏的 ZIP / 7Z / RAR 归档";
+        }
+    }
+
+    private async Task RunCamoRestoreAsync(bool extractArchive)
+    {
+        if (!File.Exists(CamoRestoreFile)) { _host.ShowToast("请先选择待探测的图种/视频种文件", isError: true); return; }
+        Directory.CreateDirectory(CamoRestoreOutputDir);
+
+        await _host.RunGlobalTaskAsync(extractArchive ? "还原并解压隐藏归档" : "还原隐藏归档", async (report, ct) =>
+        {
+            report(0.3f, "正在剥离尾部隐藏归档...");
+            var res = await FileCamouflageEngine.RestoreSeedArchiveAsync(CamoRestoreFile, CamoRestoreOutputDir, ct);
+            if (!res.Success)
+            {
+                _host.ShowToast(res.Message, isError: true);
+                return;
+            }
+            if (extractArchive)
+            {
+                var emb = FileDetector.ScanEmbeddedArchive(CamoRestoreFile);
+                string ext = emb?.Format ?? "zip";
+                // Find the most recently created restored file in output dir
+                var restoredFile = Directory.GetFiles(CamoRestoreOutputDir, $"*_restored*.{ext}")
+                    .OrderByDescending(File.GetLastWriteTimeUtc)
+                    .FirstOrDefault();
+                if (restoredFile != null)
+                {
+                    string extractDir = FileOperationsEngine.DeduplicatePath(
+                        Path.Combine(CamoRestoreOutputDir, Path.GetFileNameWithoutExtension(restoredFile)));
+                    var exRes = await ArchiveEngine.ExtractAsync(restoredFile, extractDir,
+                        new ExtractOptions(CamoRestorePassword), (p, m) => report(0.4f + p * 0.6f, m), ct);
+                    _host.ShowToast(exRes.Success ? $"已还原并解压到：{extractDir}" : $"归档已还原，但解压失败：{exRes.Message}",
+                        isError: !exRes.Success, isSuccess: exRes.Success);
+                    return;
+                }
+            }
+            report(1f, "还原完成");
+            _host.ShowToast(res.Message, isSuccess: true);
+        });
+    }
+
+    // ===================== TOOL 5: IMAGE CONFUSION =====================
+
+    private void AddConfusionImages(IReadOnlyList<string> files)
+    {
+        ConfusionQueueItem? firstAdded = null;
+        foreach (string f in files)
+        {
+            if (ConfusionQueue.Any(x => string.Equals(x.OriginalPath, f, StringComparison.OrdinalIgnoreCase)))
+                continue;
+            var item = new ConfusionQueueItem(f);
+            ConfusionQueue.Add(item);
+            firstAdded ??= item;
+        }
+        if (CurrentConfusionItem == null && firstAdded != null)
+            SelectConfusionItem(firstAdded);
+        else if (firstAdded != null)
+            SelectConfusionItem(firstAdded);
+    }
+
+    private void SelectConfusionItem(ConfusionQueueItem? item)
+    {
+        foreach (var q in ConfusionQueue) q.IsCurrent = ReferenceEquals(q, item);
+        CurrentConfusionItem = item;
+        LoadConfusionPreview(item?.WorkingPath);
+    }
+
+    private void LoadConfusionPreview(string? path)
+    {
+        var old = _confusionPreviewBitmap;
+        if (string.IsNullOrEmpty(path) || !File.Exists(path))
+        {
+            ConfusionPreviewBitmap = null;
+            old?.Dispose();
+            return;
+        }
         try
         {
-            await Task.Run(() => File.Move(MagicInputPath, dest));
-            MagicInputPath = dest;
-            MagicSuggestedFixName = null;
-            await RunMagicInspectAsync();
-            _host.ShowToast($"已一键修复文件名: {Path.GetFileName(dest)}", isSuccess: true);
+            byte[] bytes = File.ReadAllBytes(path);
+            using var ms = new MemoryStream(bytes);
+            ConfusionPreviewBitmap = new Bitmap(ms);
+        }
+        catch
+        {
+            ConfusionPreviewBitmap = null;
+        }
+        old?.Dispose();
+    }
+
+    private async Task ProcessConfusionAsync(bool decrypt, bool batch)
+    {
+        var targets = batch
+            ? ConfusionQueue.ToList()
+            : CurrentConfusionItem != null ? [CurrentConfusionItem] : new List<ConfusionQueueItem>();
+        if (targets.Count == 0) { _host.ShowToast("请先添加图片到队列", isError: true); return; }
+
+        var algo = (ConfusionAlgorithm)ConfusionAlgoIndex;
+        string algoLabel = algo switch
+        {
+            ConfusionAlgorithm.Gilbert2D => "Gilbert2D",
+            ConfusionAlgorithm.BlockShuffle => "分块置乱",
+            ConfusionAlgorithm.RowColShuffle => "行列置乱",
+            _ => "像素异或"
+        };
+        int seed = int.TryParse(ConfusionSeedText.Trim(), out int s) ? s : 202601;
+        int blockSize = int.TryParse(ConfusionBlockSizeText.Trim(), out int b) ? Math.Clamp(b, 4, 256) : 16;
+
+        await _host.RunGlobalTaskAsync(decrypt ? "图片像素解密" : "图片像素混淆", async (report, ct) =>
+        {
+            int ok = 0;
+            for (int i = 0; i < targets.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var item = targets[i];
+                report((float)i / targets.Count, $"[{i + 1}/{targets.Count}] {item.FileName}");
+                string tempOut = Path.Combine(_confusionTempDir, $"{Guid.NewGuid():N}.png");
+                bool done = await ImageConfusionEngine.ProcessImageAsync(item.WorkingPath, tempOut, algo, decrypt, seed, blockSize, ct);
+                if (done)
+                {
+                    ok++;
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        item.WorkingPath = tempOut;
+                        item.IsModified = true;
+                        item.StatusText = decrypt ? "已解密" : "已混淆";
+                        item.LastAlgorithm = algoLabel;
+                        if (ReferenceEquals(item, CurrentConfusionItem))
+                            LoadConfusionPreview(tempOut);
+                    });
+                }
+            }
+            report(1f, "处理完成");
+            _host.ShowToast($"{(decrypt ? "解密" : "混淆")}完成：{ok}/{targets.Count} 张成功", isError: ok == 0, isSuccess: ok == targets.Count);
+        });
+    }
+
+    private async Task SaveConfusionCurrentAsync()
+    {
+        if (CurrentConfusionItem == null) { _host.ShowToast("当前没有选中的图片", isError: true); return; }
+        string defaultName = $"{Path.GetFileNameWithoutExtension(CurrentConfusionItem.OriginalPath)}_{(CurrentConfusionItem.StatusText == "已解密" ? "decrypted" : "confused")}.png";
+        string? dest = await _host.FilePicker.PickSaveFileAsync("保存当前图片", defaultName, Path.GetDirectoryName(CurrentConfusionItem.OriginalPath), ["png"]);
+        if (string.IsNullOrEmpty(dest)) return;
+        File.Copy(CurrentConfusionItem.WorkingPath, dest, overwrite: true);
+        _host.ShowToast($"已保存：{Path.GetFileName(dest)}", isSuccess: true);
+    }
+
+    private async Task SaveConfusionBatchAsync()
+    {
+        if (ConfusionQueue.Count == 0) { _host.ShowToast("队列为空", isError: true); return; }
+        string? dir = await _host.FilePicker.PickDirectoryAsync("选择批量保存目录");
+        if (string.IsNullOrEmpty(dir)) return;
+        int ok = 0;
+        foreach (var item in ConfusionQueue)
+        {
+            try
+            {
+                string suffix = item.StatusText == "已解密" ? "decrypted" : item.StatusText == "已混淆" ? "confused" : "copy";
+                string outFile = FileOperationsEngine.DeduplicatePath(Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(item.OriginalPath)}_{suffix}.png"));
+                File.Copy(item.WorkingPath, outFile, overwrite: true);
+                ok++;
+            }
+            catch { }
+        }
+        _host.ShowToast($"批量保存完成：{ok}/{ConfusionQueue.Count} 张", isSuccess: ok > 0);
+    }
+
+    private void RestoreConfusionCurrent()
+    {
+        if (CurrentConfusionItem == null) return;
+        CurrentConfusionItem.WorkingPath = CurrentConfusionItem.OriginalPath;
+        CurrentConfusionItem.IsModified = false;
+        CurrentConfusionItem.StatusText = "原图";
+        CurrentConfusionItem.LastAlgorithm = "已还原";
+        LoadConfusionPreview(CurrentConfusionItem.WorkingPath);
+        _host.ShowToast("已还原当前图片为原图", isSuccess: true);
+    }
+
+    private void RestoreConfusionBatch()
+    {
+        foreach (var item in ConfusionQueue)
+        {
+            item.WorkingPath = item.OriginalPath;
+            item.IsModified = false;
+            item.StatusText = "原图";
+            item.LastAlgorithm = "已还原";
+        }
+        if (CurrentConfusionItem != null) LoadConfusionPreview(CurrentConfusionItem.WorkingPath);
+        _host.ShowToast("已将队列中全部图片还原为原图", isSuccess: true);
+    }
+
+    private void RemoveConfusionCurrent()
+    {
+        if (CurrentConfusionItem == null) return;
+        int idx = ConfusionQueue.IndexOf(CurrentConfusionItem);
+        ConfusionQueue.Remove(CurrentConfusionItem);
+        if (ConfusionQueue.Count == 0) SelectConfusionItem(null);
+        else SelectConfusionItem(ConfusionQueue[Math.Clamp(idx, 0, ConfusionQueue.Count - 1)]);
+    }
+
+    private void RemoveConfusionBatch()
+    {
+        ConfusionQueue.Clear();
+        SelectConfusionItem(null);
+    }
+
+    // ===================== TOOL 6: EXIF EDITOR =====================
+
+    private void AddExifPhotos(IReadOnlyList<string> files)
+    {
+        ExifQueueItem? first = null;
+        foreach (string f in files)
+        {
+            if (ExifQueue.Any(x => string.Equals(x.FilePath, f, StringComparison.OrdinalIgnoreCase))) continue;
+            var item = new ExifQueueItem(f);
+            var sum = ExifToolEngine.InspectJpeg(f);
+            item.HasGps = sum.HasGps;
+            item.StatusBadge = sum.HasGps ? "含 GPS" : sum.HasExif ? "含 EXIF" : "无 EXIF";
+            ExifQueue.Add(item);
+            first ??= item;
+        }
+        if (first != null) SelectExifItem(first);
+    }
+
+    private void SelectExifItem(ExifQueueItem item)
+    {
+        foreach (var q in ExifQueue) q.IsCurrent = ReferenceEquals(q, item);
+        CurrentExifItem = item;
+        InspectCurrentExif();
+    }
+
+    private void InspectCurrentExif()
+    {
+        if (CurrentExifItem == null || !File.Exists(CurrentExifItem.FilePath)) return;
+        string path = CurrentExifItem.FilePath;
+        var sum = ExifToolEngine.InspectJpeg(path);
+        CurrentExifItem.HasGps = sum.HasGps;
+        CurrentExifItem.StatusBadge = sum.HasGps ? "含 GPS" : sum.HasExif ? "含 EXIF" : "无 EXIF";
+        ExifHasGps = sum.HasGps;
+
+        ExifTags.Clear();
+        foreach (var kv in sum.Tags) ExifTags.Add(new ExifTagRow(kv.Key, kv.Value));
+
+        ExifDateTimeOriginal = sum.Tags.TryGetValue("DateTimeOriginal", out string? dt) ? dt :
+            sum.Tags.TryGetValue("DateTime", out string? dt2) ? dt2 : string.Empty;
+        ExifMake = sum.Tags.TryGetValue("Make", out string? mk) ? mk : string.Empty;
+        ExifModel = sum.Tags.TryGetValue("Model", out string? md) ? md : string.Empty;
+        ExifSoftware = sum.Tags.TryGetValue("Software", out string? sw) ? sw : string.Empty;
+
+        string dimText = "";
+        try
+        {
+            using var s = File.OpenRead(path);
+            using var c = SKCodec.Create(s);
+            if (c != null) dimText = $"{c.Info.Width} × {c.Info.Height} · ";
+        }
+        catch { }
+        var fi = new FileInfo(path);
+        ExifPhotoMetaSummary = $"{dimText}{FileManagerViewModel.FormatBytes(fi.Length)} · 修改时间 {fi.LastWriteTime:yyyy-MM-dd HH:mm:ss} · 元数据段 {sum.MetadataSegmentCount} 个 ({FileManagerViewModel.FormatBytes(sum.MetadataBytes)})";
+
+        SetExifPreview(path);
+    }
+
+    private void SetExifPreview(string? path)
+    {
+        var old = _exifPreviewBitmap;
+        if (string.IsNullOrEmpty(path) || !File.Exists(path))
+        {
+            ExifPreviewBitmap = null;
+            old?.Dispose();
+            return;
+        }
+        try
+        {
+            byte[] bytes = File.ReadAllBytes(path);
+            using var ms = new MemoryStream(bytes);
+            ExifPreviewBitmap = Bitmap.DecodeToWidth(ms, 260);
+        }
+        catch { ExifPreviewBitmap = null; }
+        old?.Dispose();
+    }
+
+    private async Task SaveExifLosslessAsync()
+    {
+        if (CurrentExifItem == null) { _host.ShowToast("请先选择照片", isError: true); return; }
+        string path = CurrentExifItem.FilePath;
+        await Task.Run(() =>
+        {
+            var res = ExifToolEngine.EditJpegExifLossless(path, path, ExifDateTimeOriginal, ExifMake, ExifModel, ExifSoftware);
+            Dispatcher.UIThread.Post(() =>
+            {
+                _host.ShowToast(res.Message, isError: !res.Success, isSuccess: res.Success);
+                if (res.Success) InspectCurrentExif();
+            });
+        });
+    }
+
+    private async Task BatchStripExifAsync(bool onlyGpsLabel)
+    {
+        if (ExifQueue.Count == 0) { _host.ShowToast("请先添加照片", isError: true); return; }
+        var targets = ExifQueue.Select(x => x.FilePath).ToList();
+        await _host.RunGlobalTaskAsync(onlyGpsLabel ? "批量清除 GPS / 隐私元数据" : "清空全部 EXIF 元数据", async (report, ct) =>
+        {
+            int ok = await Task.Run(() =>
+            {
+                int count = 0;
+                for (int i = 0; i < targets.Count; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    report((float)i / targets.Count, $"[{i + 1}/{targets.Count}] {Path.GetFileName(targets[i])}");
+                    var res = ExifToolEngine.StripJpegMetadataLossless(targets[i], targets[i]);
+                    if (res.Success) count++;
+                }
+                return count;
+            }, ct);
+            report(1f, "处理完成");
+            Dispatcher.UIThread.Post(() =>
+            {
+                foreach (var q in ExifQueue)
+                {
+                    var s = ExifToolEngine.InspectJpeg(q.FilePath);
+                    q.HasGps = s.HasGps;
+                    q.StatusBadge = s.HasGps ? "含 GPS" : s.HasExif ? "含 EXIF" : "已清空";
+                }
+                InspectCurrentExif();
+            });
+            _host.ShowToast($"无损隐私清理完成：{ok}/{targets.Count} 张 JPEG 已清除元数据", isError: ok == 0, isSuccess: ok > 0);
+        });
+    }
+
+    private async Task CloneExifFromRefAsync()
+    {
+        if (CurrentExifItem == null) { _host.ShowToast("请先在队列中选中目标照片", isError: true); return; }
+        string? refFile = await _host.FilePicker.PickSingleFileAsync("选择参考照片（复制其 EXIF 到当前照片）", null, ["jpg", "jpeg"]);
+        if (string.IsNullOrEmpty(refFile)) return;
+        var res = ExifToolEngine.CloneExifFromReference(refFile, CurrentExifItem.FilePath);
+        _host.ShowToast(res.Message, isError: !res.Success, isSuccess: res.Success);
+        if (res.Success) InspectCurrentExif();
+    }
+
+    private void SyncFileDateFromExif()
+    {
+        if (CurrentExifItem == null) { _host.ShowToast("请先选择照片", isError: true); return; }
+        var res = ExifToolEngine.SyncFileDateFromExif(CurrentExifItem.FilePath);
+        _host.ShowToast(res.Message, isError: !res.Success, isSuccess: res.Success);
+        if (res.Success) InspectCurrentExif();
+    }
+
+    private void WriteFileDateToExif()
+    {
+        if (CurrentExifItem == null) { _host.ShowToast("请先选择照片", isError: true); return; }
+        var res = ExifToolEngine.WriteFileDateToExif(CurrentExifItem.FilePath);
+        _host.ShowToast(res.Message, isError: !res.Success, isSuccess: res.Success);
+        if (res.Success) InspectCurrentExif();
+    }
+
+    // ===================== TOOL 7: BATCH RENAME =====================
+
+    private void AddRenameFiles(IEnumerable<string> paths)
+    {
+        foreach (string p in paths)
+            if (!_renameSourcePaths.Contains(p, StringComparer.OrdinalIgnoreCase))
+                _renameSourcePaths.Add(p);
+        RebuildRenamePreview();
+    }
+
+    private void RebuildRenamePreview()
+    {
+        var selectedMap = RenamePreview.ToDictionary(r => r.OriginalPath, r => r.IsSelected, StringComparer.OrdinalIgnoreCase);
+        int start = int.TryParse(RenameStartText, out int st) ? st : 1;
+        int step = int.TryParse(RenameStepText, out int sp) ? Math.Max(1, sp) : 1;
+        int pad = int.TryParse(RenamePadText, out int pd) ? Math.Clamp(pd, 1, 8) : 3;
+
+        var opts = new BatchRenameOptions(
+            Prefix: RenamePrefix,
+            Suffix: RenameSuffix,
+            FindText: RenameFind,
+            ReplaceText: RenameReplace,
+            UseRegex: RenameUseRegex,
+            AddNumbering: false,
+            StartNumber: start,
+            Step: step,
+            PaddingDigits: pad,
+            NewExtension: RenameNewExt,
+            Template: string.IsNullOrWhiteSpace(RenameTemplate) ? "{name}" : RenameTemplate,
+            CaseMode: (RenameCaseMode)RenameCaseIndex,
+            ApplyToExt: RenameApplyToExt);
+
+        var plan = BatchRenameEngine.BuildPlan(_renameSourcePaths, opts);
+        RenamePreview.Clear();
+        bool conflict = false;
+        foreach (var item in plan)
+        {
+            if (item.HasConflict) conflict = true;
+            bool sel = selectedMap.TryGetValue(item.OriginalPath, out bool prev) ? prev : true;
+            RenamePreview.Add(new RenamePreviewRow(item, sel));
+        }
+        RenameHasConflict = conflict;
+        RaisePropertyChanged(nameof(RenameExecuteButtonText));
+    }
+
+    private void RunBatchRename()
+    {
+        var plan = RenamePreview.Where(r => r.IsSelected && r.Changed).Select(r => r.PlanItem).ToList();
+        if (plan.Count == 0) { _host.ShowToast("没有需要变更的文件名", isError: true); return; }
+        if (plan.Any(p => p.HasConflict)) { _host.ShowToast("存在重名冲突，请先调整命名规则或加入 {num}", isError: true); return; }
+
+        try
+        {
+            var undo = BatchRenameEngine.ExecutePlan(plan);
+            _lastRenameUndo = undo;
+            // Refresh source paths to their new locations
+            var map = undo.ToDictionary(u => u.NewPath, u => u.OriginalPath, StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < _renameSourcePaths.Count; i++)
+                if (map.TryGetValue(_renameSourcePaths[i], out string? updated))
+                    _renameSourcePaths[i] = updated;
+            RebuildRenamePreview();
+            RaisePropertyChanged(nameof(CanUndoRename));
+            RaisePropertyChanged(nameof(RenameUndoButtonText));
+            _host.ShowToast($"批量重命名完成：已更新 {undo.Count} 项", isSuccess: true);
         }
         catch (Exception ex)
         {
-            _host.ShowToast($"重命名修复失败: {ex.Message}", isError: true);
+            _host.ShowToast($"重命名失败：{ex.Message}", isError: true);
         }
+    }
+
+    private void UndoBatchRename()
+    {
+        if (_lastRenameUndo.Count == 0) return;
+        try
+        {
+            var reverted = BatchRenameEngine.ExecutePlan(_lastRenameUndo);
+            var map = reverted.ToDictionary(u => u.NewPath, u => u.OriginalPath, StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < _renameSourcePaths.Count; i++)
+                if (map.TryGetValue(_renameSourcePaths[i], out string? restored))
+                    _renameSourcePaths[i] = restored;
+            _lastRenameUndo = [];
+            RebuildRenamePreview();
+            RaisePropertyChanged(nameof(CanUndoRename));
+            RaisePropertyChanged(nameof(RenameUndoButtonText));
+            _host.ShowToast($"已撤销 {reverted.Count} 项重命名", isSuccess: true);
+        }
+        catch (Exception ex)
+        {
+            _host.ShowToast($"撤销失败：{ex.Message}", isError: true);
+        }
+    }
+
+    // ===================== TOOL 8: MAGIC DETECT =====================
+
+    private async Task ScanMagicFilesAsync(IReadOnlyList<string> paths)
+    {
+        if (paths.Count == 0) return;
+        var rows = await Task.Run(() =>
+        {
+            var list = new List<MagicFixRow>();
+            foreach (string p in paths)
+            {
+                if (!File.Exists(p)) continue;
+                var magic = FileDetector.InspectFile(p);
+                string curExt = Path.GetExtension(p).TrimStart('.').ToLowerInvariant();
+                bool needsFix = magic.IsDisguised && !string.IsNullOrEmpty(magic.DetectedExt) && !string.Equals(curExt, magic.DetectedExt, StringComparison.OrdinalIgnoreCase);
+                string? suggested = needsFix ? $"{Path.GetFileNameWithoutExtension(p)}.{magic.DetectedExt}" : null;
+                list.Add(new MagicFixRow(p, magic, suggested, needsFix));
+            }
+            return list;
+        });
+
+        foreach (var r in rows)
+        {
+            if (!MagicRows.Any(x => string.Equals(x.FilePath, r.FilePath, StringComparison.OrdinalIgnoreCase)))
+                MagicRows.Add(r);
+        }
+        RaisePropertyChanged(nameof(MagicFixSelectedText));
+        int fixCount = rows.Count(r => r.NeedsFix);
+        _host.ShowToast($"已扫描 {rows.Count} 个文件，其中 {fixCount} 项检测到后缀不符", isSuccess: true);
+    }
+
+    private void FixMagicRows(List<MagicFixRow> rows)
+    {
+        if (rows.Count == 0) { _host.ShowToast("没有可修复的勾选项目", isError: true); return; }
+        int ok = 0;
+        foreach (var row in rows)
+        {
+            if (string.IsNullOrWhiteSpace(row.SuggestedName)) continue;
+            try
+            {
+                string dir = Path.GetDirectoryName(row.FilePath) ?? ".";
+                string target = FileOperationsEngine.DeduplicatePath(Path.Combine(dir, row.SuggestedName));
+                File.Move(row.FilePath, target);
+                row.IsFixed = true;
+                row.IsSelected = false;
+                ok++;
+            }
+            catch { }
+        }
+        RaisePropertyChanged(nameof(MagicFixSelectedText));
+        _host.ShowToast($"后缀纠错完成：已修复 {ok}/{rows.Count} 项", isError: ok == 0, isSuccess: ok > 0);
+    }
+
+    private static string SanitizeFileName(string name)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        string cleaned = new string(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray()).Trim();
+        return string.IsNullOrEmpty(cleaned) ? "output" : cleaned;
     }
 }

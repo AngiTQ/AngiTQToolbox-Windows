@@ -21,6 +21,7 @@ public sealed class AppSettingsData
     public string SavedDecompressPasswordEnc { get; set; } = string.Empty;
     public List<string> CommonPasswordsEnc { get; set; } = [];
     public List<string> Favorites { get; set; } = [];
+    public string LastVisitedDirectory { get; set; } = string.Empty;
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true)]

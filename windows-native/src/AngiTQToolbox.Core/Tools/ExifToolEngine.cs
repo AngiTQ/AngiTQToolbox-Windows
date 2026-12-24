@@ -173,4 +173,169 @@ public static class ExifToolEngine
             return new OperationResult(false, ex.Message);
         }
     }
+
+    public static OperationResult EditJpegExifLossless(
+        string inputPath,
+        string outputPath,
+        string? dateTimeOriginal,
+        string? make,
+        string? model,
+        string? software)
+    {
+        if (!File.Exists(inputPath)) return new OperationResult(false, "输入文件不存在");
+        byte[] raw = File.ReadAllBytes(inputPath);
+        if (raw.Length < 4 || raw[0] != 0xFF || raw[1] != 0xD8)
+            return new OperationResult(false, "仅 JPEG 图片支持无损写入 EXIF");
+
+        byte[] app1 = BuildMinimalExifApp1(dateTimeOriginal, make, model, software);
+        string? dir = Path.GetDirectoryName(outputPath);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+        string tempOut = outputPath + ".tmp";
+        using (var outFs = new FileStream(tempOut, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            outFs.WriteByte(0xFF);
+            outFs.WriteByte(0xD8);
+            outFs.Write(app1, 0, app1.Length);
+
+            int pos = 2;
+            while (pos < raw.Length - 1)
+            {
+                if (raw[pos] != 0xFF)
+                {
+                    outFs.Write(raw, pos, raw.Length - pos);
+                    break;
+                }
+                int markerPos = pos;
+                pos++;
+                while (pos < raw.Length && raw[pos] == 0xFF) pos++;
+                if (pos >= raw.Length) break;
+                byte marker = raw[pos++];
+
+                if (marker == 0xDA || marker == 0xD9)
+                {
+                    outFs.Write(raw, markerPos, raw.Length - markerPos);
+                    break;
+                }
+                if (pos + 2 > raw.Length) break;
+                int segLen = (raw[pos] << 8) | raw[pos + 1];
+                int segEnd = pos + segLen;
+                if (segLen < 2 || segEnd > raw.Length)
+                {
+                    outFs.Write(raw, markerPos, raw.Length - markerPos);
+                    break;
+                }
+                // Replace existing APP1 Exif segment only; preserve ICC/JFIF/DQT/DHT/SOF
+                bool isOldExif = marker == 0xE1 && segLen >= 8 &&
+                                 raw[pos + 2] == 'E' && raw[pos + 3] == 'x' && raw[pos + 4] == 'i' && raw[pos + 5] == 'f';
+                if (!isOldExif)
+                    outFs.Write(raw, markerPos, segEnd - markerPos);
+                pos = segEnd;
+            }
+        }
+        File.Move(tempOut, outputPath, overwrite: true);
+        return new OperationResult(true, $"已无损保存 EXIF 信息：{Path.GetFileName(outputPath)}");
+    }
+
+    public static OperationResult CloneExifFromReference(string referenceJpeg, string targetJpeg)
+    {
+        var refSummary = InspectJpeg(referenceJpeg);
+        if (!refSummary.IsJpeg) return new OperationResult(false, "来源参考文件不是有效 JPEG");
+        refSummary.Tags.TryGetValue("DateTimeOriginal", out string? dt);
+        if (string.IsNullOrWhiteSpace(dt)) refSummary.Tags.TryGetValue("DateTime", out dt);
+        refSummary.Tags.TryGetValue("Make", out string? make);
+        refSummary.Tags.TryGetValue("Model", out string? model);
+        refSummary.Tags.TryGetValue("Software", out string? sw);
+        return EditJpegExifLossless(targetJpeg, targetJpeg, dt, make, model, sw);
+    }
+
+    public static OperationResult SyncFileDateFromExif(string jpegPath)
+    {
+        var summary = InspectJpeg(jpegPath);
+        string? rawDt = summary.Tags.TryGetValue("DateTimeOriginal", out string? v1) ? v1
+            : summary.Tags.TryGetValue("DateTime", out string? v2) ? v2 : null;
+        if (string.IsNullOrWhiteSpace(rawDt))
+            return new OperationResult(false, "该照片未包含 EXIF 拍摄时间标签");
+
+        if (DateTime.TryParseExact(rawDt.Trim(), "yyyy:MM:dd HH:mm:ss", null, System.Globalization.DateTimeStyles.AssumeLocal, out var parsed))
+        {
+            File.SetLastWriteTime(jpegPath, parsed);
+            File.SetCreationTime(jpegPath, parsed);
+            return new OperationResult(true, $"已将文件时间修复为 EXIF 拍摄时间：{parsed:yyyy-MM-dd HH:mm:ss}");
+        }
+        return new OperationResult(false, $"无法解析 EXIF 时间格式：{rawDt}");
+    }
+
+    public static OperationResult WriteFileDateToExif(string jpegPath)
+    {
+        if (!File.Exists(jpegPath)) return new OperationResult(false, "文件不存在");
+        var dt = File.GetLastWriteTime(jpegPath);
+        var summary = InspectJpeg(jpegPath);
+        summary.Tags.TryGetValue("Make", out string? make);
+        summary.Tags.TryGetValue("Model", out string? model);
+        summary.Tags.TryGetValue("Software", out string? sw);
+        return EditJpegExifLossless(jpegPath, jpegPath, dt.ToString("yyyy:MM:dd HH:mm:ss"), make, model, sw);
+    }
+
+    private static byte[] BuildMinimalExifApp1(string? dateTime, string? make, string? model, string? software)
+    {
+        var entries = new List<(ushort Tag, byte[] Data)>();
+        void AddAscii(ushort tag, string? val)
+        {
+            if (string.IsNullOrWhiteSpace(val)) return;
+            byte[] bytes = Encoding.UTF8.GetBytes(val.Trim() + "\0");
+            entries.Add((tag, bytes));
+        }
+
+        AddAscii(0x010F, make);
+        AddAscii(0x0110, model);
+        AddAscii(0x0131, software);
+        AddAscii(0x0132, dateTime);
+        entries.Sort((a, b) => a.Tag.CompareTo(b.Tag));
+
+        using var tiff = new MemoryStream();
+        using var bw = new BinaryWriter(tiff);
+        // Little-endian TIFF header ("II", 42, IFD0 offset = 8)
+        bw.Write((byte)'I'); bw.Write((byte)'I');
+        bw.Write((ushort)42);
+        bw.Write((uint)8);
+
+        // IFD0 count + entries + next IFD offset (0)
+        bw.Write((ushort)entries.Count);
+        uint dataOffset = (uint)(8 + 2 + entries.Count * 12 + 4);
+        var overflow = new List<byte[]>();
+
+        foreach (var (tag, data) in entries)
+        {
+            bw.Write(tag);
+            bw.Write((ushort)2); // ASCII
+            bw.Write((uint)data.Length);
+            if (data.Length <= 4)
+            {
+                byte[] inline = new byte[4];
+                Array.Copy(data, inline, data.Length);
+                bw.Write(inline);
+            }
+            else
+            {
+                bw.Write(dataOffset);
+                dataOffset += (uint)data.Length;
+                overflow.Add(data);
+            }
+        }
+        bw.Write((uint)0); // Next IFD = 0
+        foreach (byte[] chunk in overflow) bw.Write(chunk);
+
+        byte[] tiffBytes = tiff.ToArray();
+        int totalLen = 2 + 6 + tiffBytes.Length; // length field + "Exif\0\0" + TIFF
+        byte[] app1 = new byte[2 + totalLen];
+        app1[0] = 0xFF;
+        app1[1] = 0xE1;
+        app1[2] = (byte)(totalLen >> 8);
+        app1[3] = (byte)(totalLen & 0xFF);
+        app1[4] = (byte)'E'; app1[5] = (byte)'x'; app1[6] = (byte)'i'; app1[7] = (byte)'f';
+        app1[8] = 0; app1[9] = 0;
+        Array.Copy(tiffBytes, 0, app1, 10, tiffBytes.Length);
+        return app1;
+    }
 }

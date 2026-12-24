@@ -141,6 +141,25 @@
       <Setter Property="Background" Value="{DynamicResource GlassControlBrush}" />
     </Style>
 
+    <!-- Material 3 FilterChip style matching v2.0.11 -->
+    <Style Selector="Button.chip">
+      <Setter Property="Background" Value="{DynamicResource GlassControlBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource GlassSubtleBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="10,5" />
+      <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="Button.chip:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource GlassControlHoverBrush}" />
+    </Style>
+    <Style Selector="Button.chip.active">
+      <Setter Property="Background" Value="{DynamicResource PrimaryContainerBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+      <Setter Property="FontWeight" Value="Bold" />
+    </Style>
     <Style Selector="TextBox">
       <Setter Property="CornerRadius" Value="11" />
       <Setter Property="VerticalContentAlignment" Value="Center" />

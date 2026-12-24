@@ -1,0 +1,373 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows.Input;
+using Avalonia.Threading;
+using AngiTQToolbox.Core.Tools;
+
+namespace AngiTQToolbox.Desktop.ViewModels;
+
+public enum LiquidPickerMode
+{
+    SingleFile,
+    MultipleFiles,
+    Directory,
+    SaveFile
+}
+
+public sealed class PickerEntryItem : ViewModelBase
+{
+    private bool _isSelected;
+    public string FullPath { get; init; } = string.Empty;
+    public string Name { get; init; } = string.Empty;
+    public string Extension { get; init; } = string.Empty;
+    public bool IsDirectory { get; init; }
+    public string SizeText { get; init; } = string.Empty;
+    public string ModifiedText { get; init; } = string.Empty;
+    public bool IsSelected { get => _isSelected; set => SetProperty(ref _isSelected, value); }
+}
+
+public sealed class FilePickerViewModel : ViewModelBase
+{
+    private bool _isOpen;
+    private LiquidPickerMode _mode = LiquidPickerMode.SingleFile;
+    private string _title = "选择文件";
+    private string _currentDir = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    private string _pathInput = string.Empty;
+    private bool _isEditingPath;
+    private string _searchQuery = string.Empty;
+    private string _saveFileName = string.Empty;
+    private string _filterSummary = "全部文件 (*.*)";
+    private HashSet<string> _allowedExts = new(StringComparer.OrdinalIgnoreCase);
+    private bool _allowDirectoriesInMulti;
+    private List<PickerEntryItem> _allEntries = [];
+    private readonly Stack<string> _backStack = new();
+    private string? _lastVisitedDir;
+    private TaskCompletionSource<IReadOnlyList<string>?>? _pendingTcs;
+
+    public FilePickerViewModel()
+    {
+        QuickPlaces = new ObservableCollection<QuickPlaceItem>();
+        Drives = new ObservableCollection<QuickPlaceItem>();
+        Breadcrumbs = new ObservableCollection<BreadcrumbItem>();
+        VisibleEntries = new ObservableCollection<PickerEntryItem>();
+
+        NavigateToCommand = new RelayCommand(p => { if (p is string path) NavigateTo(path, recordBack: true); });
+        NavigateBackCommand = new RelayCommand(NavigateBack);
+        NavigateUpCommand = new RelayCommand(NavigateUp);
+        RefreshCommand = new RelayCommand(() => LoadDir(_currentDir));
+        ToggleEditPathCommand = new RelayCommand(() => { IsEditingPath = !IsEditingPath; PathInput = _currentDir; });
+        GoToPathInputCommand = new RelayCommand(() => { IsEditingPath = false; if (Directory.Exists(PathInput)) NavigateTo(PathInput, recordBack: true); });
+        ToggleSelectAllCommand = new RelayCommand(ToggleSelectAll);
+        ConfirmCommand = new RelayCommand(Confirm);
+        CancelCommand = new RelayCommand(Cancel);
+
+        InitPlaces();
+    }
+
+    public ObservableCollection<QuickPlaceItem> QuickPlaces { get; }
+    public ObservableCollection<QuickPlaceItem> Drives { get; }
+    public ObservableCollection<BreadcrumbItem> Breadcrumbs { get; }
+    public ObservableCollection<PickerEntryItem> VisibleEntries { get; }
+
+    public ICommand NavigateToCommand { get; }
+    public ICommand NavigateBackCommand { get; }
+    public ICommand NavigateUpCommand { get; }
+    public ICommand RefreshCommand { get; }
+    public ICommand ToggleEditPathCommand { get; }
+    public ICommand GoToPathInputCommand { get; }
+    public ICommand ToggleSelectAllCommand { get; }
+    public ICommand ConfirmCommand { get; }
+    public ICommand CancelCommand { get; }
+
+    public bool IsOpen { get => _isOpen; private set => SetProperty(ref _isOpen, value); }
+    public string Title { get => _title; private set => SetProperty(ref _title, value); }
+    public string CurrentDir { get => _currentDir; private set => SetProperty(ref _currentDir, value); }
+    public string PathInput { get => _pathInput; set => SetProperty(ref _pathInput, value); }
+    public bool IsEditingPath { get => _isEditingPath; set => SetProperty(ref _isEditingPath, value); }
+    public string FilterSummary { get => _filterSummary; private set => SetProperty(ref _filterSummary, value); }
+    public string SaveFileName { get => _saveFileName; set => SetProperty(ref _saveFileName, value); }
+
+    public bool IsSaveMode => _mode == LiquidPickerMode.SaveFile;
+    public bool IsMultiMode => _mode == LiquidPickerMode.MultipleFiles;
+    public bool IsDirectoryMode => _mode == LiquidPickerMode.Directory;
+    public string ConfirmButtonText => _mode switch
+    {
+        LiquidPickerMode.Directory => "选择当前文件夹",
+        LiquidPickerMode.SaveFile => "保存到此处",
+        LiquidPickerMode.MultipleFiles => $"确定选择 ({VisibleEntries.Count(x => x.IsSelected)})",
+        _ => "确定选择"
+    };
+
+    public string SearchQuery
+    {
+        get => _searchQuery;
+        set { if (SetProperty(ref _searchQuery, value)) ApplyFilter(); }
+    }
+
+    private void InitPlaces()
+    {
+        QuickPlaces.Clear();
+        string user = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        void AddPlace(string name, string path, string iconKey)
+        {
+            if (!string.IsNullOrWhiteSpace(path) && Directory.Exists(path))
+                QuickPlaces.Add(new QuickPlaceItem { Name = name, Path = path, IconKey = iconKey });
+        }
+        AddPlace("桌面", Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "desktop");
+        AddPlace("下载", Path.Combine(user, "Downloads"), "download");
+        AddPlace("文档", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "document");
+        AddPlace("图片", Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "image");
+        AddPlace("视频", Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "video");
+        AddPlace("音乐", Environment.GetFolderPath(Environment.SpecialFolder.MyMusic), "music");
+        AddPlace("用户目录", user, "home");
+
+        Drives.Clear();
+        foreach (var d in DriveInfo.GetDrives())
+        {
+            try
+            {
+                if (!d.IsReady) continue;
+                string lbl = string.IsNullOrWhiteSpace(d.VolumeLabel) ? $"本地磁盘 ({d.Name.TrimEnd('\\')})" : $"{d.VolumeLabel} ({d.Name.TrimEnd('\\')})";
+                Drives.Add(new QuickPlaceItem { Name = lbl, Path = d.RootDirectory.FullName, IconKey = "drive" });
+            }
+            catch { }
+        }
+    }
+
+    public Task<string?> PickSingleFileAsync(string title = "选择文件", string? initialDir = null, string[]? extensions = null) =>
+        ShowInternalAsync(LiquidPickerMode.SingleFile, title, initialDir, extensions, "", false)
+            .ContinueWith(t => t.Result?.FirstOrDefault());
+
+    public Task<IReadOnlyList<string>> PickMultipleFilesAsync(string title = "选择文件（可多选）", string? initialDir = null, string[]? extensions = null, bool allowDirectories = false) =>
+        ShowInternalAsync(LiquidPickerMode.MultipleFiles, title, initialDir, extensions, "", allowDirectories)
+            .ContinueWith(t => t.Result ?? (IReadOnlyList<string>)[]);
+
+    public Task<string?> PickDirectoryAsync(string title = "选择文件夹", string? initialDir = null) =>
+        ShowInternalAsync(LiquidPickerMode.Directory, title, initialDir, null, "", true)
+            .ContinueWith(t => t.Result?.FirstOrDefault());
+
+    public Task<string?> PickSaveFileAsync(string title = "保存文件", string defaultFileName = "output.png", string? initialDir = null, string[]? extensions = null) =>
+        ShowInternalAsync(LiquidPickerMode.SaveFile, title, initialDir, extensions, defaultFileName, false)
+            .ContinueWith(t => t.Result?.FirstOrDefault());
+
+    private Task<IReadOnlyList<string>?> ShowInternalAsync(
+        LiquidPickerMode mode, string title, string? initialDir, string[]? extensions, string defaultFileName, bool allowDirs)
+    {
+        _pendingTcs?.TrySetResult(null);
+        var tcs = new TaskCompletionSource<IReadOnlyList<string>?>();
+        _pendingTcs = tcs;
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            _mode = mode;
+            Title = title;
+            _allowDirectoriesInMulti = allowDirs;
+            _allowedExts = new HashSet<string>(
+                (extensions ?? []).Select(e => e.TrimStart('.').ToLowerInvariant()).Where(e => e.Length > 0),
+                StringComparer.OrdinalIgnoreCase);
+            FilterSummary = _allowedExts.Count == 0
+                ? (mode == LiquidPickerMode.Directory ? "仅浏览文件夹" : "全部文件 (*.*)")
+                : "筛选格式: " + string.Join(", ", _allowedExts.Select(e => "." + e));
+            SaveFileName = defaultFileName;
+            SearchQuery = string.Empty;
+            IsEditingPath = false;
+            _backStack.Clear();
+
+            string start = !string.IsNullOrWhiteSpace(initialDir) && Directory.Exists(initialDir)
+                ? initialDir
+                : (!string.IsNullOrWhiteSpace(_lastVisitedDir) && Directory.Exists(_lastVisitedDir)
+                    ? _lastVisitedDir
+                    : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+
+            RaisePropertyChanged(nameof(IsSaveMode));
+            RaisePropertyChanged(nameof(IsMultiMode));
+            RaisePropertyChanged(nameof(IsDirectoryMode));
+            RaisePropertyChanged(nameof(ConfirmButtonText));
+
+            LoadDir(start);
+            IsOpen = true;
+        });
+
+        return tcs.Task;
+    }
+
+    public void NavigateTo(string dir, bool recordBack)
+    {
+        if (!Directory.Exists(dir)) return;
+        if (recordBack && !string.IsNullOrEmpty(_currentDir) && !_currentDir.Equals(dir, StringComparison.OrdinalIgnoreCase))
+            _backStack.Push(_currentDir);
+        LoadDir(dir);
+    }
+
+    private void NavigateBack()
+    {
+        if (_backStack.Count > 0) LoadDir(_backStack.Pop());
+    }
+
+    private void NavigateUp()
+    {
+        var parent = Directory.GetParent(_currentDir);
+        if (parent != null) NavigateTo(parent.FullName, recordBack: true);
+    }
+
+    private void LoadDir(string dir)
+    {
+        if (!Directory.Exists(dir)) return;
+        CurrentDir = dir;
+        PathInput = dir;
+        _lastVisitedDir = dir;
+
+        // Breadcrumbs
+        Breadcrumbs.Clear();
+        var segs = new List<(string Label, string Full)>();
+        var cur = new DirectoryInfo(dir);
+        while (cur != null)
+        {
+            segs.Add((cur.Parent == null ? cur.Name.TrimEnd('\\') : cur.Name, cur.FullName));
+            cur = cur.Parent;
+        }
+        segs.Reverse();
+        for (int i = 0; i < segs.Count; i++)
+            Breadcrumbs.Add(new BreadcrumbItem { Label = segs[i].Label, FullPath = segs[i].Full, IsLast = i == segs.Count - 1 });
+
+        var list = new List<PickerEntryItem>();
+        try
+        {
+            var di = new DirectoryInfo(dir);
+            foreach (var sub in di.EnumerateDirectories().OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                if ((sub.Attributes & FileAttributes.System) != 0) continue;
+                list.Add(new PickerEntryItem
+                {
+                    FullPath = sub.FullName,
+                    Name = sub.Name,
+                    IsDirectory = true,
+                    SizeText = "文件夹",
+                    ModifiedText = sub.LastWriteTime.ToString("yyyy-MM-dd HH:mm")
+                });
+            }
+            if (_mode != LiquidPickerMode.Directory)
+            {
+                foreach (var fi in di.EnumerateFiles().OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase))
+                {
+                    string ext = fi.Extension.TrimStart('.').ToLowerInvariant();
+                    if (_allowedExts.Count > 0 && !_allowedExts.Contains(ext)) continue;
+                    list.Add(new PickerEntryItem
+                    {
+                        FullPath = fi.FullName,
+                        Name = fi.Name,
+                        Extension = ext,
+                        IsDirectory = false,
+                        SizeText = FileOperationsEngine.FormatSize(fi.Length),
+                        ModifiedText = fi.LastWriteTime.ToString("yyyy-MM-dd HH:mm")
+                    });
+                }
+            }
+        }
+        catch { }
+
+        _allEntries = list;
+        ApplyFilter();
+    }
+
+    private void ApplyFilter()
+    {
+        VisibleEntries.Clear();
+        string q = SearchQuery.Trim();
+        foreach (var e in _allEntries)
+        {
+            if (string.IsNullOrEmpty(q) || e.Name.Contains(q, StringComparison.OrdinalIgnoreCase))
+                VisibleEntries.Add(e);
+        }
+        RaisePropertyChanged(nameof(ConfirmButtonText));
+    }
+
+    public void HandleEntryClick(PickerEntryItem item)
+    {
+        if (_mode == LiquidPickerMode.MultipleFiles)
+        {
+            if (!item.IsDirectory || _allowDirectoriesInMulti)
+                item.IsSelected = !item.IsSelected;
+        }
+        else
+        {
+            foreach (var e in VisibleEntries) e.IsSelected = ReferenceEquals(e, item);
+            if (_mode == LiquidPickerMode.SaveFile && !item.IsDirectory)
+                SaveFileName = item.Name;
+        }
+        RaisePropertyChanged(nameof(ConfirmButtonText));
+    }
+
+    public void HandleEntryDoubleClick(PickerEntryItem item)
+    {
+        if (item.IsDirectory)
+        {
+            NavigateTo(item.FullPath, recordBack: true);
+            return;
+        }
+        if (_mode == LiquidPickerMode.SingleFile)
+        {
+            Finish([item.FullPath]);
+        }
+        else if (_mode == LiquidPickerMode.SaveFile)
+        {
+            SaveFileName = item.Name;
+            Confirm();
+        }
+    }
+
+    public void NotifySelectionChanged() => RaisePropertyChanged(nameof(ConfirmButtonText));
+
+    private void ToggleSelectAll()
+    {
+        var selectable = VisibleEntries.Where(e => !e.IsDirectory || _allowDirectoriesInMulti).ToList();
+        bool allSel = selectable.Count > 0 && selectable.All(e => e.IsSelected);
+        foreach (var e in selectable) e.IsSelected = !allSel;
+        RaisePropertyChanged(nameof(ConfirmButtonText));
+    }
+
+    private void Confirm()
+    {
+        switch (_mode)
+        {
+            case LiquidPickerMode.Directory:
+                var selDir = VisibleEntries.FirstOrDefault(e => e.IsSelected && e.IsDirectory);
+                Finish([selDir?.FullPath ?? _currentDir]);
+                break;
+
+            case LiquidPickerMode.SaveFile:
+                string fn = SaveFileName.Trim();
+                if (string.IsNullOrWhiteSpace(fn)) return;
+                Finish([Path.Combine(_currentDir, fn)]);
+                break;
+
+            case LiquidPickerMode.SingleFile:
+                var sel = VisibleEntries.FirstOrDefault(e => e.IsSelected && !e.IsDirectory);
+                if (sel != null) Finish([sel.FullPath]);
+                break;
+
+            case LiquidPickerMode.MultipleFiles:
+                var picked = VisibleEntries.Where(e => e.IsSelected && (!e.IsDirectory || _allowDirectoriesInMulti)).Select(e => e.FullPath).ToList();
+                if (picked.Count > 0) Finish(picked);
+                break;
+        }
+    }
+
+    private void Finish(IReadOnlyList<string> results)
+    {
+        IsOpen = false;
+        _pendingTcs?.TrySetResult(results);
+        _pendingTcs = null;
+    }
+
+    private void Cancel()
+    {
+        IsOpen = false;
+        _pendingTcs?.TrySetResult(null);
+        _pendingTcs = null;
+    }
+}

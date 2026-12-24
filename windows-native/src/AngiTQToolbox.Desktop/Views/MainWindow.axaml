@@ -179,10 +179,12 @@
             </StackPanel>
           </ScrollViewer>
 
-          <TextBlock Grid.Row="2" Text="AngiTQ工具箱 v3.1.0 · .NET 9 NativeAOT + Avalonia + C++ Core (7-Zip 26.06 / UnRAR 7.30)"
+          <TextBlock Grid.Row="2" Text="AngiTQ工具箱 v3.2.0 · .NET 9 NativeAOT + Avalonia + C++ Core (7-Zip 26.06 / UnRAR 7.30)"
                      FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" Margin="0,12,0,0" />
         </Grid>
       </Border>
     </Border>
+    <!-- Exact v2.0.11 In-App LiquidGlass File Picker Overlay (Topmost Z-Layer) -->
+    <views:LiquidGlassFilePickerOverlay DataContext="{Binding FilePicker}" />
   </Grid>
 </Window>

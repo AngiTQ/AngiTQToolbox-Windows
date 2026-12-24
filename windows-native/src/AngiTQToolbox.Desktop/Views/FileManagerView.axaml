@@ -3,6 +3,7 @@
              xmlns:vm="using:AngiTQToolbox.Desktop.ViewModels"
              xmlns:ctrl="using:AngiTQToolbox.Desktop.Controls"
              xmlns:native="using:AngiTQToolbox.Core.Native"
+             xmlns:arc="using:AngiTQToolbox.Core.Archive"
              x:Class="AngiTQToolbox.Desktop.Views.FileManagerView"
              x:DataType="vm:FileManagerViewModel"
              Focusable="True"
@@ -12,16 +13,16 @@
     <Grid ColumnDefinitions="224,14,*">
 
       <!-- ================================================================ -->
-      <!-- LEFT LIQUIDGLASS SIDEBAR (Quick Places / Drives / Favorites)     -->
+      <!-- LEFT LIQUIDGLASS SIDEBAR (Exact v2.0.11 Material PathIcons!)      -->
       <!-- ================================================================ -->
       <Border Grid.Column="0" Classes="glass-sidebar" Padding="12,14">
         <ScrollViewer VerticalScrollBarVisibility="Auto">
-          <StackPanel Spacing="14">
+          <StackPanel Spacing="12">
 
-            <!-- Quick Places -->
-            <StackPanel Spacing="3">
-              <TextBlock Text="快捷位置" FontSize="11" FontWeight="SemiBold"
-                         Foreground="{DynamicResource TextSecondaryBrush}" Margin="8,0,0,4" />
+            <!-- 快速访问 -->
+            <StackPanel Spacing="2">
+              <TextBlock Text="快速访问" FontSize="11" FontWeight="Bold"
+                         Foreground="{DynamicResource AccentBrush}" Margin="8,0,0,4" />
               <ItemsControl ItemsSource="{Binding QuickPlaces}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="vm:QuickPlaceItem">
@@ -29,12 +30,8 @@
                             Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).NavigateToCommand}"
                             CommandParameter="{Binding Path}">
                       <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-                        <Border Width="22" Height="22" CornerRadius="6"
-                                Background="{DynamicResource PrimaryContainerBrush}">
-                          <TextBlock Text="{Binding Tag}" FontSize="9" FontWeight="Bold"
-                                     Foreground="{DynamicResource AccentBrush}"
-                                     HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
+                        <PathIcon Data="{Binding IconGeometry}" Width="16" Height="16"
+                                  Foreground="{DynamicResource AccentBrush}" />
                         <TextBlock Text="{Binding Name}" FontSize="13" VerticalAlignment="Center"
                                    TextTrimming="CharacterEllipsis" />
                       </StackPanel>
@@ -42,12 +39,21 @@
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
+
+              <!-- 最近访问 -->
+              <Button Classes="nav-item" Command="{Binding OpenRecentModalCommand}">
+                <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                  <PathIcon Data="M13.5,8H12V13L16.28,15.54L17,14.33L13.5,12.25V8M13,3A9,9 0 0,0 4,12H1L4.96,16.03L9,12H6A7,7 0 0,1 13,5A7,7 0 0,1 20,12A7,7 0 0,1 13,19C11.07,19 9.32,18.21 8.06,16.94L6.64,18.36C8.27,20 10.5,21 13,21A9,9 0 0,0 22,12A9,9 0 0,0 13,3"
+                            Width="16" Height="16" Foreground="{DynamicResource SecondaryBrush}" />
+                  <TextBlock Text="最近访问" FontSize="13" VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
             </StackPanel>
 
-            <!-- Drives -->
-            <StackPanel Spacing="3">
-              <TextBlock Text="本地磁盘" FontSize="11" FontWeight="SemiBold"
-                         Foreground="{DynamicResource TextSecondaryBrush}" Margin="8,0,0,4" />
+            <!-- 磁盘驱动器 -->
+            <StackPanel Spacing="2">
+              <TextBlock Text="磁盘驱动器" FontSize="11" FontWeight="Bold"
+                         Foreground="{DynamicResource AccentBrush}" Margin="8,2,0,4" />
               <ItemsControl ItemsSource="{Binding Drives}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="vm:QuickPlaceItem">
@@ -55,8 +61,8 @@
                             Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).NavigateToCommand}"
                             CommandParameter="{Binding Path}">
                       <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-                        <PathIcon Data="M2,20H22V16H2V20M4,17H6V19H4V17M2,4V8H22V4H2M6,7H4V5H6V7M2,14H22V10H2V14M4,11H6V13H4V11Z"
-                                  Width="15" Height="15" Foreground="{DynamicResource AccentBrush}" />
+                        <PathIcon Data="{Binding IconGeometry}" Width="15" Height="15"
+                                  Foreground="{DynamicResource AccentBrush}" />
                         <TextBlock Text="{Binding Name}" FontSize="12" VerticalAlignment="Center"
                                    TextTrimming="CharacterEllipsis" />
                       </StackPanel>
@@ -66,16 +72,10 @@
               </ItemsControl>
             </StackPanel>
 
-            <!-- Favorites -->
-            <StackPanel Spacing="3">
-              <Grid ColumnDefinitions="*,Auto" Margin="8,0,4,4">
-                <TextBlock Text="收藏夹" FontSize="11" FontWeight="SemiBold"
-                           Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                <Button Grid.Column="1" Classes="crumb-btn" Padding="6,2"
-                        Command="{Binding AddFavoriteCommand}" ToolTip.Tip="将当前目录加入收藏夹">
-                  <TextBlock Text="+ 收藏" FontSize="11" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" />
-                </Button>
-              </Grid>
+            <!-- 收藏夹 -->
+            <StackPanel Spacing="2">
+              <TextBlock Text="收藏夹" FontSize="11" FontWeight="Bold"
+                         Foreground="{DynamicResource AccentBrush}" Margin="8,2,0,4" />
               <ItemsControl ItemsSource="{Binding Favorites}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="vm:QuickPlaceItem">
@@ -83,8 +83,8 @@
                             Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).NavigateToCommand}"
                             CommandParameter="{Binding Path}">
                       <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-                        <PathIcon Data="M12,17.27L18.18,21L16.54,13.97L22,9.24L14.81,8.62L12,2L9.19,8.62L2,9.24L7.45,13.97L5.82,21L12,17.27Z"
-                                  Width="14" Height="14" Foreground="{DynamicResource WarningBrush}" />
+                        <PathIcon Data="{Binding IconGeometry}" Width="15" Height="15"
+                                  Foreground="{DynamicResource WarningBrush}" />
                         <TextBlock Text="{Binding Name}" FontSize="12" VerticalAlignment="Center"
                                    TextTrimming="CharacterEllipsis" />
                       </StackPanel>
@@ -99,48 +99,43 @@
       </Border>
 
       <!-- ================================================================ -->
-      <!-- RIGHT MAIN WORKSPACE (Top Bar + Viewport + Floating Multi-Bar)   -->
+      <!-- RIGHT MAIN WORKSPACE (Exact v2.0.11 Toolbar + Select Bar + List)  -->
       <!-- ================================================================ -->
       <Grid Grid.Column="2" RowDefinitions="Auto,10,*">
 
-        <!-- TOP LIQUIDGLASS TOOLBAR & BREADCRUMBS -->
+        <!-- TOP LIQUIDGLASS TOOLBAR (Exact v2.0.11 button order!) -->
         <Border Grid.Row="0" Classes="glass-card" Padding="12,10">
           <Grid RowDefinitions="Auto,8,Auto">
 
-            <!-- Row 1: Navigation buttons + Breadcrumbs / Editable Path -->
+            <!-- Row 1: Back, Up, Refresh | Breadcrumbs + Edit | Favorite Star | Undo | New Folder -->
             <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto">
-              <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+              <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
                 <Button Classes="icon-circle" Width="34" Height="34"
-                        Command="{Binding NavigateUpCommand}" ToolTip.Tip="返回上级目录 (Backspace)">
-                  <PathIcon Data="M13,20H11V8L5.5,13.5L4.08,12.08L12,4.16L19.92,12.08L18.5,13.5L13,8V20Z"
-                            Width="16" Height="16" />
+                        IsEnabled="{Binding CanNavigateBack}"
+                        Command="{Binding NavigateBackCommand}" ToolTip.Tip="返回上一目录">
+                  <PathIcon Data="M20,11V13H8L13.5,18.5L12.08,19.92L4.16,12L12.08,4.08L13.5,5.5L8,11H20Z" Width="16" Height="16" />
                 </Button>
                 <Button Classes="icon-circle" Width="34" Height="34"
-                        Command="{Binding RefreshCommand}" ToolTip.Tip="刷新当前目录 (F5)">
-                  <PathIcon Data="M17.65,6.35A7.958,7.958 0 0,0 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z"
-                            Width="16" Height="16" />
+                        Command="{Binding NavigateUpCommand}" ToolTip.Tip="上级目录 (Backspace)">
+                  <PathIcon Data="M13,20H11V8L5.5,13.5L4.08,12.08L12,4.16L19.92,12.08L18.5,13.5L13,8V20Z" Width="16" Height="16" />
                 </Button>
                 <Button Classes="icon-circle" Width="34" Height="34"
-                        Command="{Binding OpenCurrentInExplorerCommand}" ToolTip.Tip="在系统资源管理器中打开">
-                  <PathIcon Data="M14,3V5H17.59L7.76,14.83L9.17,16.24L19,6.41V10H21V3M19,19H5V5H12V3H5C3.89,3 3,3.9 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V12H19V19Z"
-                            Width="15" Height="15" />
+                        Command="{Binding RefreshCommand}" ToolTip.Tip="刷新 (F5)">
+                  <PathIcon Data="M17.65,6.35A7.958,7.958 0 0,0 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z" Width="16" Height="16" />
                 </Button>
               </StackPanel>
 
-              <!-- Breadcrumbs vs Editable Path Box -->
+              <!-- Breadcrumbs / Editable Path -->
               <Border Grid.Column="1" Margin="8,0" Background="{DynamicResource GlassControlBrush}"
-                      BorderBrush="{DynamicResource GlassSubtleBorderBrush}"
-                      BorderThickness="1" CornerRadius="11" Padding="8,2" MinHeight="36">
+                      BorderBrush="{DynamicResource GlassSubtleBorderBrush}" BorderThickness="1"
+                      CornerRadius="11" Padding="8,2" MinHeight="36">
                 <Grid ColumnDefinitions="*,Auto">
-                  <!-- Clickable Breadcrumb Trail -->
-                  <ScrollViewer Grid.Column="0" IsVisible="{Binding !IsEditingPath}"
+                  <ScrollViewer IsVisible="{Binding !IsEditingPath}"
                                 HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
                                 VerticalAlignment="Center">
                     <ItemsControl ItemsSource="{Binding Breadcrumbs}">
                       <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                          <StackPanel Orientation="Horizontal" VerticalAlignment="Center" />
-                        </ItemsPanelTemplate>
+                        <ItemsPanelTemplate><StackPanel Orientation="Horizontal" VerticalAlignment="Center" /></ItemsPanelTemplate>
                       </ItemsControl.ItemsPanel>
                       <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:BreadcrumbItem">
@@ -150,8 +145,7 @@
                                     CommandParameter="{Binding FullPath}">
                               <TextBlock Text="{Binding Label}" FontSize="12.5" FontWeight="Medium" />
                             </Button>
-                            <TextBlock Text="›" FontSize="13" Margin="1,0"
-                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                            <TextBlock Text=" › " FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}"
                                        IsVisible="{Binding !IsLast}" VerticalAlignment="Center" />
                           </StackPanel>
                         </DataTemplate>
@@ -159,75 +153,112 @@
                     </ItemsControl>
                   </ScrollViewer>
 
-                  <!-- Editable Path Input -->
-                  <TextBox Grid.Column="0" x:Name="PathEditBox"
-                           IsVisible="{Binding IsEditingPath}"
-                           Text="{Binding PathInput}"
+                  <TextBox IsVisible="{Binding IsEditingPath}" Text="{Binding PathInput}"
                            BorderThickness="0" Background="Transparent"
                            VerticalContentAlignment="Center" FontSize="12.5"
                            KeyDown="OnPathBoxKeyDown" />
 
-                  <Button Grid.Column="1" Classes="crumb-btn" Padding="7,4"
-                          Command="{Binding ToggleEditPathCommand}" ToolTip.Tip="手动输入/编辑路径">
-                    <PathIcon Data="M20.71,7.04C21.1,6.65 21.1,6 20.71,5.63L18.37,3.29C18,2.9 17.35,2.9 16.96,3.29L15.12,5.12L18.87,8.87M3,17.25V21H6.75L17.81,9.93L14.06,6.18L3,17.25Z"
-                              Width="13" Height="13" Foreground="{DynamicResource TextSecondaryBrush}" />
-                  </Button>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
+                    <Button Classes="crumb-btn" Padding="6,4" IsVisible="{Binding IsEditingPath}"
+                            Command="{Binding GoToPathInputCommand}" ToolTip.Tip="跳转">
+                      <PathIcon Data="M21,7L9,19L3.5,13.5L4.91,12.09L9,16.17L19.59,5.59L21,7Z" Width="14" Height="14" Foreground="{DynamicResource SuccessBrush}" />
+                    </Button>
+                    <Button Classes="crumb-btn" Padding="6,4" Command="{Binding ToggleEditPathCommand}" ToolTip.Tip="输入路径">
+                      <PathIcon Data="M20.71,7.04C21.1,6.65 21.1,6 20.71,5.63L18.37,3.29C18,2.9 17.35,2.9 16.96,3.29L15.12,5.12L18.87,8.87M3,17.25V21H6.75L17.81,9.93L14.06,6.18L3,17.25Z" Width="13" Height="13" />
+                    </Button>
+                  </StackPanel>
                 </Grid>
               </Border>
 
-              <!-- Quick Action Buttons -->
-              <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                <Button Classes="glass-btn" Command="{Binding NewFolderCommand}" ToolTip.Tip="新建文件夹 (Ctrl+Shift+N)">
-                  <StackPanel Orientation="Horizontal" Spacing="5">
-                    <PathIcon Data="M10,4L12,6H20A2,2 0 0,1 22,8V18A2,2 0 0,1 20,20H4C2.89,20 2,19.1 2,18V6C2,4.89 2.89,4 4,4H10M15,9V12H12V14H15V17H17V14H20V12H17V9H15Z"
-                              Width="14" Height="14" />
-                    <TextBlock Text="新建" FontSize="12" VerticalAlignment="Center" />
-                  </StackPanel>
+              <!-- Right Icon Buttons: Favorite Star | Undo | New Folder -->
+              <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                <Button Classes="icon-circle" Width="34" Height="34" Command="{Binding ToggleFavoriteCommand}" ToolTip.Tip="收藏当前目录">
+                  <PathIcon Data="M12,17.27L18.18,21L16.54,13.97L22,9.24L14.81,8.62L12,2L9.19,8.62L2,9.24L7.45,13.97L5.82,21L12,17.27Z"
+                            Width="16" Height="16"
+                            Foreground="{DynamicResource WarningBrush}" />
                 </Button>
-                <Button Classes="glass-btn" Command="{Binding PasteCommand}" IsVisible="{Binding HasClipboard}" ToolTip.Tip="粘贴到当前目录 (Ctrl+V)">
-                  <TextBlock Text="粘贴" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                <Button Classes="icon-circle" Width="34" Height="34" IsEnabled="{Binding CanUndo}"
+                        Command="{Binding UndoLastCommand}" ToolTip.Tip="撤销最近重命名 (Ctrl+Z)">
+                  <PathIcon Data="M12.5,8C9.85,8 7.45,9 5.6,10.6L2,7V16H11L7.38,12.38C8.77,11.22 10.54,10.5 12.5,10.5C16.04,10.5 19.05,12.81 20.1,16L22.47,15.22C21.08,11.03 17.15,8 12.5,8Z"
+                            Width="16" Height="16" />
                 </Button>
-                <Button Classes="primary" Command="{Binding OpenBatchExtractModalCommand}" ToolTip.Tip="智能批量解压（自动识别多卷分卷与密码恢复）">
-                  <StackPanel Orientation="Horizontal" Spacing="5">
-                    <PathIcon Data="M20,6H12L10,4H4A2,2 0 0,0 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8A2,2 0 0,0 20,6M14,16H10V13H7L12,8L17,13H14V16Z"
-                              Width="14" Height="14" Foreground="#FFFFFF" />
-                    <TextBlock Text="批量解压" FontSize="12" VerticalAlignment="Center" />
-                  </StackPanel>
+                <Button Classes="icon-circle" Width="34" Height="34" Command="{Binding NewFolderCommand}" ToolTip.Tip="新建文件夹 (Ctrl+Shift+N)">
+                  <PathIcon Data="M10,4L12,6H20A2,2 0 0,1 22,8V18A2,2 0 0,1 20,20H4C2.89,20 2,19.1 2,18V6C2,4.89 2.89,4 4,4H10M15,9V12H12V14H15V17H17V14H20V12H17V9H15Z"
+                            Width="16" Height="16" />
                 </Button>
               </StackPanel>
             </Grid>
 
-            <!-- Row 2: Search Filter + Sort + View Mode + Hidden Toggle -->
-            <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto,Auto">
-              <TextBox Grid.Column="0" Text="{Binding SearchQuery}"
-                       Watermark="实时筛选当前目录文件名..."
-                       VerticalContentAlignment="Center" Height="34" FontSize="12.5" />
+            <!-- Row 2: Search Box | Paste(N) | 真伪分卷/后缀纠错 | Sort ↑/↓ + Hidden | Grid/List Toggle -->
+            <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto">
+              <Grid Grid.Column="0">
+                <TextBox Text="{Binding SearchQuery}" Watermark="搜索当前目录文件..."
+                         VerticalContentAlignment="Center" Height="34" FontSize="12.5" Padding="10,0,30,0" />
+                <Button IsVisible="{Binding HasSearchQuery}" Command="{Binding ClearSearchCommand}"
+                        Classes="crumb-btn" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,4,0" Padding="5">
+                  <PathIcon Data="M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z" Width="12" Height="12" />
+                </Button>
+              </Grid>
 
-              <ComboBox Grid.Column="1" Margin="8,0,0,0" ItemsSource="{Binding SortModes}"
-                        SelectedIndex="{Binding SortModeIndex}"
-                        Height="34" MinWidth="112" FontSize="12" VerticalContentAlignment="Center" />
+              <Button Grid.Column="1" Margin="8,0,0,0" Classes="glass-btn" Height="34"
+                      IsVisible="{Binding HasClipboard}" Command="{Binding PasteCommand}">
+                <TextBlock Text="{Binding PasteButtonText}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+              </Button>
 
               <Button Grid.Column="2" Margin="8,0,0,0" Classes="glass-btn" Height="34"
-                      Command="{Binding ToggleViewModeCommand}" ToolTip.Tip="切换列表 / 网格缩略图视图">
+                      Command="{Binding ScanBinaryCorrectionsCommand}" ToolTip.Tip="扫描并一键修复伪装分卷与损坏后缀">
                 <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                  <PathIcon Data="M3,11H11V3H3M3,21H11V13H3M13,21H21V13H13M13,3V11H21V3"
-                            Width="14" Height="14" />
-                  <TextBlock Text="{Binding ViewToggleLabel}" FontSize="12" VerticalAlignment="Center" />
+                  <PathIcon Data="M7.5,5.6L5,7L6.4,4.5L5,2L7.5,3.4L10,2L8.6,4.5L10,7L7.5,5.6M19.5,15.4L22,14L20.6,16.5L22,19L19.5,17.6L17,19L18.4,16.5L17,14L19.5,15.4M22,2L20.6,4.5L22,7L19.5,5.6L17,7L18.4,4.5L17,2L19.5,3.4L22,2M13.34,12.78L15.78,10.34L13.66,8.22L11.22,10.66L13.34,12.78M14.37,7.29L16.71,9.63C17.1,10 17.1,10.65 16.71,11.04L5.04,22.71C4.65,23.1 4,23.1 3.63,22.71L1.29,20.37C0.9,20 0.9,19.35 1.29,18.96L12.96,7.29C13.35,6.9 14,6.9 14.37,7.29Z"
+                            Width="14" Height="14" Foreground="{DynamicResource AccentBrush}" />
+                  <TextBlock Text="真伪分卷/后缀纠错" FontSize="12" VerticalAlignment="Center" />
                 </StackPanel>
               </Button>
 
-              <CheckBox Grid.Column="3" Margin="10,0,0,0" IsChecked="{Binding ShowHidden}" Content="隐藏文件"
-                        FontSize="12" VerticalAlignment="Center" />
+              <ComboBox Grid.Column="3" Margin="8,0,0,0" ItemsSource="{Binding SortModes}"
+                        SelectedIndex="{Binding SortModeIndex}" Height="34" MinWidth="104" FontSize="12" VerticalContentAlignment="Center" />
+
+              <Button Grid.Column="4" Margin="6,0,0,0" Classes="glass-btn" Height="34"
+                      Command="{Binding ToggleSortDirectionCommand}" ToolTip.Tip="切换升序 / 降序">
+                <TextBlock Text="{Binding SortButtonLabel}" FontSize="12" VerticalAlignment="Center" />
+              </Button>
+
+              <StackPanel Grid.Column="5" Margin="6,0,0,0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <CheckBox IsChecked="{Binding ShowHidden}" Content="隐藏" FontSize="11.5" VerticalAlignment="Center" />
+                <Button Classes="icon-circle" Width="34" Height="34" Command="{Binding ToggleViewModeCommand}" ToolTip.Tip="切换列表 / 网格视图">
+                  <PathIcon Data="M3,11H11V3H3M3,21H11V13H3M13,21H21V13H13M13,3V11H21V3" Width="16" Height="16" />
+                </Button>
+              </StackPanel>
             </Grid>
           </Grid>
         </Border>
 
-        <!-- MAIN FILE VIEWPORT + MARQUEE OVERLAY + FLOATING MULTI-SELECT BAR -->
+        <!-- MAIN FILE CARD (Checkbox Selection Bar + Exact v2.0.11 List/Grid + Marquee + Floating Multi-Bar) -->
         <Border Grid.Row="2" Classes="glass-card" ClipToBounds="True">
-          <Grid RowDefinitions="*,Auto">
+          <Grid RowDefinitions="Auto,*,Auto">
 
-            <!-- Interactive File Area with Marquee Rubber-Band Selection & Empty ContextMenu -->
-            <Grid Grid.Row="0" x:Name="ViewportRoot" Background="Transparent"
+            <!-- EXACT v2.0.11 MULTI-FILE CHECKBOX SELECTION BAR (全选 / 反选 / 清空选择) -->
+            <Border Grid.Row="0" Padding="12,6"
+                    BorderBrush="{DynamicResource GlassSubtleBorderBrush}" BorderThickness="0,0,0,1">
+              <Grid ColumnDefinitions="Auto,*,Auto">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                  <CheckBox IsThreeState="True" IsChecked="{Binding IsAllSelected, Mode=OneWay}"
+                            Command="{Binding ToggleSelectAllCommand}" VerticalAlignment="Center" />
+                  <TextBlock Text="{Binding SelectionHeaderText}" FontSize="12" FontWeight="SemiBold"
+                             Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                  <Button Classes="crumb-btn" Command="{Binding InvertSelectionCommand}" Content="反选" FontSize="12" />
+                  <Button Classes="crumb-btn" Command="{Binding ClearSelectionCommand}"
+                          IsVisible="{Binding HasSelection}" Content="清空选择" FontSize="12" />
+                </StackPanel>
+
+                <Button Grid.Column="2" Classes="primary" Padding="10,4" FontSize="12"
+                        Command="{Binding OpenBatchExtractModalCommand}">
+                  <TextBlock Text="智能批量解压" />
+                </Button>
+              </Grid>
+            </Border>
+
+            <!-- Interactive File Area with Marquee Selection & Empty ContextMenu -->
+            <Grid Grid.Row="1" x:Name="ViewportRoot" Background="Transparent"
                   PointerPressed="OnViewportPointerPressed"
                   PointerMoved="OnViewportPointerMoved"
                   PointerReleased="OnViewportPointerReleased">
@@ -240,124 +271,137 @@
                   <MenuItem Header="刷新目录 (F5)" Command="{Binding RefreshCommand}" />
                   <MenuItem Header="全选所有项 (Ctrl+A)" Command="{Binding SelectAllCommand}" />
                   <MenuItem Header="切换列表 / 网格视图" Command="{Binding ToggleViewModeCommand}" />
+                  <MenuItem Header="显示 / 隐藏系统隐藏文件" Command="{Binding ToggleShowHiddenCommand}" />
                   <Separator />
-                  <MenuItem Header="智能批量解压当前目录压缩包..." Command="{Binding OpenBatchExtractModalCommand}" />
                   <MenuItem Header="在系统资源管理器中打开" Command="{Binding OpenCurrentInExplorerCommand}" />
                 </ContextMenu>
               </Grid.ContextMenu>
 
-              <!-- ==================== LIST VIEW ==================== -->
-              <Grid IsVisible="{Binding IsListView}" RowDefinitions="Auto,*">
-                <!-- Column Headers -->
-                <Border Grid.Row="0" Padding="16,9"
-                        BorderBrush="{DynamicResource GlassSubtleBorderBrush}" BorderThickness="0,0,0,1">
-                  <Grid ColumnDefinitions="*,110,140,95">
-                    <TextBlock Grid.Column="0" Text="名称" FontSize="11.5" FontWeight="SemiBold"
-                               Foreground="{DynamicResource TextSecondaryBrush}" />
-                    <TextBlock Grid.Column="1" Text="类型" FontSize="11.5" FontWeight="SemiBold"
-                               Foreground="{DynamicResource TextSecondaryBrush}" />
-                    <TextBlock Grid.Column="2" Text="修改时间" FontSize="11.5" FontWeight="SemiBold"
-                               Foreground="{DynamicResource TextSecondaryBrush}" />
-                    <TextBlock Grid.Column="3" Text="大小" FontSize="11.5" FontWeight="SemiBold"
-                               Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Right" />
-                  </Grid>
-                </Border>
+              <!-- ==================== EXACT v2.0.11 LIST VIEW (2-Line Rich Cards + Checkbox + MoreVert) ==================== -->
+              <ScrollViewer IsVisible="{Binding IsListView}" x:Name="ListScrollViewer" VerticalScrollBarVisibility="Auto">
+                <ItemsControl x:Name="ListItemsControl" ItemsSource="{Binding VisibleEntries}" Margin="10,8,10,78">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:FileEntryItem">
+                      <Border x:Name="ItemContainer" CornerRadius="12" Padding="6,6,10,6" Margin="0,2"
+                              BorderThickness="1"
+                              Background="{DynamicResource GlassControlBrush}"
+                              BorderBrush="Transparent"
+                              Classes.selected="{Binding IsSelected}"
+                              Tag="{Binding}"
+                              PointerPressed="OnFileItemPointerPressed"
+                              DoubleTapped="OnFileItemDoubleTapped">
+                        <Border.Styles>
+                          <Style Selector="Border:pointerover">
+                            <Setter Property="Background" Value="{DynamicResource GlassControlHoverBrush}" />
+                          </Style>
+                          <Style Selector="Border.selected">
+                            <Setter Property="Background" Value="{DynamicResource SelectedRowBrush}" />
+                            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                          </Style>
+                        </Border.Styles>
+                        <Border.ContextMenu>
+                          <ContextMenu>
+                            <MenuItem Header="打开 / 预览 (Enter)" Click="OnContextOpenClick" />
+                            <MenuItem Header="系统默认程序打开" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenWithSystemDefaultCommand}" />
+                            <Separator />
+                            <MenuItem Header="零解压预览压缩包" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).PreviewSelectedArchiveCommand}" />
+                            <MenuItem Header="解压此压缩包..." Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenExtractModalCommand}" />
+                            <MenuItem Header="智能批量解压..." Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenBatchExtractModalCommand}" />
+                            <MenuItem Header="压缩 / 分卷打包..." Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenCompressModalCommand}" />
+                            <MenuItem Header="批量压缩 (合并/分别)..." Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenBatchCompressModalCommand}" />
+                            <Separator />
+                            <MenuItem Header="复制 (Ctrl+C)" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).CopySelectedCommand}" />
+                            <MenuItem Header="剪切 (Ctrl+X)" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).CutSelectedCommand}" />
+                            <MenuItem Header="重命名 (F2)" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).RenameSelectedCommand}" />
+                            <MenuItem Header="移入回收站 (Del)" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).DeleteSelectedCommand}" />
+                            <MenuItem Header="永久删除 (Shift+Del)" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).PermanentDeleteSelectedCommand}" />
+                            <Separator />
+                            <MenuItem Header="发送到高级工具箱">
+                              <MenuItem Header="批量压缩引擎" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="batch_compress" />
+                              <MenuItem Header="音视频格式转换" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="media_convert" />
+                              <MenuItem Header="图片像素混淆 &amp; 还原" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="image_confusion" />
+                              <MenuItem Header="EXIF 编辑 &amp; 隐私去 GPS" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="exif_editor" />
+                              <MenuItem Header="文件伪装 / 图种加密" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="disguise" />
+                              <MenuItem Header="批量重命名引擎" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="batch_rename" />
+                              <MenuItem Header="魔数检测与后缀修复" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="magic_detect" />
+                              <MenuItem Header="解析 Android APK" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="apk" />
+                            </MenuItem>
+                            <Separator />
+                            <MenuItem Header="文本 / Hex 十六进制查看器" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenHexViewerCommand}" />
+                            <MenuItem Header="二进制魔数格式快检" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).DetectMagicSelectedCommand}" />
+                            <MenuItem Header="复制完整路径" Click="OnCopyPathClick" />
+                            <MenuItem Header="在资源管理器中定位" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).RevealSelectedInExplorerCommand}" />
+                            <MenuItem Header="属性与 SHA-256 校验..." Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenPropertiesCommand}" />
+                          </ContextMenu>
+                        </Border.ContextMenu>
 
-                <!-- File Rows -->
-                <ScrollViewer Grid.Row="1" x:Name="ListScrollViewer" VerticalScrollBarVisibility="Auto">
-                  <ItemsControl x:Name="ListItemsControl" ItemsSource="{Binding VisibleEntries}" Margin="8,6,8,76">
-                    <ItemsControl.ItemTemplate>
-                      <DataTemplate x:DataType="vm:FileEntryItem">
-                        <Border x:Name="ItemContainer" CornerRadius="10" Padding="10,7" Margin="0,1"
-                                BorderThickness="1"
-                                Background="Transparent"
-                                BorderBrush="Transparent"
-                                Classes.selected="{Binding IsSelected}"
-                                Tag="{Binding}"
-                                PointerPressed="OnFileItemPointerPressed"
-                                DoubleTapped="OnFileItemDoubleTapped">
-                          <Border.Styles>
-                            <Style Selector="Border:pointerover">
-                              <Setter Property="Background" Value="{DynamicResource GlassControlBrush}" />
-                            </Style>
-                            <Style Selector="Border.selected">
-                              <Setter Property="Background" Value="{DynamicResource SelectedRowBrush}" />
-                              <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
-                            </Style>
-                          </Border.Styles>
-                          <Border.ContextMenu>
-                            <ContextMenu>
-                              <MenuItem Header="打开 (Enter)" Click="OnContextOpenClick" />
-                              <MenuItem Header="使用系统默认程序打开" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenWithSystemDefaultCommand}" />
-                              <Separator />
-                              <MenuItem Header="零解压预览压缩包内容" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).PreviewSelectedArchiveCommand}" />
-                              <MenuItem Header="解压此压缩包..." Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenExtractModalCommand}" />
-                              <MenuItem Header="智能批量解压选中项..." Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenBatchExtractModalCommand}" />
-                              <MenuItem Header="压缩 / 分卷压缩..." Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenCompressModalCommand}" />
-                              <MenuItem Header="批量压缩选中项 (合并/分别)..." Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenBatchCompressModalCommand}" />
-                              <Separator />
-                              <MenuItem Header="复制 (Ctrl+C)" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).CopySelectedCommand}" />
-                              <MenuItem Header="剪切 (Ctrl+X)" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).CutSelectedCommand}" />
-                              <MenuItem Header="重命名 (F2)" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).RenameSelectedCommand}" />
-                              <MenuItem Header="移入回收站 (Delete)" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).DeleteSelectedCommand}" />
-                              <MenuItem Header="永久彻底删除 (Shift+Del)" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).PermanentDeleteSelectedCommand}" />
-                              <Separator />
-                              <MenuItem Header="发送到高级工具箱">
-                                <MenuItem Header="批量压缩引擎" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="batch_compress" />
-                                <MenuItem Header="音视频格式转换 (FFmpeg)" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="media_convert" />
-                                <MenuItem Header="图片像素混淆 &amp; 还原" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="image_confusion" />
-                                <MenuItem Header="EXIF 编辑 &amp; 隐私去 GPS" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="exif_editor" />
-                                <MenuItem Header="文件伪装 / 图种加密" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="disguise" />
-                                <MenuItem Header="批量重命名引擎" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="batch_rename" />
-                                <MenuItem Header="魔数格式检测 &amp; 乱码修复" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="magic_detect" />
-                                <MenuItem Header="解析 Android APK 信息" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="apk" />
-                              </MenuItem>
-                              <Separator />
-                              <MenuItem Header="二进制魔数格式快检" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).DetectMagicSelectedCommand}" />
-                              <MenuItem Header="文本 / Hex 十六进制查看器" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenHexViewerCommand}" />
-                              <MenuItem Header="复制完整路径" Click="OnCopyPathClick" />
-                              <MenuItem Header="在资源管理器中定位" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).RevealSelectedInExplorerCommand}" />
-                              <MenuItem Header="属性与 SHA-256 校验..." Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenPropertiesCommand}" />
-                            </ContextMenu>
-                          </Border.ContextMenu>
+                        <Grid ColumnDefinitions="Auto,40,*,Auto">
+                          <!-- Direct Checkbox -->
+                          <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}"
+                                    Tag="{Binding}" Click="OnItemCheckboxClick"
+                                    VerticalAlignment="Center" Margin="2,0,4,0" />
 
-                          <Grid ColumnDefinitions="*,110,140,95">
-                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                              <ctrl:ModernFileIcon Width="28" Height="28"
-                                                   Extension="{Binding Extension}"
-                                                   IsDirectory="{Binding IsDirectory}"
-                                                   Thumbnail="{Binding Thumbnail}" />
-                              <TextBlock Text="{Binding Name}" FontSize="13" VerticalAlignment="Center"
-                                         TextTrimming="CharacterEllipsis" />
+                          <!-- Exact v2.0.11 3D Folder / Archive / Document / Thumbnail Icon -->
+                          <ctrl:ModernFileIcon Grid.Column="1" Width="36" Height="36"
+                                               Extension="{Binding Extension}"
+                                               FolderName="{Binding Name}"
+                                               IsDirectory="{Binding IsDirectory}"
+                                               IsVideo="{Binding IsVideo}"
+                                               Thumbnail="{Binding Thumbnail}"
+                                               VerticalAlignment="Center" />
+
+                          <!-- 2-Line Rich Info Column -->
+                          <StackPanel Grid.Column="2" Margin="10,0,8,0" VerticalAlignment="Center" Spacing="2">
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                              <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="Medium"
+                                         Classes.recent="{Binding IsRecentViewed}"
+                                         TextTrimming="CharacterEllipsis">
+                                <TextBlock.Styles>
+                                  <Style Selector="TextBlock.recent">
+                                    <Setter Property="FontWeight" Value="Bold" />
+                                    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                  </Style>
+                                </TextBlock.Styles>
+                              </TextBlock>
+                              <Border IsVisible="{Binding IsRecentViewed}" CornerRadius="6" Padding="6,1"
+                                      Background="{DynamicResource PrimaryContainerBrush}" VerticalAlignment="Center">
+                                <TextBlock Text="刚查看" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" />
+                              </Border>
                             </StackPanel>
-                            <TextBlock Grid.Column="1" Text="{Binding TypeLabel}" FontSize="12"
-                                       Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"
-                                       TextTrimming="CharacterEllipsis" />
-                            <TextBlock Grid.Column="2" Text="{Binding ModifiedText}" FontSize="12"
-                                       Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="3" Text="{Binding SizeText}" FontSize="12"
-                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                       HorizontalAlignment="Right" VerticalAlignment="Center" />
-                          </Grid>
-                        </Border>
-                      </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                  </ItemsControl>
-                </ScrollViewer>
-              </Grid>
 
-              <!-- ==================== GRID THUMBNAIL VIEW ==================== -->
-              <ScrollViewer IsVisible="{Binding IsGridView}" x:Name="GridScrollViewer"
-                            VerticalScrollBarVisibility="Auto">
-                <ItemsControl x:Name="GridItemsControl" ItemsSource="{Binding VisibleEntries}" Margin="12,12,12,78">
+                            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                              <TextBlock Text="{Binding SizeText}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+                              <TextBlock Text="{Binding ModifiedText}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+                              <Border IsVisible="{Binding HasBadge}" CornerRadius="5" Padding="5,1"
+                                      Background="{DynamicResource PrimaryContainerBrush}">
+                                <TextBlock Text="{Binding BadgeText}" FontSize="10" FontWeight="Bold"
+                                           Foreground="{DynamicResource AccentBrush}" />
+                              </Border>
+                            </StackPanel>
+                          </StackPanel>
+
+                          <!-- Right MoreVert (⋮) Menu Button -->
+                          <Button Grid.Column="3" Classes="icon-circle" Width="30" Height="30"
+                                  Tag="{Binding}" Click="OnItemMoreClick" ToolTip.Tip="更多操作">
+                            <PathIcon Data="M12,16A2,2 0 0,1 14,18A2,2 0 0,1 12,20A2,2 0 0,1 10,18A2,2 0 0,1 12,16M12,10A2,2 0 0,1 14,12A2,2 0 0,1 12,14A2,2 0 0,1 10,12A2,2 0 0,1 12,10M12,4A2,2 0 0,1 14,6A2,2 0 0,1 12,8A2,2 0 0,1 10,6A2,2 0 0,1 12,4Z"
+                                      Width="15" Height="15" />
+                          </Button>
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+
+              <!-- ==================== EXACT v2.0.11 GRID VIEW (Checkbox + 刚查看 Badge + 56px Icon) ==================== -->
+              <ScrollViewer IsVisible="{Binding IsGridView}" x:Name="GridScrollViewer" VerticalScrollBarVisibility="Auto">
+                <ItemsControl x:Name="GridItemsControl" ItemsSource="{Binding VisibleEntries}" Margin="12,10,12,78">
                   <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                      <WrapPanel Orientation="Horizontal" />
-                    </ItemsPanelTemplate>
+                    <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate>
                   </ItemsControl.ItemsPanel>
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:FileEntryItem">
-                      <Border x:Name="ItemContainer" Width="134" Height="142" Margin="5" Padding="10,10,10,8"
+                      <Border x:Name="ItemContainer" Width="136" Height="148" Margin="5" Padding="8"
                               CornerRadius="14" BorderThickness="1.2"
                               Background="{DynamicResource GlassControlBrush}"
                               BorderBrush="{DynamicResource GlassSubtleBorderBrush}"
@@ -376,49 +420,50 @@
                         </Border.Styles>
                         <Border.ContextMenu>
                           <ContextMenu>
-                            <MenuItem Header="打开 (Enter)" Click="OnContextOpenClick" />
-                            <MenuItem Header="使用系统默认程序打开" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenWithSystemDefaultCommand}" />
+                            <MenuItem Header="打开 / 预览 (Enter)" Click="OnContextOpenClick" />
+                            <MenuItem Header="系统默认程序打开" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenWithSystemDefaultCommand}" />
                             <Separator />
-                            <MenuItem Header="零解压预览压缩包内容" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).PreviewSelectedArchiveCommand}" />
+                            <MenuItem Header="零解压预览压缩包" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).PreviewSelectedArchiveCommand}" />
                             <MenuItem Header="解压此压缩包..." Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenExtractModalCommand}" />
-                            <MenuItem Header="智能批量解压选中项..." Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenBatchExtractModalCommand}" />
-                            <MenuItem Header="压缩 / 分卷压缩..." Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenCompressModalCommand}" />
-                            <MenuItem Header="批量压缩选中项 (合并/分别)..." Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenBatchCompressModalCommand}" />
+                            <MenuItem Header="压缩 / 分卷打包..." Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenCompressModalCommand}" />
                             <Separator />
                             <MenuItem Header="复制 (Ctrl+C)" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).CopySelectedCommand}" />
                             <MenuItem Header="剪切 (Ctrl+X)" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).CutSelectedCommand}" />
                             <MenuItem Header="重命名 (F2)" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).RenameSelectedCommand}" />
-                            <MenuItem Header="移入回收站 (Delete)" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).DeleteSelectedCommand}" />
-                            <Separator />
-                            <MenuItem Header="发送到高级工具箱">
-                              <MenuItem Header="批量压缩引擎" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="batch_compress" />
-                              <MenuItem Header="音视频格式转换 (FFmpeg)" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="media_convert" />
-                              <MenuItem Header="图片像素混淆 &amp; 还原" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="image_confusion" />
-                              <MenuItem Header="EXIF 编辑 &amp; 隐私去 GPS" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="exif_editor" />
-                              <MenuItem Header="文件伪装 / 图种加密" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="disguise" />
-                              <MenuItem Header="魔数格式检测 &amp; 乱码修复" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="magic_detect" />
-                              <MenuItem Header="解析 Android APK 信息" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="apk" />
-                            </MenuItem>
+                            <MenuItem Header="移入回收站 (Del)" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).DeleteSelectedCommand}" />
                             <Separator />
                             <MenuItem Header="文本 / Hex 十六进制查看器" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenHexViewerCommand}" />
                             <MenuItem Header="复制完整路径" Click="OnCopyPathClick" />
-                            <MenuItem Header="在资源管理器中定位" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).RevealSelectedInExplorerCommand}" />
                             <MenuItem Header="属性与 SHA-256 校验..." Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenPropertiesCommand}" />
                           </ContextMenu>
                         </Border.ContextMenu>
 
-                        <Grid RowDefinitions="68,*,Auto">
-                          <ctrl:ModernFileIcon Grid.Row="0" Width="64" Height="64"
-                                               HorizontalAlignment="Center" VerticalAlignment="Center"
-                                               Extension="{Binding Extension}"
-                                               IsDirectory="{Binding IsDirectory}"
-                                               Thumbnail="{Binding Thumbnail}" />
-                          <TextBlock Grid.Row="1" Text="{Binding Name}" FontSize="12" Margin="0,6,0,0"
-                                     TextAlignment="Center" TextWrapping="Wrap" MaxLines="2"
-                                     TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" />
-                          <TextBlock Grid.Row="2" Text="{Binding SizeText}" FontSize="10.5"
-                                     Foreground="{DynamicResource TextSecondaryBrush}"
-                                     HorizontalAlignment="Center" />
+                        <Grid>
+                          <Grid RowDefinitions="66,*,Auto" Margin="0,8,0,0">
+                            <ctrl:ModernFileIcon Grid.Row="0" Width="56" Height="56"
+                                                 HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                 Extension="{Binding Extension}"
+                                                 FolderName="{Binding Name}"
+                                                 IsDirectory="{Binding IsDirectory}"
+                                                 IsVideo="{Binding IsVideo}"
+                                                 Thumbnail="{Binding Thumbnail}" />
+                            <TextBlock Grid.Row="1" Text="{Binding Name}" FontSize="12" Margin="0,4,0,0"
+                                       TextAlignment="Center" TextWrapping="Wrap" MaxLines="2"
+                                       TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" />
+                            <TextBlock Grid.Row="2" Text="{Binding SizeText}" FontSize="10.5"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
+                          </Grid>
+
+                          <!-- Top-Left Direct Checkbox -->
+                          <CheckBox IsChecked="{Binding IsSelected}" Tag="{Binding}" Click="OnItemCheckboxClick"
+                                    HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-2,-4,0,0" />
+
+                          <!-- Top-Right 刚查看 Pill -->
+                          <Border IsVisible="{Binding IsRecentViewed}" CornerRadius="6" Padding="5,1"
+                                  Background="{DynamicResource AccentBrush}"
+                                  HorizontalAlignment="Right" VerticalAlignment="Top">
+                            <TextBlock Text="刚查看" FontSize="9" FontWeight="Bold" Foreground="#FFFFFF" />
+                          </Border>
                         </Grid>
                       </Border>
                     </DataTemplate>
@@ -426,16 +471,11 @@
                 </ItemsControl>
               </ScrollViewer>
 
-              <!-- Empty Directory Placeholder -->
-              <StackPanel IsVisible="{Binding !VisibleEntries.Count}"
-                          HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8"
-                          IsHitTestVisible="False">
+              <!-- Empty State -->
+              <StackPanel IsVisible="{Binding !VisibleEntries.Count}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8" IsHitTestVisible="False">
                 <PathIcon Data="M20,6H12L10,4H4A2,2 0 0,0 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8A2,2 0 0,0 20,6Z"
-                          Width="40" Height="40" Foreground="{DynamicResource TextSecondaryBrush}" Opacity="0.45" />
-                <TextBlock Text="当前目录为空或无匹配文件" FontSize="13.5"
-                           Foreground="{DynamicResource TextSecondaryBrush}" />
-                <TextBlock Text="支持直接从资源管理器拖入文件，或右键新建文件夹" FontSize="11.5"
-                           Foreground="{DynamicResource TextSecondaryBrush}" Opacity="0.75" />
+                          Width="42" Height="42" Foreground="{DynamicResource TextSecondaryBrush}" Opacity="0.4" />
+                <TextBlock Text="当前目录为空（右键空白处可新建文件夹，或直接拖入文件）" FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" />
               </StackPanel>
 
               <!-- MARQUEE RUBBER-BAND SELECTION OVERLAY -->
@@ -446,43 +486,37 @@
                         BorderThickness="1.2" CornerRadius="4" />
               </Canvas>
 
-              <!-- FLOATING BOTTOM MULTI-SELECT LIQUIDGLASS CAPSULE BAR (v2.0.11 Exact) -->
-              <Border Classes="glass-capsule"
-                      IsVisible="{Binding HasSelection}"
+              <!-- EXACT v2.0.11 FLOATING BOTTOM MULTI-SELECT CAPSULE BAR -->
+              <Border Classes="glass-capsule" IsVisible="{Binding HasSelection}"
                       HorizontalAlignment="Center" VerticalAlignment="Bottom"
                       Margin="16,0,16,14" Padding="14,8">
-                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                  <Border Background="{DynamicResource PrimaryContainerBrush}" CornerRadius="10" Padding="9,4">
+                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                  <Border Background="{DynamicResource PrimaryContainerBrush}" CornerRadius="10" Padding="8,4">
                     <TextBlock FontSize="12" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}">
                       <Run Text="已选 " /><Run Text="{Binding SelectedCount}" /><Run Text=" 项" />
                     </TextBlock>
                   </Border>
-
-                  <Button Classes="glass-btn" Command="{Binding OpenCompressModalCommand}" Content="压缩" FontSize="12" />
+                  <Button Classes="glass-btn" Command="{Binding OpenCompressModalCommand}" Content="压缩/分卷" FontSize="12" />
                   <Button Classes="glass-btn" Command="{Binding OpenBatchCompressModalCommand}" Content="批量压缩" FontSize="12" />
-                  <Button Classes="primary" Command="{Binding OpenBatchExtractModalCommand}"
-                          IsVisible="{Binding HasSelectedArchives}" FontSize="12">
-                    <TextBlock>
-                      <Run Text="批量解压 (" /><Run Text="{Binding SelectedArchiveCount}" /><Run Text=")" />
-                    </TextBlock>
+                  <Button Classes="primary" Command="{Binding OpenBatchExtractModalCommand}" IsVisible="{Binding HasSelectedArchives}" FontSize="12">
+                    <TextBlock><Run Text="批量解压 (" /><Run Text="{Binding SelectedArchiveCount}" /><Run Text=")" /></TextBlock>
                   </Button>
                   <Button Classes="glass-btn" Command="{Binding CopySelectedCommand}" Content="复制" FontSize="12" />
                   <Button Classes="glass-btn" Command="{Binding CutSelectedCommand}" Content="剪切" FontSize="12" />
-                  <Button Classes="danger" Command="{Binding DeleteSelectedCommand}" Content="删除" FontSize="12" Padding="11,6" />
-                  <Button Classes="crumb-btn" Command="{Binding ClearSelectionCommand}" Content="取消" FontSize="12" />
+                  <Button Classes="glass-btn" Command="{Binding SendSelectedToToolCommand}" CommandParameter="batch_rename" Content="批量重命名" FontSize="12" />
+                  <Button Classes="danger" Command="{Binding DeleteSelectedCommand}" Content="删除" FontSize="12" Padding="10,6" />
+                  <Button Classes="icon-circle" Width="30" Height="30" Command="{Binding ClearSelectionCommand}" ToolTip.Tip="取消多选">
+                    <PathIcon Data="M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z" Width="14" Height="14" />
+                  </Button>
                 </StackPanel>
               </Border>
             </Grid>
 
-            <!-- Compact Bottom Status Bar -->
-            <Border Grid.Row="1" Padding="14,6"
-                    BorderBrush="{DynamicResource GlassSubtleBorderBrush}" BorderThickness="0,1,0,0">
+            <!-- Compact Status Bar -->
+            <Border Grid.Row="2" Padding="14,6" BorderBrush="{DynamicResource GlassSubtleBorderBrush}" BorderThickness="0,1,0,0">
               <Grid ColumnDefinitions="*,Auto">
-                <TextBlock Grid.Column="0" Text="{Binding StatusSummary}" FontSize="11.5"
-                           Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="1" Text="框选多选 · 拖放文件 · 右键菜单 · Ctrl+C/X/V · F2/Del"
-                           FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Opacity="0.75"
-                           VerticalAlignment="Center" />
+                <TextBlock Text="{Binding StatusSummary}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="勾选/框选多选 · 图片内置查看 · 拖放文件 · Ctrl+C/X/V · F2/Del" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Opacity="0.75" />
               </Grid>
             </Border>
           </Grid>
@@ -491,75 +525,157 @@
     </Grid>
 
     <!-- ================================================================== -->
-    <!-- INLINE LIQUIDGLASS MODALS (100% v2.0.11 Feature Parity)            -->
+    <!-- ALL v2.0.11 LIQUIDGLASS DIALOGS & VIEWERS                          -->
     <!-- ================================================================== -->
 
-    <!-- 1. SINGLE COMPRESS / SPLIT ARCHIVE MODAL -->
+    <!-- 1. EXACT v2.0.11 COMPRESS & SPLIT DIALOG (ALL 10 FORMATS!) -->
     <Border IsVisible="{Binding IsCompressModalOpen}" Background="{DynamicResource OverlayBackdropBrush}" Padding="24">
-      <Border Classes="glass-capsule" MaxWidth="480" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24">
-        <StackPanel Spacing="12">
-          <TextBlock Text="压缩与分卷归档" FontSize="17" FontWeight="Bold" />
-          <StackPanel Spacing="4">
-            <TextBlock Text="输出文件名（自动附加扩展名）" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
-            <TextBox Text="{Binding CompressArchiveName}" />
-          </StackPanel>
-          <Grid ColumnDefinitions="*,12,*" >
-            <StackPanel Grid.Column="0" Spacing="4">
-              <TextBlock Text="归档格式" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
-              <ComboBox ItemsSource="{Binding CompressFormats}" SelectedIndex="{Binding CompressFormatIndex}" HorizontalAlignment="Stretch" />
+      <Border Classes="glass-capsule" Width="620" MaxHeight="740" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="22">
+        <Grid RowDefinitions="Auto,*,Auto">
+          <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+            <StackPanel>
+              <TextBlock Text="压缩与分卷打包" FontSize="18" FontWeight="Bold" />
+              <TextBlock Text="{Binding CompressOutputPreview}" FontSize="12" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" />
             </StackPanel>
-            <StackPanel Grid.Column="2" Spacing="4">
-              <TextBlock Text="分卷大小 (MB，留空不分卷)" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
-              <TextBox Text="{Binding CompressSplitMb}" Watermark="如 100" />
-            </StackPanel>
+            <Button Grid.Column="1" Classes="icon-circle" Width="32" Height="32" Command="{Binding CloseCompressModalCommand}">
+              <PathIcon Data="M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z" Width="15" Height="15" />
+            </Button>
           </Grid>
-          <StackPanel Spacing="2">
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock Text="压缩等级 (0 仅存储 ~ 9 极限压缩)" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
-              <TextBlock Grid.Column="1" Text="{Binding CompressLevel}" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" />
-            </Grid>
-            <Slider Minimum="0" Maximum="9" Value="{Binding CompressLevel}" TickFrequency="1" IsSnapToTickEnabled="True" />
-          </StackPanel>
-          <StackPanel Spacing="4">
-            <TextBlock Text="AES-256 加密密码（可选）" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
-            <TextBox Text="{Binding CompressPassword}" PasswordChar="•" Watermark="留空则不加密" />
-          </StackPanel>
-          <WrapPanel Orientation="Horizontal">
-            <CheckBox IsChecked="{Binding CompressRememberPassword}" Content="记住此密码到常用词典" Margin="0,0,16,4" FontSize="12" />
-            <CheckBox IsChecked="{Binding CompressSolid}" Content="7z 固实压缩" Margin="0,0,16,4" FontSize="12" />
-            <CheckBox IsChecked="{Binding CompressZipNumberedSplit}" Content="ZIP 数字分卷 (.zip.001)" Margin="0,0,0,4" FontSize="12" />
-          </WrapPanel>
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10" Margin="0,6,0,0">
+
+          <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="12" Margin="0,0,6,8">
+              <StackPanel Spacing="4">
+                <TextBlock Text="压缩包文件名 (不含扩展名)" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                <TextBox Text="{Binding CompressArchiveName}" />
+              </StackPanel>
+
+              <!-- ALL 10 Android/v2.0.11 Formats in 2 rows of 5 chips -->
+              <StackPanel Spacing="6">
+                <TextBlock Text="压缩格式（与 Android 端 10 种格式完全对齐）" FontSize="12.5" FontWeight="SemiBold" />
+                <UniformGrid Columns="5">
+                  <Button Classes="chip" Classes.active="{Binding IsFmtZip}" Margin="0,0,6,6" Content="ZIP" Command="{Binding SelectCompressFormatCommand}" CommandParameter="zip" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Classes="chip" Classes.active="{Binding IsFmt7z}" Margin="0,0,6,6" Content="7Z" Command="{Binding SelectCompressFormatCommand}" CommandParameter="7z" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Classes="chip" Classes.active="{Binding IsFmtTar}" Margin="0,0,6,6" Content="TAR" Command="{Binding SelectCompressFormatCommand}" CommandParameter="tar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Classes="chip" Classes.active="{Binding IsFmtTarGz}" Margin="0,0,6,6" Content="TAR.GZ" Command="{Binding SelectCompressFormatCommand}" CommandParameter="tar.gz" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Classes="chip" Classes.active="{Binding IsFmtTarBz2}" Margin="0,0,0,6" Content="TAR.BZ2" Command="{Binding SelectCompressFormatCommand}" CommandParameter="tar.bz2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Classes="chip" Classes.active="{Binding IsFmtTarXz}" Margin="0,0,6,0" Content="TAR.XZ" Command="{Binding SelectCompressFormatCommand}" CommandParameter="tar.xz" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Classes="chip" Classes.active="{Binding IsFmtGz}" Margin="0,0,6,0" Content="GZ" Command="{Binding SelectCompressFormatCommand}" CommandParameter="gz" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Classes="chip" Classes.active="{Binding IsFmtBz2}" Margin="0,0,6,0" Content="BZ2" Command="{Binding SelectCompressFormatCommand}" CommandParameter="bz2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Classes="chip" Classes.active="{Binding IsFmtXz}" Margin="0,0,6,0" Content="XZ" Command="{Binding SelectCompressFormatCommand}" CommandParameter="xz" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Classes="chip" Classes.active="{Binding IsFmtWim}" Margin="0,0,0,0" Content="WIM" Command="{Binding SelectCompressFormatCommand}" CommandParameter="wim" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                </UniformGrid>
+                <TextBlock IsVisible="{Binding CompressAutoUpgradesToTar}" FontSize="11.5" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap"
+                           Text="提示：当前选择的是单文件流格式且包含多个文件/文件夹，将自动升级为 .tar.* 复合归档。" />
+              </StackPanel>
+
+              <!-- ZIP Specific Options -->
+              <Border IsVisible="{Binding IsFmtZip}" Background="{DynamicResource GlassControlBrush}" CornerRadius="12" Padding="12">
+                <StackPanel Spacing="6">
+                  <TextBlock Text="ZIP 加密算法" FontSize="12" FontWeight="SemiBold" />
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button Classes="chip" Classes.active="{Binding IsZipAes}" Content="AES-256（推荐高安全）" Command="{Binding SelectCompressZipEncCommand}" CommandParameter="AES256" />
+                    <Button Classes="chip" Classes.active="{Binding IsZipCrypto}" Content="ZipCrypto（兼容老旧系统）" Command="{Binding SelectCompressZipEncCommand}" CommandParameter="ZipCrypto" />
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+
+              <!-- Compression Level Chips -->
+              <StackPanel Spacing="6" IsVisible="{Binding CompressSupportsLevel}">
+                <TextBlock Text="压缩等级" FontSize="12.5" FontWeight="SemiBold" />
+                <WrapPanel Orientation="Horizontal">
+                  <Button Classes="chip" Classes.active="{Binding IsLv0}" Margin="0,0,6,6" Content="0 · 存储" Command="{Binding SelectCompressLevelCommand}" CommandParameter="0" />
+                  <Button Classes="chip" Classes.active="{Binding IsLv1}" Margin="0,0,6,6" Content="1 · 极速" Command="{Binding SelectCompressLevelCommand}" CommandParameter="1" />
+                  <Button Classes="chip" Classes.active="{Binding IsLv3}" Margin="0,0,6,6" Content="3 · 快速" Command="{Binding SelectCompressLevelCommand}" CommandParameter="3" />
+                  <Button Classes="chip" Classes.active="{Binding IsLv5}" Margin="0,0,6,6" Content="5 · 标准" Command="{Binding SelectCompressLevelCommand}" CommandParameter="5" />
+                  <Button Classes="chip" Classes.active="{Binding IsLv7}" Margin="0,0,6,6" Content="7 · 最大" Command="{Binding SelectCompressLevelCommand}" CommandParameter="7" />
+                  <Button Classes="chip" Classes.active="{Binding IsLv9}" Margin="0,0,0,6" Content="9 · 极限" Command="{Binding SelectCompressLevelCommand}" CommandParameter="9" />
+                </WrapPanel>
+              </StackPanel>
+
+              <!-- 7Z Advanced Panel (Method + Dictionary + Solid) -->
+              <Border IsVisible="{Binding IsFmt7z}" Background="{DynamicResource GlassControlBrush}" CornerRadius="12" Padding="12">
+                <StackPanel Spacing="8">
+                  <TextBlock Text="7Z 高级压缩参数（同步 Android 端）" FontSize="12.5" FontWeight="Bold" />
+                  <StackPanel Orientation="Horizontal" Spacing="6">
+                    <Button Classes="chip" Classes.active="{Binding IsM7zLzma2}" Content="LZMA2" Command="{Binding SelectCompress7zMethodCommand}" CommandParameter="LZMA2" />
+                    <Button Classes="chip" Classes.active="{Binding IsM7zLzma}" Content="LZMA" Command="{Binding SelectCompress7zMethodCommand}" CommandParameter="LZMA" />
+                    <Button Classes="chip" Classes.active="{Binding IsM7zPpmd}" Content="PPMd" Command="{Binding SelectCompress7zMethodCommand}" CommandParameter="PPMd" />
+                    <Button Classes="chip" Classes.active="{Binding IsM7zBzip2}" Content="BZip2" Command="{Binding SelectCompress7zMethodCommand}" CommandParameter="BZip2" />
+                  </StackPanel>
+                  <TextBlock FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}">
+                    <Run Text="字典大小（当前：" /><Run Text="{Binding Compress7zDictLabel}" FontWeight="Bold" /><Run Text="）" />
+                  </TextBlock>
+                  <WrapPanel Orientation="Horizontal">
+                    <Button Classes="chip" Classes.active="{Binding IsDict0}" Margin="0,0,6,4" Content="自动" Command="{Binding SelectCompress7zDictCommand}" CommandParameter="0" />
+                    <Button Classes="chip" Classes.active="{Binding IsDict4}" Margin="0,0,6,4" Content="4 MB" Command="{Binding SelectCompress7zDictCommand}" CommandParameter="4" />
+                    <Button Classes="chip" Classes.active="{Binding IsDict16}" Margin="0,0,6,4" Content="16 MB" Command="{Binding SelectCompress7zDictCommand}" CommandParameter="16" />
+                    <Button Classes="chip" Classes.active="{Binding IsDict32}" Margin="0,0,6,4" Content="32 MB" Command="{Binding SelectCompress7zDictCommand}" CommandParameter="32" />
+                    <Button Classes="chip" Classes.active="{Binding IsDict64}" Margin="0,0,6,4" Content="64 MB" Command="{Binding SelectCompress7zDictCommand}" CommandParameter="64" />
+                    <Button Classes="chip" Classes.active="{Binding IsDict128}" Margin="0,0,0,4" Content="128 MB" Command="{Binding SelectCompress7zDictCommand}" CommandParameter="128" />
+                  </WrapPanel>
+                  <CheckBox IsChecked="{Binding CompressSolid}" Content="启用 7z 固实压缩 (Solid，提高压缩率)" FontSize="12" />
+                </StackPanel>
+              </Border>
+
+              <!-- Password + Show/Hide + Remember -->
+              <Grid IsVisible="{Binding CompressSupportsEncryption}" ColumnDefinitions="*,Auto,Auto">
+                <TextBox Grid.Column="0" Text="{Binding CompressPassword}" PasswordChar="{Binding CompressPasswordChar}" Watermark="压缩密码（留空不加密）" />
+                <Button Grid.Column="1" Margin="6,0,0,0" Classes="glass-btn" Command="{Binding ToggleCompressShowPwdCommand}" Content="显隐" FontSize="12" />
+                <CheckBox Grid.Column="2" Margin="8,0,0,0" IsChecked="{Binding CompressRememberPassword}" Content="记住密码" FontSize="12" VerticalAlignment="Center" />
+              </Grid>
+
+              <!-- Smart Split Archive Section -->
+              <Border Background="{DynamicResource PrimaryContainerBrush}" CornerRadius="14" Padding="14">
+                <StackPanel Spacing="8">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="启用大文件智能分卷拆分" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
+                    <ToggleSwitch Grid.Column="1" IsChecked="{Binding CompressEnableSplit}" OnContent="" OffContent="" />
+                  </Grid>
+                  <StackPanel IsVisible="{Binding CompressEnableSplit}" Spacing="8">
+                    <WrapPanel Orientation="Horizontal">
+                      <Button Classes="chip" Margin="0,0,6,6" Content="10MB" Command="{Binding ApplySplitPresetCommand}" CommandParameter="10:MB" />
+                      <Button Classes="chip" Margin="0,0,6,6" Content="50MB" Command="{Binding ApplySplitPresetCommand}" CommandParameter="50:MB" />
+                      <Button Classes="chip" Margin="0,0,6,6" Content="100MB" Command="{Binding ApplySplitPresetCommand}" CommandParameter="100:MB" />
+                      <Button Classes="chip" Margin="0,0,6,6" Content="500MB" Command="{Binding ApplySplitPresetCommand}" CommandParameter="500:MB" />
+                      <Button Classes="chip" Margin="0,0,6,6" Content="1GB" Command="{Binding ApplySplitPresetCommand}" CommandParameter="1:GB" />
+                      <Button Classes="chip" Margin="0,0,6,6" Content="2GB" Command="{Binding ApplySplitPresetCommand}" CommandParameter="2:GB" />
+                      <Button Classes="chip" Margin="0,0,0,6" Content="4GB" Command="{Binding ApplySplitPresetCommand}" CommandParameter="4:GB" />
+                    </WrapPanel>
+                    <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+                      <TextBox Grid.Column="0" Text="{Binding CompressSplitValue}" Watermark="分卷大小" />
+                      <Button Grid.Column="1" Margin="6,0,0,0" Classes="chip" Classes.active="{Binding IsSplitKb}" Content="KB" Command="{Binding SelectSplitUnitCommand}" CommandParameter="KB" />
+                      <Button Grid.Column="2" Margin="4,0,0,0" Classes="chip" Classes.active="{Binding IsSplitMb}" Content="MB" Command="{Binding SelectSplitUnitCommand}" CommandParameter="MB" />
+                      <Button Grid.Column="3" Margin="4,0,0,0" Classes="chip" Classes.active="{Binding IsSplitGb}" Content="GB" Command="{Binding SelectSplitUnitCommand}" CommandParameter="GB" />
+                    </Grid>
+                    <CheckBox IsVisible="{Binding IsFmtZip}" IsChecked="{Binding CompressZipNumberedSplit}" Content="ZIP 数字分卷 (.zip.001 / .zip.002)" FontSize="12" />
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </ScrollViewer>
+
+          <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10" Margin="0,12,0,0">
             <Button Classes="glass-btn" Command="{Binding CloseCompressModalCommand}" Content="取消" />
             <Button Classes="primary" Command="{Binding ConfirmCompressCommand}" Content="开始压缩" />
           </StackPanel>
-        </StackPanel>
+        </Grid>
       </Border>
     </Border>
 
-    <!-- 2. BATCH COMPRESS MODAL (ZIP/7Z, Merged yyyyMMdd vs Separate) -->
+    <!-- 2. BATCH COMPRESS MODAL -->
     <Border IsVisible="{Binding IsBatchCompressModalOpen}" Background="{DynamicResource OverlayBackdropBrush}" Padding="24">
-      <Border Classes="glass-capsule" MaxWidth="480" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24">
+      <Border Classes="glass-capsule" Width="480" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24">
         <StackPanel Spacing="12">
           <TextBlock Text="批量压缩选中文件" FontSize="17" FontWeight="Bold" />
-          <StackPanel Spacing="4">
-            <TextBlock Text="目标格式" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
-            <ComboBox ItemsSource="{Binding BatchCompressFormats}" SelectedIndex="{Binding BatchCompressFormatIndex}" HorizontalAlignment="Stretch" />
-          </StackPanel>
+          <ComboBox ItemsSource="{Binding BatchCompressFormats}" SelectedIndex="{Binding BatchCompressFormatIndex}" HorizontalAlignment="Stretch" />
           <StackPanel Orientation="Horizontal" Spacing="18">
-            <RadioButton GroupName="BatchMode" IsChecked="{Binding BatchCompressMerged}" Content="合并为一个压缩包" FontSize="12.5" />
-            <RadioButton GroupName="BatchMode" IsChecked="{Binding BatchCompressSeparate}" Content="每个选中项分别打包" FontSize="12.5" />
+            <RadioButton GroupName="BatchMode" IsChecked="{Binding BatchCompressMerged}" Content="合并为一个压缩包" />
+            <RadioButton GroupName="BatchMode" IsChecked="{Binding BatchCompressSeparate}" Content="每个选中项分别打包" />
           </StackPanel>
-          <StackPanel Spacing="4" IsVisible="{Binding BatchCompressMerged}">
-            <TextBlock Text="合并压缩包名称（默认当日日期 yyyyMMdd）" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
-            <TextBox Text="{Binding BatchCompressMergedName}" />
-          </StackPanel>
-          <StackPanel Spacing="4">
-            <TextBlock Text="加密密码（可选）" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
-            <TextBox Text="{Binding BatchCompressPassword}" PasswordChar="•" Watermark="留空不加密" />
-          </StackPanel>
-          <CheckBox IsChecked="{Binding BatchCompressRememberPassword}" Content="记住密码以便日后智能解压自动匹配" FontSize="12" />
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10" Margin="0,6,0,0">
+          <TextBox IsVisible="{Binding BatchCompressMerged}" Text="{Binding BatchCompressMergedName}" Watermark="合并包名称 (默认 yyyyMMdd)" />
+          <TextBox Text="{Binding BatchCompressPassword}" PasswordChar="•" Watermark="加密密码（可选）" />
+          <CheckBox IsChecked="{Binding BatchCompressRememberPassword}" Content="记住密码到常用词典" FontSize="12" />
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
             <Button Classes="glass-btn" Command="{Binding CloseBatchCompressModalCommand}" Content="取消" />
             <Button Classes="primary" Command="{Binding ConfirmBatchCompressCommand}" Content="执行批量压缩" />
           </StackPanel>
@@ -567,40 +683,29 @@
       </Border>
     </Border>
 
-    <!-- 3. SINGLE EXTRACT MODAL -->
+    <!-- 3. SINGLE EXTRACT MODAL (Uses LiquidGlassFilePicker!) -->
     <Border IsVisible="{Binding IsExtractModalOpen}" Background="{DynamicResource OverlayBackdropBrush}" Padding="24">
-      <Border Classes="glass-capsule" MaxWidth="500" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24">
+      <Border Classes="glass-capsule" Width="520" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24">
         <StackPanel Spacing="12">
           <TextBlock Text="智能解压归档" FontSize="17" FontWeight="Bold" />
-          <TextBlock Text="{Binding ExtractTargetArchive}" FontSize="11.5"
-                     Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
-          <StackPanel Spacing="4">
-            <TextBlock Text="解压目标目录" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+          <TextBlock Text="{Binding ExtractTargetArchive}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+          <Grid ColumnDefinitions="*,Auto">
             <TextBox Text="{Binding ExtractDestDir}" />
-          </StackPanel>
-          <StackPanel Spacing="4">
-            <TextBlock Text="文件名编码（解决日文/GBK 压缩包乱码）" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
-            <ComboBox ItemsSource="{Binding CodePageOptions}" SelectedIndex="{Binding ExtractCodePageIndex}" HorizontalAlignment="Stretch" />
-          </StackPanel>
-          <StackPanel Spacing="4">
-            <TextBlock Text="解压密码（留空则自动尝试常用密码词典）" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
-            <TextBox Text="{Binding ExtractPassword}" PasswordChar="•" Watermark="输入密码或点击下方常用密码..." />
-          </StackPanel>
+            <Button Grid.Column="1" Margin="8,0,0,0" Classes="glass-btn" Command="{Binding PickExtractDestDirCommand}" Content="选择目录..." />
+          </Grid>
+          <ComboBox ItemsSource="{Binding CodePageOptions}" SelectedIndex="{Binding ExtractCodePageIndex}" HorizontalAlignment="Stretch" />
+          <TextBox Text="{Binding ExtractPassword}" PasswordChar="•" Watermark="解压密码（留空自动尝试常用词典）" />
           <ItemsControl ItemsSource="{Binding CommonPasswords}">
-            <ItemsControl.ItemsPanel>
-              <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate>
-            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="x:String">
-                <Button Classes="glass-btn" Padding="8,3" Margin="0,0,6,6" FontSize="11"
-                        Content="{Binding}"
-                        Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).UseCommonPasswordForExtractCommand}"
-                        CommandParameter="{Binding}" />
+                <Button Classes="chip" Padding="8,3" Margin="0,0,6,6" FontSize="11" Content="{Binding}"
+                        Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).UseCommonPasswordForExtractCommand}" CommandParameter="{Binding}" />
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
-          <CheckBox IsChecked="{Binding ExtractToSubfolder}" Content="在目标目录下自动创建同名子文件夹" FontSize="12" />
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10" Margin="0,4,0,0">
+          <CheckBox IsChecked="{Binding ExtractToSubfolder}" Content="自动创建同名子文件夹" FontSize="12" />
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
             <Button Classes="glass-btn" Command="{Binding CloseExtractModalCommand}" Content="取消" />
             <Button Classes="primary" Command="{Binding ConfirmExtractCommand}" Content="开始解压" />
           </StackPanel>
@@ -608,76 +713,60 @@
       </Border>
     </Border>
 
-    <!-- 4. SMART BATCH EXTRACT CONFIG MODAL -->
+    <!-- 4. SMART BATCH EXTRACT CONFIG + LIVE PROGRESS + RECOVERY -->
     <Border IsVisible="{Binding IsBatchExtractConfigOpen}" Background="{DynamicResource OverlayBackdropBrush}" Padding="24">
-      <Border Classes="glass-capsule" MaxWidth="490" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24">
+      <Border Classes="glass-capsule" Width="490" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24">
         <StackPanel Spacing="12">
           <TextBlock Text="智能批量解压引擎" FontSize="17" FontWeight="Bold" />
           <Border Background="{DynamicResource PrimaryContainerBrush}" CornerRadius="12" Padding="12,9">
             <TextBlock FontSize="12.5" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap">
               <Run Text="已识别 " /><Run Text="{Binding BatchExtractTargetCount}" FontWeight="Bold" />
-              <Run Text=" 组独立压缩包（自动合并多卷 RAR5/7z/ZIP 分卷，遇到加密或损坏将交互式暂停等待重试或移入失败目录）。" />
+              <Run Text=" 组独立压缩包（自动合并多卷 RAR5/7z/ZIP 分卷，遇加密或损坏暂停等待重试或移入失败目录）。" />
             </TextBlock>
           </Border>
-          <CheckBox IsChecked="{Binding BatchExtractToTodayFolder}" Content="统一输出到当日日期子目录 (yyyyMMdd)" FontSize="12.5" />
-          <StackPanel Spacing="4">
-            <TextBlock Text="预设统一密码（可选，优先于常用词典尝试）" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
-            <TextBox Text="{Binding BatchExtractPassword}" PasswordChar="•" Watermark="留空则自动尝试常用密码词典" />
-          </StackPanel>
+          <CheckBox IsChecked="{Binding BatchExtractToTodayFolder}" Content="统一输出到当日日期子目录 (yyyyMMdd)" />
+          <TextBox Text="{Binding BatchExtractPassword}" PasswordChar="•" Watermark="预设密码（可选）" />
           <ItemsControl ItemsSource="{Binding CommonPasswords}">
-            <ItemsControl.ItemsPanel>
-              <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate>
-            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="x:String">
-                <Button Classes="glass-btn" Padding="8,3" Margin="0,0,6,6" FontSize="11"
-                        Content="{Binding}"
-                        Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).UseCommonPasswordForBatchExtractCommand}"
-                        CommandParameter="{Binding}" />
+                <Button Classes="chip" Padding="8,3" Margin="0,0,6,6" FontSize="11" Content="{Binding}"
+                        Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).UseCommonPasswordForBatchExtractCommand}" CommandParameter="{Binding}" />
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10" Margin="0,4,0,0">
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
             <Button Classes="glass-btn" Command="{Binding CloseBatchExtractModalCommand}" Content="取消" />
-            <Button Classes="primary" Command="{Binding StartBatchExtractCommand}" Content="立即启动批量解压" />
+            <Button Classes="primary" Command="{Binding StartBatchExtractCommand}" Content="立即启动" />
           </StackPanel>
         </StackPanel>
       </Border>
     </Border>
 
-    <!-- 5. LIVE BATCH EXTRACT PROGRESS MODAL (CircularProgressRing + ETA) -->
     <Border IsVisible="{Binding IsBatchExtractRunning}" Background="{DynamicResource OverlayBackdropBrush}" Padding="24">
       <Border Classes="glass-capsule" Width="430" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="26">
         <StackPanel Spacing="14" HorizontalAlignment="Center">
           <TextBlock Text="正在执行智能批量解压" FontSize="17" FontWeight="Bold" HorizontalAlignment="Center" />
-          <ctrl:CircularProgressRing Width="116" Height="116" StrokeThickness="9"
-                                     Value="{Binding BatchExtractProgress}"
-                                     AccentBrush="{DynamicResource AccentBrush}"
-                                     HorizontalAlignment="Center" />
+          <ctrl:CircularProgressRing Width="116" Height="116" StrokeThickness="9" Value="{Binding BatchExtractProgress}" AccentBrush="{DynamicResource AccentBrush}" HorizontalAlignment="Center" />
           <TextBlock Text="{Binding BatchExtractCounterText}" FontSize="13.5" FontWeight="SemiBold" HorizontalAlignment="Center" />
-          <TextBlock Text="{Binding BatchExtractCurrentFile}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"
-                     MaxWidth="360" TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" />
+          <TextBlock Text="{Binding BatchExtractCurrentFile}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" MaxWidth="360" TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" />
           <TextBlock Text="{Binding BatchExtractEtaText}" FontSize="11.5" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" />
-          <Button Classes="danger" Command="{Binding CancelBatchExtractCommand}" Content="中止任务" HorizontalAlignment="Center" Margin="0,6,0,0" />
+          <Button Classes="danger" Command="{Binding CancelBatchExtractCommand}" Content="中止任务" HorizontalAlignment="Center" />
         </StackPanel>
       </Border>
     </Border>
 
-    <!-- 6. INTERACTIVE BATCH ERROR / PASSWORD RECOVERY MODAL -->
     <Border IsVisible="{Binding IsBatchRecoveryOpen}" Background="{DynamicResource OverlayBackdropBrush}" Padding="24">
-      <Border Classes="glass-capsule" MaxWidth="500" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24">
+      <Border Classes="glass-capsule" Width="500" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24">
         <StackPanel Spacing="12">
           <TextBlock Text="解压受阻 · 需要密码或人工干预" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource WarningBrush}" />
           <TextBlock Text="{Binding BatchRecoveryFileName}" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" />
           <Border Background="{DynamicResource GlassControlBrush}" CornerRadius="10" Padding="10,8">
             <TextBlock Text="{Binding BatchRecoveryError}" FontSize="12" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" />
           </Border>
-          <StackPanel Spacing="4">
-            <TextBlock Text="输入新密码重试" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
-            <TextBox Text="{Binding BatchRecoveryPassword}" PasswordChar="•" Watermark="输入正确密码..." />
-          </StackPanel>
+          <TextBox Text="{Binding BatchRecoveryPassword}" PasswordChar="•" Watermark="输入正确密码..." />
           <CheckBox IsChecked="{Binding BatchRecoveryApplyToAll}" Content="将此密码应用于后续剩余压缩包并加入常用词典" FontSize="12" />
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,6,0,0">
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
             <Button Classes="danger" Command="{Binding BatchRecoveryAbortCommand}" Content="全部中止" />
             <Button Classes="glass-btn" Command="{Binding BatchRecoverySkipCommand}" Content="跳过并移入失败目录" />
             <Button Classes="primary" Command="{Binding BatchRecoveryRetryCommand}" Content="重试此包" />
@@ -686,24 +775,60 @@
       </Border>
     </Border>
 
-    <!-- 7. FILE CONFLICT RESOLUTION MODAL (Paste & Extract) -->
+    <!-- 5. CONFLICT MODAL -->
     <Border IsVisible="{Binding IsConflictModalOpen}" Background="{DynamicResource OverlayBackdropBrush}" Padding="24">
-      <Border Classes="glass-capsule" MaxWidth="460" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24">
+      <Border Classes="glass-capsule" Width="460" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24">
         <StackPanel Spacing="12">
           <TextBlock Text="{Binding ConflictTitle}" FontSize="17" FontWeight="Bold" />
           <TextBlock Text="{Binding ConflictSummary}" FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,8,0,0">
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
             <Button Classes="glass-btn" Command="{Binding CancelConflictCommand}" Content="取消" />
             <Button Classes="glass-btn" Command="{Binding ResolveConflictSkipCommand}" Content="全部跳过" />
             <Button Classes="primary" Command="{Binding ResolveConflictRenameCommand}" Content="自动重命名" />
-            <Button Classes="danger" Command="{Binding ResolveConflictOverwriteCommand}"
-                    IsVisible="{Binding !ConflictHasSamePath}" Content="全部覆盖" />
+            <Button Classes="danger" Command="{Binding ResolveConflictOverwriteCommand}" IsVisible="{Binding !ConflictHasSamePath}" Content="全部覆盖" />
           </StackPanel>
         </StackPanel>
       </Border>
     </Border>
 
-    <!-- 8. SEARCHABLE ARCHIVE ENTRY PREVIEW MODAL -->
+    <!-- 6. BUILT-IN IMAGE VIEWER DIALOG (Exact v2.0.11 + Exit 刚查看 Highlight & Auto-Scroll!) -->
+    <Border IsVisible="{Binding IsImageViewerOpen}" Background="#E0020617" Padding="24">
+      <Border Classes="glass-capsule" Width="920" Height="660" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="18">
+        <Grid RowDefinitions="Auto,*,Auto">
+          <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+            <StackPanel>
+              <TextBlock Text="{Binding ViewerImageTitle}" FontSize="15.5" FontWeight="Bold" TextTrimming="CharacterEllipsis" />
+              <TextBlock Text="{Binding ViewerImageMeta}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <Button Classes="glass-btn" Command="{Binding ImageViewerZoomOutCommand}" Content="−" Padding="10,4" />
+              <Button Classes="glass-btn" Command="{Binding ImageViewerResetZoomCommand}" Content="{Binding ViewerZoomText}" Padding="10,4" />
+              <Button Classes="glass-btn" Command="{Binding ImageViewerZoomInCommand}" Content="+" Padding="10,4" />
+              <Button Classes="glass-btn" Command="{Binding ImageViewerOpenExternalCommand}" Content="外部打开" FontSize="12" />
+              <Button Classes="primary" Command="{Binding CloseImageViewerCommand}" Content="退出查看 (Esc)" FontSize="12" />
+            </StackPanel>
+          </Grid>
+
+          <Grid Grid.Row="1">
+            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+              <Image Source="{Binding ViewerImageBitmap}" Width="{Binding ViewerScaledWidth}" Stretch="Uniform"
+                     HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </ScrollViewer>
+            <Button Classes="glass-capsule" Command="{Binding ImageViewerPrevCommand}" Content="‹" FontSize="22" FontWeight="Bold"
+                    Width="44" Height="44" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8"
+                    HorizontalContentAlignment="Center" VerticalContentAlignment="Center" />
+            <Button Classes="glass-capsule" Command="{Binding ImageViewerNextCommand}" Content="›" FontSize="22" FontWeight="Bold"
+                    Width="44" Height="44" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8"
+                    HorizontalContentAlignment="Center" VerticalContentAlignment="Center" />
+          </Grid>
+
+          <TextBlock Grid.Row="2" Text="提示：← / → 切换上一张或下一张，按 Esc 退出查看后将自动定位并高亮标注「刚查看」"
+                     FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" Margin="0,8,0,0" />
+        </Grid>
+      </Border>
+    </Border>
+
+    <!-- 7. ARCHIVE PREVIEW MODAL -->
     <Border IsVisible="{Binding IsPreviewModalOpen}" Background="{DynamicResource OverlayBackdropBrush}" Padding="24">
       <Border Classes="glass-capsule" Width="680" MaxHeight="560" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="22">
         <Grid RowDefinitions="Auto,Auto,*,Auto">
@@ -718,42 +843,37 @@
           <ListBox Grid.Row="2" ItemsSource="{Binding PreviewEntries}" Background="Transparent" BorderThickness="0">
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="native:ArchiveEntryInfo">
-                <Grid ColumnDefinitions="Auto,*,Auto" Margin="2,2">
-                  <Border Grid.Column="0" CornerRadius="5" Padding="6,2"
-                          Background="{DynamicResource PrimaryContainerBrush}">
-                    <TextBlock Text="DIR" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}"
-                               IsVisible="{Binding IsDirectory}" />
+                <Grid ColumnDefinitions="Auto,*,Auto" Margin="2">
+                  <Border CornerRadius="5" Padding="6,2" Background="{DynamicResource PrimaryContainerBrush}" IsVisible="{Binding IsDirectory}">
+                    <TextBlock Text="DIR" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" />
                   </Border>
                   <TextBlock Grid.Column="1" Margin="8,0" Text="{Binding Name}" FontSize="12.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                  <TextBlock Grid.Column="2" Text="{Binding Size, StringFormat='{}{0:N0} B'}" FontSize="11.5"
-                             Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"
-                             IsVisible="{Binding !IsDirectory}" />
+                  <TextBlock Grid.Column="2" Text="{Binding Size, StringFormat='{}{0:N0} B'}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" IsVisible="{Binding !IsDirectory}" />
                 </Grid>
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>
-          <TextBlock Grid.Row="3" Text="零解压直读目录结构（最多展示前 1000 条）" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
+          <TextBlock Grid.Row="3" Text="零解压直读归档目录" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
         </Grid>
       </Border>
     </Border>
 
-    <!-- 9. TEXT / HEX 16-进制 VIEWER MODAL -->
+    <!-- 8. LARGE TEXT / HEX 16-进制 VIEWER -->
     <Border IsVisible="{Binding IsHexModalOpen}" Background="{DynamicResource OverlayBackdropBrush}" Padding="24">
-      <Border Classes="glass-capsule" Width="760" Height="560" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="22">
+      <Border Classes="glass-capsule" Width="780" Height="580" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="22">
         <Grid RowDefinitions="Auto,*">
           <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto">
             <TextBlock Text="{Binding HexFileTitle}" FontSize="16" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
             <Button Grid.Column="1" Margin="8,0,0,0" Classes="primary" Command="{Binding ToggleHexModeCommand}" Content="{Binding HexModeButtonText}" />
-            <Button Grid.Column="2" Margin="8,0,0,0" Classes="glass-btn" Command="{Binding CloseHexModalCommand}" Content="关闭" />
+            <Button Grid.Column="2" Margin="8,0,0,0" Classes="glass-btn" Command="{Binding CloseHexModalCommand}" Content="退出查看" />
           </Grid>
-          <TextBox Grid.Row="1" Margin="0,12,0,0" Text="{Binding HexContent}" IsReadOnly="True"
-                   AcceptsReturn="True" TextWrapping="NoWrap"
+          <TextBox Grid.Row="1" Margin="0,12,0,0" Text="{Binding HexContent}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
                    FontFamily="Cascadia Mono, Consolas, Courier New, monospace" FontSize="12" />
         </Grid>
       </Border>
     </Border>
 
-    <!-- 10. PROPERTIES & SHA-256 MODAL -->
+    <!-- 9. PROPERTIES & SHA-256 -->
     <Border IsVisible="{Binding IsPropsModalOpen}" Background="{DynamicResource OverlayBackdropBrush}" Padding="24">
       <Border Classes="glass-capsule" Width="520" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24">
         <StackPanel Spacing="12">
@@ -761,14 +881,10 @@
           <Border Background="{DynamicResource GlassControlBrush}" CornerRadius="12" Padding="14,12">
             <SelectableTextBlock Text="{Binding PropsBody}" FontSize="12.5" LineHeight="20" TextWrapping="Wrap" />
           </Border>
-          <StackPanel Spacing="4">
-            <TextBlock Text="SHA-256 完整性校验值" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
-            <Border Background="{DynamicResource PrimaryContainerBrush}" CornerRadius="10" Padding="10,8">
-              <SelectableTextBlock Text="{Binding PropsSha256}" FontFamily="Cascadia Mono, Consolas, monospace"
-                                   FontSize="11.5" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap" />
-            </Border>
-          </StackPanel>
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10" Margin="0,4,0,0">
+          <Border Background="{DynamicResource PrimaryContainerBrush}" CornerRadius="10" Padding="10,8">
+            <SelectableTextBlock Text="{Binding PropsSha256}" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="11.5" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap" />
+          </Border>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
             <Button Classes="glass-btn" Click="OnCopySha256Click" Content="复制 SHA-256" />
             <Button Classes="primary" Command="{Binding ClosePropsModalCommand}" Content="确定" />
           </StackPanel>
@@ -776,13 +892,63 @@
       </Border>
     </Border>
 
-    <!-- 11. GENERIC PROMPT MODAL (New Folder / Rename) -->
+    <!-- 10. BINARY CORRECTION PREVIEW DIALOG (真伪分卷与后缀纠错) -->
+    <Border IsVisible="{Binding IsCorrectionModalOpen}" Background="{DynamicResource OverlayBackdropBrush}" Padding="24">
+      <Border Classes="glass-capsule" Width="620" MaxHeight="520" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="22">
+        <Grid RowDefinitions="Auto,*,Auto">
+          <TextBlock Grid.Row="0" Text="二进制真伪分卷与后缀纠错预览" FontSize="16.5" FontWeight="Bold" Margin="0,0,0,10" />
+          <ListBox Grid.Row="1" ItemsSource="{Binding CorrectionItems}" Background="Transparent" BorderThickness="0">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="arc:BinaryCorrectionPlanItem">
+                <StackPanel Spacing="2" Margin="4">
+                  <TextBlock FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap">
+                    <Run Text="{Binding SourcePath}" /><Run Text="  →  " /><Run Text="{Binding TargetName}" />
+                  </TextBlock>
+                  <TextBlock Text="{Binding Reason}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10" Margin="0,12,0,0">
+            <Button Classes="glass-btn" Command="{Binding CloseCorrectionModalCommand}" Content="取消" />
+            <Button Classes="primary" Command="{Binding ExecuteBinaryCorrectionsCommand}" Content="执行批量纠错" />
+          </StackPanel>
+        </Grid>
+      </Border>
+    </Border>
+
+    <!-- 11. RECENT FILES DIALOG (最近访问) -->
+    <Border IsVisible="{Binding IsRecentModalOpen}" Background="{DynamicResource OverlayBackdropBrush}" Padding="24">
+      <Border Classes="glass-capsule" Width="560" MaxHeight="480" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="22">
+        <Grid RowDefinitions="Auto,*,Auto">
+          <TextBlock Grid.Row="0" Text="最近访问记录" FontSize="16.5" FontWeight="Bold" Margin="0,0,0,10" />
+          <ListBox Grid.Row="1" ItemsSource="{Binding RecentFiles}" Background="Transparent" BorderThickness="0">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:RecentFileRecord">
+                <Grid ColumnDefinitions="*,Auto" Margin="4,3">
+                  <StackPanel>
+                    <TextBlock Text="{Binding FileName}" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding ParentDir}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                  </StackPanel>
+                  <Button Grid.Column="1" Classes="glass-btn" Content="定位" FontSize="11.5"
+                          Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).LocateRecentFileCommand}"
+                          CommandParameter="{Binding FullPath}" />
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <Button Grid.Row="2" Classes="primary" Command="{Binding CloseRecentModalCommand}" Content="关闭" HorizontalAlignment="Right" Margin="0,10,0,0" />
+        </Grid>
+      </Border>
+    </Border>
+
+    <!-- 12. PROMPT MODAL -->
     <Border IsVisible="{Binding IsPromptModalOpen}" Background="{DynamicResource OverlayBackdropBrush}" Padding="24">
       <Border Classes="glass-capsule" Width="420" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24">
         <StackPanel Spacing="12">
           <TextBlock Text="{Binding PromptTitle}" FontSize="16" FontWeight="Bold" />
-          <TextBox x:Name="PromptInputBox" Text="{Binding PromptValue}" KeyDown="OnPromptBoxKeyDown" />
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10" Margin="0,4,0,0">
+          <TextBox Text="{Binding PromptValue}" KeyDown="OnPromptBoxKeyDown" />
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
             <Button Classes="glass-btn" Command="{Binding CancelPromptCommand}" Content="取消" />
             <Button Classes="primary" Command="{Binding ConfirmPromptCommand}" Content="确认" />
           </StackPanel>

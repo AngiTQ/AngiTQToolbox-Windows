@@ -1,3 +1,4 @@
+using System;
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
@@ -7,248 +8,378 @@ using Avalonia.Media.Imaging;
 namespace AngiTQToolbox.Desktop.Controls;
 
 /// <summary>
-/// Custom vector file/folder/archive/APK/EXE icon control ported from v2.0.11 ModernDocumentFileIconCanvas.
-/// Renders crisp high-DPI vector artwork, or displays the loaded bitmap thumbnail when available.
+/// Pixel-accurate Avalonia port of v2.0.11 ModernFolderIcon + ArchiveTypeFileIcon +
+/// ModernDocumentFileIcon + Video PlayCircle Thumbnail overlay.
 /// </summary>
 public sealed class ModernFileIcon : Control
 {
     public static readonly StyledProperty<string> ExtensionProperty =
         AvaloniaProperty.Register<ModernFileIcon, string>(nameof(Extension), string.Empty);
 
+    public static readonly StyledProperty<string> FolderNameProperty =
+        AvaloniaProperty.Register<ModernFileIcon, string>(nameof(FolderName), string.Empty);
+
     public static readonly StyledProperty<bool> IsDirectoryProperty =
         AvaloniaProperty.Register<ModernFileIcon, bool>(nameof(IsDirectory), false);
+
+    public static readonly StyledProperty<bool> IsVideoProperty =
+        AvaloniaProperty.Register<ModernFileIcon, bool>(nameof(IsVideo), false);
 
     public static readonly StyledProperty<Bitmap?> ThumbnailProperty =
         AvaloniaProperty.Register<ModernFileIcon, Bitmap?>(nameof(Thumbnail), null);
 
     static ModernFileIcon()
     {
-        AffectsRender<ModernFileIcon>(ExtensionProperty, IsDirectoryProperty, ThumbnailProperty);
+        AffectsRender<ModernFileIcon>(
+            ExtensionProperty, FolderNameProperty, IsDirectoryProperty, IsVideoProperty, ThumbnailProperty);
     }
 
-    public string Extension
-    {
-        get => GetValue(ExtensionProperty);
-        set => SetValue(ExtensionProperty, value);
-    }
-
-    public bool IsDirectory
-    {
-        get => GetValue(IsDirectoryProperty);
-        set => SetValue(IsDirectoryProperty, value);
-    }
-
-    public Bitmap? Thumbnail
-    {
-        get => GetValue(ThumbnailProperty);
-        set => SetValue(ThumbnailProperty, value);
-    }
+    public string Extension { get => GetValue(ExtensionProperty); set => SetValue(ExtensionProperty, value); }
+    public string FolderName { get => GetValue(FolderNameProperty); set => SetValue(FolderNameProperty, value); }
+    public bool IsDirectory { get => GetValue(IsDirectoryProperty); set => SetValue(IsDirectoryProperty, value); }
+    public bool IsVideo { get => GetValue(IsVideoProperty); set => SetValue(IsVideoProperty, value); }
+    public Bitmap? Thumbnail { get => GetValue(ThumbnailProperty); set => SetValue(ThumbnailProperty, value); }
 
     public override void Render(DrawingContext ctx)
     {
         double w = Bounds.Width;
         double h = Bounds.Height;
-        if (w <= 2 || h <= 2) return;
+        if (w < 8 || h < 8) return;
 
-        // If a real image/video/Win32 thumbnail is loaded, render rounded clipped bitmap
+        // 1. Thumbnail bitmap (Image / Video / Win32 EXE / APK)
         if (Thumbnail is { } bmp)
         {
-            double r = Math.Max(4, Math.Min(w, h) * 0.16);
-            using (ctx.PushClip(new RoundedRect(new Rect(0, 0, w, h), r)))
+            var rect = new Rect(1, 1, w - 2, h - 2);
+            double r = Math.Min(w, h) * 0.20;
+            var clipGeo = new RectangleGeometry(rect, r, r);
+            using (ctx.PushGeometryClip(clipGeo))
             {
-                ctx.DrawImage(bmp, new Rect(0, 0, w, h));
+                ctx.DrawImage(bmp, rect);
+                if (IsVideo)
+                {
+                    // Exact v2.0.11 semi-dark overlay + crisp white PlayCircle
+                    ctx.FillRectangle(new SolidColorBrush(Color.FromArgb(62, 0, 0, 0)), rect);
+                    double pr = Math.Min(w, h) * 0.22;
+                    var c = new Point(w * 0.5, h * 0.5);
+                    ctx.DrawEllipse(new SolidColorBrush(Color.FromArgb(225, 255, 255, 255)), null, c, pr, pr);
+                    var tri = new StreamGeometry();
+                    using (var g = tri.Open())
+                    {
+                        g.BeginFigure(new Point(c.X - pr * 0.30, c.Y - pr * 0.46), true);
+                        g.LineTo(new Point(c.X + pr * 0.52, c.Y));
+                        g.LineTo(new Point(c.X - pr * 0.30, c.Y + pr * 0.46));
+                        g.EndFigure(true);
+                    }
+                    ctx.DrawGeometry(new SolidColorBrush(Color.Parse("#1E293B")), null, tri);
+                }
             }
-            ctx.DrawRectangle(null, new Pen(new SolidColorBrush(Color.FromArgb(40, 148, 163, 184)), 1), new Rect(0.5, 0.5, w - 1, h - 1), r, r);
+            ctx.DrawGeometry(null, new Pen(new SolidColorBrush(Color.FromArgb(40, 148, 163, 184)), 1), clipGeo);
             return;
         }
 
+        // 2. Exact v2.0.11 ModernFolderIcon (3D Back Plate + Inner Peek Sheet + Sloped Front Flap + Specular Highlight)
         if (IsDirectory)
         {
-            DrawFolder(ctx, w, h);
+            DrawModernFolder(ctx, w, h, FolderName);
             return;
         }
 
-        string ext = (Extension ?? string.Empty).TrimStart('.').ToUpperInvariant();
-        if (ext == "APK")
+        string ext = (Extension ?? string.Empty).TrimStart('.').ToLowerInvariant();
+
+        // 3. Archive Icon (exact v2.0.11 ArchiveDesignUtils palette)
+        if (IsArchiveExt(ext))
         {
-            DrawApkBadge(ctx, w, h);
-            return;
-        }
-        if (ext is "7Z" or "ZIP" or "RAR" or "TAR" or "GZ" or "BZ2" or "XZ" or "WIM" or "ISO" or "CAB" or "001" or "Z01" or "R00")
-        {
-            DrawArchive(ctx, w, h, ext);
+            DrawArchiveIcon(ctx, w, h, ext);
             return;
         }
 
-        DrawDocument(ctx, w, h, ext);
+        // 4. Android APK Icon
+        if (ext is "apk" or "apks" or "xapk" or "apkm")
+        {
+            DrawApkIcon(ctx, w, h, ext.ToUpperInvariant());
+            return;
+        }
+
+        // 5. Folded-corner Modern Document Icon
+        DrawDocumentIcon(ctx, w, h, ext);
     }
 
-    private static void DrawFolder(DrawingContext ctx, double w, double h)
+    private static (Color BackTop, Color BackBottom, Color FrontTop, Color FrontBottom) ResolveFolderColors(string name)
     {
-        double pad = Math.Min(w, h) * 0.08;
-        double fw = w - pad * 2;
-        double fh = h - pad * 2;
-        double y0 = pad + fh * 0.10;
+        string n = (name ?? string.Empty).ToLowerInvariant();
+        if (n.Contains("download") || n.Contains("下载"))
+            return (Color.Parse("#38BDF8"), Color.Parse("#0284C7"), Color.Parse("#60A5FA"), Color.Parse("#2563EB"));
+        if (n.Contains("picture") || n.Contains("photo") || n.Contains("image") || n.Contains("dcim") || n.Contains("图片") || n.Contains("相册"))
+            return (Color.Parse("#F472B6"), Color.Parse("#DB2777"), Color.Parse("#F9A8D4"), Color.Parse("#EC4899"));
+        if (n.Contains("video") || n.Contains("movie") || n.Contains("bilibili") || n.Contains("视频"))
+            return (Color.Parse("#A78BFA"), Color.Parse("#7C3AED"), Color.Parse("#C4B5FD"), Color.Parse("#8B5CF6"));
+        if (n.Contains("music") || n.Contains("audio") || n.Contains("音乐"))
+            return (Color.Parse("#22D3EE"), Color.Parse("#0891B2"), Color.Parse("#67E8F9"), Color.Parse("#06B6D4"));
+        if (n.Contains("document") || n.Contains("doc") || n.Contains("文档"))
+            return (Color.Parse("#818CF8"), Color.Parse("#4F46E5"), Color.Parse("#A5B4FC"), Color.Parse("#6366F1"));
+        if (n.Contains("angitq") || n.Contains("toolbox"))
+            return (Color.Parse("#60A5FA"), Color.Parse("#1D4ED8"), Color.Parse("#93C5FD"), Color.Parse("#2563EB"));
+        if (n.Contains("android") || n.Contains("apk"))
+            return (Color.Parse("#34D399"), Color.Parse("#059669"), Color.Parse("#6EE7B7"), Color.Parse("#10B981"));
+        // Default exact v2.0.11 warm golden amber folder!
+        return (Color.Parse("#FFA000"), Color.Parse("#FF8F00"), Color.Parse("#FFCA28"), Color.Parse("#FFB300"));
+    }
 
-        // Back tab
+    private static void DrawModernFolder(DrawingContext ctx, double w, double h, string folderName)
+    {
+        var (backTop, backBottom, frontTop, frontBottom) = ResolveFolderColors(folderName);
+
+        // Maintain exact 1 : 0.84 folder aspect ratio centered in control bounds
+        double fw = Math.Min(w, h / 0.84) * 0.94;
+        double fh = fw * 0.84;
+        double ox = (w - fw) * 0.5;
+        double oy = (h - fh) * 0.5;
+
+        double tabW = fw * 0.36;
+        double tabH = fh * 0.17;
+        double cr = fw * 0.11;
+        double scr = fw * 0.06;
+
+        // 1. Back Plate with smooth curved tab
+        var backGeo = new StreamGeometry();
+        using (var g = backGeo.Open())
+        {
+            g.BeginFigure(new Point(ox, oy + scr), true);
+            g.QuadraticBezierTo(new Point(ox, oy), new Point(ox + scr, oy));
+            g.LineTo(new Point(ox + tabW - scr, oy));
+            g.CubicBezierTo(
+                new Point(ox + tabW + fw * 0.04, oy),
+                new Point(ox + tabW + fw * 0.06, oy + tabH),
+                new Point(ox + tabW + fw * 0.12, oy + tabH));
+            g.LineTo(new Point(ox + fw - scr, oy + tabH));
+            g.QuadraticBezierTo(new Point(ox + fw, oy + tabH), new Point(ox + fw, oy + tabH + scr));
+            g.LineTo(new Point(ox + fw, oy + fh - cr));
+            g.QuadraticBezierTo(new Point(ox + fw, oy + fh), new Point(ox + fw - cr, oy + fh));
+            g.LineTo(new Point(ox + cr, oy + fh));
+            g.QuadraticBezierTo(new Point(ox, oy + fh), new Point(ox, oy + fh - cr));
+            g.EndFigure(true);
+        }
         var backBrush = new LinearGradientBrush
         {
-            StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
-            GradientStops = [new GradientStop(Color.Parse("#F59E0B"), 0), new GradientStop(Color.Parse("#D97706"), 1)]
+            StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
+            EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
+            GradientStops = [new GradientStop(backTop, 0), new GradientStop(backBottom, 1)]
         };
-        ctx.DrawRectangle(backBrush, null, new Rect(pad, y0, fw * 0.48, fh * 0.28), fh * 0.10, fh * 0.10);
+        ctx.DrawGeometry(backBrush, null, backGeo);
 
-        // Front body
+        // 2. Inner White Document Sheet Peeking Out
+        double smL = ox + fw * 0.12;
+        double smR = ox + fw * 0.88;
+        double sTop = oy + tabH * 0.72;
+        double sH = fh * 0.42;
+        double sR = fw * 0.05;
+        var sheetRect = new Rect(smL, sTop, smR - smL, sH);
+        ctx.DrawGeometry(
+            new LinearGradientBrush
+            {
+                StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
+                EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
+                GradientStops = [new GradientStop(Colors.White, 0), new GradientStop(Color.Parse("#F8FAFC"), 1)]
+            },
+            null,
+            new RectangleGeometry(sheetRect, sR, sR));
+
+        // Two subtle grey document lines on peeking sheet
+        double strokeW = Math.Max(1.0, fw * 0.025);
+        double ly1 = sTop + sH * 0.35;
+        double ly2 = sTop + sH * 0.58;
+        ctx.DrawLine(new Pen(new SolidColorBrush(Color.FromArgb(190, 203, 213, 225)), strokeW, lineCap: PenLineCap.Round),
+            new Point(smL + fw * 0.06, ly1), new Point(smR - fw * 0.15, ly1));
+        ctx.DrawLine(new Pen(new SolidColorBrush(Color.FromArgb(140, 203, 213, 225)), strokeW, lineCap: PenLineCap.Round),
+            new Point(smL + fw * 0.06, ly2), new Point(smR - fw * 0.25, ly2));
+
+        // 3. Front Sloped Pocket / Flap
+        double fTopY = oy + fh * 0.30;
+        double fSlopeY = oy + fh * 0.35;
+        var frontGeo = new StreamGeometry();
+        using (var g = frontGeo.Open())
+        {
+            g.BeginFigure(new Point(ox, fTopY + scr), true);
+            g.QuadraticBezierTo(new Point(ox, fTopY), new Point(ox + scr, fTopY));
+            g.CubicBezierTo(
+                new Point(ox + fw * 0.35, fTopY - fh * 0.01),
+                new Point(ox + fw * 0.65, fSlopeY + fh * 0.01),
+                new Point(ox + fw - scr, fSlopeY));
+            g.QuadraticBezierTo(new Point(ox + fw, fSlopeY), new Point(ox + fw, fSlopeY + scr));
+            g.LineTo(new Point(ox + fw, oy + fh - cr));
+            g.QuadraticBezierTo(new Point(ox + fw, oy + fh), new Point(ox + fw - cr, oy + fh));
+            g.LineTo(new Point(ox + cr, oy + fh));
+            g.QuadraticBezierTo(new Point(ox, oy + fh), new Point(ox, oy + fh - cr));
+            g.EndFigure(true);
+        }
         var frontBrush = new LinearGradientBrush
         {
-            StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-            GradientStops = [new GradientStop(Color.Parse("#FBBF24"), 0), new GradientStop(Color.Parse("#F59E0B"), 1)]
+            StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
+            EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
+            GradientStops = [new GradientStop(frontTop, 0), new GradientStop(frontBottom, 1)]
         };
-        var bodyRect = new Rect(pad, y0 + fh * 0.14, fw, fh * 0.72);
-        ctx.DrawRectangle(frontBrush, new Pen(new SolidColorBrush(Color.FromArgb(60, 255, 255, 255)), 1), bodyRect, fh * 0.14, fh * 0.14);
+        ctx.DrawGeometry(frontBrush, null, frontGeo);
 
-        // Specular top line
-        ctx.DrawLine(new Pen(new SolidColorBrush(Color.FromArgb(110, 255, 255, 255)), 1.2),
-            new Point(pad + fw * 0.1, bodyRect.Y + 2),
-            new Point(pad + fw * 0.9, bodyRect.Y + 2));
+        // Specular highlight along top edge of front flap
+        var hiGeo = new StreamGeometry();
+        using (var g = hiGeo.Open())
+        {
+            g.BeginFigure(new Point(ox + scr, fTopY + 1), false);
+            g.CubicBezierTo(
+                new Point(ox + fw * 0.35, fTopY - fh * 0.01 + 1),
+                new Point(ox + fw * 0.65, fSlopeY + fh * 0.01 + 1),
+                new Point(ox + fw - scr, fSlopeY + 1));
+            g.EndFigure(false);
+        }
+        var hiBrush = new LinearGradientBrush
+        {
+            StartPoint = new RelativePoint(0, 0.5, RelativeUnit.Relative),
+            EndPoint = new RelativePoint(1, 0.5, RelativeUnit.Relative),
+            GradientStops =
+            [
+                new GradientStop(Color.FromArgb(215, 255, 255, 255), 0),
+                new GradientStop(Color.FromArgb(90, 255, 255, 255), 0.55),
+                new GradientStop(Colors.Transparent, 1)
+            ]
+        };
+        ctx.DrawGeometry(null, new Pen(hiBrush, Math.Max(1.0, fw * 0.035), lineCap: PenLineCap.Round), hiGeo);
+
+        // Subtle dark bottom bevel
+        ctx.DrawLine(new Pen(new SolidColorBrush(Color.FromArgb(40, 0, 0, 0)), Math.Max(1.0, fw * 0.03), lineCap: PenLineCap.Round),
+            new Point(ox + cr, oy + fh - 1.2), new Point(ox + fw - cr, oy + fh - 1.2));
     }
 
-    private static void DrawArchive(DrawingContext ctx, double w, double h, string ext)
+    private static void DrawArchiveIcon(DrawingContext ctx, double w, double h, string ext)
     {
-        double pad = Math.Min(w, h) * 0.08;
-        var rect = new Rect(pad, pad, w - pad * 2, h - pad * 2);
-        double rad = rect.Width * 0.22;
-
-        Color c1 = ext switch
+        var (tint, bg, label) = ext switch
         {
-            "RAR" => Color.Parse("#9333EA"),
-            "ZIP" or "Z01" => Color.Parse("#2563EB"),
-            _ => Color.Parse("#4F46E5")
-        };
-        Color c2 = ext switch
-        {
-            "RAR" => Color.Parse("#6B21A8"),
-            "ZIP" or "Z01" => Color.Parse("#1D4ED8"),
-            _ => Color.Parse("#3730A3")
+            "zip" or "zipx" or "jar" or "war" => (Color.Parse("#F59E0B"), Color.Parse("#FFEDD5"), "ZIP"),
+            "rar" or "rar5" or "rev" => (Color.Parse("#8B5CF6"), Color.Parse("#F3E8FF"), "RAR"),
+            "7z" or "7zip" or "cb7" => (Color.Parse("#059669"), Color.Parse("#D1FAE5"), "7Z"),
+            "iso" or "img" or "dmg" or "vhd" or "vhdx" => (Color.Parse("#0284C7"), Color.Parse("#E0F2FE"), ext.ToUpperInvariant()),
+            "tar" or "gz" or "tgz" or "bz2" or "xz" or "txz" => (Color.Parse("#DC2626"), Color.Parse("#FEE2E2"), ext.ToUpperInvariant()),
+            _ => (Color.Parse("#EA580C"), Color.Parse("#FFEDD5"), ext.Length <= 4 ? ext.ToUpperInvariant() : "分卷")
         };
 
-        var grad = new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-            GradientStops = [new GradientStop(c1, 0), new GradientStop(c2, 1)]
-        };
-        ctx.DrawRectangle(grad, new Pen(new SolidColorBrush(Color.FromArgb(80, 255, 255, 255)), 1), rect, rad, rad);
+        double pad = w * 0.07;
+        var card = new Rect(pad, pad, w - pad * 2, h - pad * 2);
+        double r = w * 0.24;
+        ctx.DrawGeometry(new SolidColorBrush(bg), new Pen(new SolidColorBrush(Color.FromArgb(95, tint.R, tint.G, tint.B)), 1), new RectangleGeometry(card, r, r));
 
-        // Zipper teeth vertical stripe
-        double cx = rect.Center.X;
-        var zipBrush = new SolidColorBrush(Color.FromArgb(200, 255, 255, 255));
-        for (int i = 0; i < 4; i++)
+        // Zipper teeth bar down top center
+        double cx = w * 0.5;
+        double zw = Math.Max(2.2, w * 0.09);
+        for (int i = 0; i < 3; i++)
         {
-            double zy = rect.Y + rect.Height * (0.12 + i * 0.10);
-            double xOff = (i % 2 == 0) ? -2.2 : 0.4;
-            ctx.DrawRectangle(zipBrush, null, new Rect(cx + xOff, zy, 2.2, 2.0), 0.6, 0.6);
+            double y = card.Y + card.Height * (0.14 + i * 0.12);
+            double x = i % 2 == 0 ? cx - zw : cx;
+            ctx.FillRectangle(new SolidColorBrush(tint), new Rect(x, y, zw, Math.Max(2, card.Height * 0.07)));
         }
 
-        // Format pill label at bottom
-        DrawBadgeText(ctx, rect, ext.Length > 4 ? ext[..4] : ext, Color.FromArgb(230, 255, 255, 255));
+        // Bottom colored pill badge
+        var pill = new Rect(card.X + card.Width * 0.10, card.Bottom - card.Height * 0.40, card.Width * 0.80, card.Height * 0.30);
+        ctx.DrawGeometry(new SolidColorBrush(tint), null, new RectangleGeometry(pill, pill.Height * 0.45, pill.Height * 0.45));
+        DrawCenteredLabel(ctx, label, pill, Colors.White, Math.Clamp(pill.Height * 0.72, 7.5, 11.5));
     }
 
-    private static void DrawApkBadge(DrawingContext ctx, double w, double h)
+    private static void DrawApkIcon(DrawingContext ctx, double w, double h, string label)
     {
-        double pad = Math.Min(w, h) * 0.08;
+        double pad = w * 0.07;
         var rect = new Rect(pad, pad, w - pad * 2, h - pad * 2);
-        double rad = rect.Width * 0.24;
-        var grad = new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-            GradientStops = [new GradientStop(Color.Parse("#10B981"), 0), new GradientStop(Color.Parse("#059669"), 1)]
-        };
-        ctx.DrawRectangle(grad, new Pen(new SolidColorBrush(Color.FromArgb(85, 255, 255, 255)), 1), rect, rad, rad);
+        double r = w * 0.24;
+        ctx.DrawGeometry(new SolidColorBrush(Color.Parse("#DCFCE7")), new Pen(new SolidColorBrush(Color.Parse("#86EFAC")), 1), new RectangleGeometry(rect, r, r));
 
-        // Minimal Android robot head silhouette
-        double cx = rect.Center.X;
-        double cy = rect.Y + rect.Height * 0.42;
-        double r = rect.Width * 0.22;
-        ctx.DrawEllipse(Brushes.White, null, new Point(cx, cy), r, r * 0.8);
-        ctx.DrawEllipse(new SolidColorBrush(Color.Parse("#059669")), null, new Point(cx - r * 0.38, cy - r * 0.05), r * 0.13, r * 0.13);
-        ctx.DrawEllipse(new SolidColorBrush(Color.Parse("#059669")), null, new Point(cx + r * 0.38, cy - r * 0.05), r * 0.13, r * 0.13);
-        DrawBadgeText(ctx, rect, "APK", Colors.White);
+        // Android head dome
+        double cx = w * 0.5, cy = h * 0.42, rad = w * 0.22;
+        ctx.DrawEllipse(new SolidColorBrush(Color.Parse("#10B981")), null, new Point(cx, cy), rad, rad * 0.85);
+        ctx.DrawEllipse(Brushes.White, null, new Point(cx - rad * 0.36, cy - rad * 0.10), rad * 0.13, rad * 0.13);
+        ctx.DrawEllipse(Brushes.White, null, new Point(cx + rad * 0.36, cy - rad * 0.10), rad * 0.13, rad * 0.13);
+
+        var pill = new Rect(rect.X + rect.Width * 0.12, rect.Bottom - rect.Height * 0.36, rect.Width * 0.76, rect.Height * 0.27);
+        ctx.DrawGeometry(new SolidColorBrush(Color.Parse("#059669")), null, new RectangleGeometry(pill, pill.Height * 0.45, pill.Height * 0.45));
+        DrawCenteredLabel(ctx, label.Length > 4 ? "APK" : label, pill, Colors.White, Math.Clamp(pill.Height * 0.72, 7.5, 11));
     }
 
-    private static void DrawDocument(DrawingContext ctx, double w, double h, string ext)
+    private static void DrawDocumentIcon(DrawingContext ctx, double w, double h, string ext)
     {
-        double padX = w * 0.13;
-        double padY = h * 0.07;
-        double dw = w - padX * 2;
-        double dh = h - padY * 2;
-        double fold = dw * 0.28;
-
-        Color accent = ext switch
+        var (accent, bg, label) = ext switch
         {
-            "PDF" => Color.Parse("#EF4444"),
-            "DOC" or "DOCX" or "RTF" => Color.Parse("#2563EB"),
-            "XLS" or "XLSX" or "CSV" => Color.Parse("#10B981"),
-            "PPT" or "PPTX" => Color.Parse("#F97316"),
-            "PNG" or "JPG" or "JPEG" or "WEBP" or "GIF" or "BMP" => Color.Parse("#06B6D4"),
-            "MP4" or "MKV" or "MOV" or "AVI" or "WEBM" or "M4S" => Color.Parse("#6366F1"),
-            "MP3" or "FLAC" or "WAV" or "AAC" or "OGG" => Color.Parse("#EC4899"),
-            "EXE" or "MSI" or "DLL" or "BAT" or "PS1" => Color.Parse("#0EA5E9"),
-            "CS" or "KT" or "CPP" or "H" or "JSON" or "XML" or "YAML" or "YML" => Color.Parse("#8B5CF6"),
-            _ => Color.Parse("#64748B")
+            "pdf" => (Color.Parse("#EF4444"), Color.Parse("#FEF2F2"), "PDF"),
+            "doc" or "docx" or "rtf" => (Color.Parse("#2563EB"), Color.Parse("#EFF6FF"), "DOC"),
+            "xls" or "xlsx" or "csv" => (Color.Parse("#16A34A"), Color.Parse("#F0FDF4"), "XLS"),
+            "ppt" or "pptx" => (Color.Parse("#EA580C"), Color.Parse("#FFF7ED"), "PPT"),
+            "mp4" or "mkv" or "mov" or "avi" or "webm" or "flv" or "m4s" => (Color.Parse("#8B5CF6"), Color.Parse("#F5F3FF"), "VID"),
+            "mp3" or "flac" or "wav" or "aac" or "ogg" or "m4a" => (Color.Parse("#06B6D4"), Color.Parse("#ECFEFF"), "AUD"),
+            "png" or "jpg" or "jpeg" or "webp" or "bmp" or "gif" => (Color.Parse("#EC4899"), Color.Parse("#FDF2F8"), "IMG"),
+            "exe" or "msi" or "bat" or "cmd" => (Color.Parse("#1D4ED8"), Color.Parse("#DBEAFE"), "EXE"),
+            "txt" or "md" or "json" or "xml" or "cs" or "kt" or "cpp" or "h" or "py" or "js" => (Color.Parse("#3B82F6"), Color.Parse("#EFF6FF"), ext.Length <= 4 ? ext.ToUpperInvariant() : "TXT"),
+            _ => (Color.Parse("#64748B"), Color.Parse("#F8FAFC"), string.IsNullOrEmpty(ext) ? "FILE" : (ext.Length <= 4 ? ext.ToUpperInvariant() : ext[..4].ToUpperInvariant()))
         };
 
-        var pageGeo = new StreamGeometry();
-        using (var g = pageGeo.Open())
+        double docW = w * 0.74;
+        double docH = h * 0.88;
+        double left = (w - docW) * 0.5;
+        double top = (h - docH) * 0.5;
+        double fold = docW * 0.28;
+        double cr = docW * 0.12;
+
+        var page = new StreamGeometry();
+        using (var g = page.Open())
         {
-            g.BeginFigure(new Point(padX, padY), true);
-            g.LineTo(new Point(padX + dw - fold, padY));
-            g.LineTo(new Point(padX + dw, padY + fold));
-            g.LineTo(new Point(padX + dw, padY + dh));
-            g.LineTo(new Point(padX, padY + dh));
+            g.BeginFigure(new Point(left + cr, top), true);
+            g.LineTo(new Point(left + docW - fold, top));
+            g.LineTo(new Point(left + docW, top + fold));
+            g.LineTo(new Point(left + docW, top + docH - cr));
+            g.QuadraticBezierTo(new Point(left + docW, top + docH), new Point(left + docW - cr, top + docH));
+            g.LineTo(new Point(left + cr, top + docH));
+            g.QuadraticBezierTo(new Point(left, top + docH), new Point(left, top + docH - cr));
+            g.LineTo(new Point(left, top + cr));
+            g.QuadraticBezierTo(new Point(left, top), new Point(left + cr, top));
             g.EndFigure(true);
         }
+        ctx.DrawGeometry(new SolidColorBrush(bg), new Pen(new SolidColorBrush(Color.FromArgb(95, accent.R, accent.G, accent.B)), 1), page);
 
-        ctx.DrawGeometry(new SolidColorBrush(Color.Parse("#F8FAFC")),
-            new Pen(new SolidColorBrush(Color.FromArgb(90, 100, 116, 139)), 1), pageGeo);
-
-        // Folded dog-ear corner
-        var foldGeo = new StreamGeometry();
-        using (var g = foldGeo.Open())
+        // Dog-ear fold
+        var ear = new StreamGeometry();
+        using (var g = ear.Open())
         {
-            g.BeginFigure(new Point(padX + dw - fold, padY), true);
-            g.LineTo(new Point(padX + dw, padY + fold));
-            g.LineTo(new Point(padX + dw - fold, padY + fold));
+            g.BeginFigure(new Point(left + docW - fold, top), true);
+            g.LineTo(new Point(left + docW - fold, top + fold));
+            g.LineTo(new Point(left + docW, top + fold));
             g.EndFigure(true);
         }
-        ctx.DrawGeometry(new SolidColorBrush(Color.FromArgb(140, accent.R, accent.G, accent.B)), null, foldGeo);
+        ctx.DrawGeometry(new SolidColorBrush(Color.FromArgb(60, accent.R, accent.G, accent.B)), null, ear);
 
-        // Subtle text lines
-        var linePen = new Pen(new SolidColorBrush(Color.Parse("#CBD5E1")), Math.Max(1.0, dh * 0.04));
-        ctx.DrawLine(linePen, new Point(padX + dw * 0.18, padY + dh * 0.34), new Point(padX + dw * 0.65, padY + dh * 0.34));
-        ctx.DrawLine(linePen, new Point(padX + dw * 0.18, padY + dh * 0.46), new Point(padX + dw * 0.80, padY + dh * 0.46));
+        // Subtle text lines inside page
+        double lx1 = left + docW * 0.16;
+        double lx2 = left + docW * 0.72;
+        ctx.DrawLine(new Pen(new SolidColorBrush(Color.FromArgb(75, accent.R, accent.G, accent.B)), Math.Max(1.2, docH * 0.05), lineCap: PenLineCap.Round),
+            new Point(lx1, top + docH * 0.34), new Point(lx2, top + docH * 0.34));
+        ctx.DrawLine(new Pen(new SolidColorBrush(Color.FromArgb(55, accent.R, accent.G, accent.B)), Math.Max(1.2, docH * 0.05), lineCap: PenLineCap.Round),
+            new Point(lx1, top + docH * 0.48), new Point(lx1 + (lx2 - lx1) * 0.7, top + docH * 0.48));
 
-        // Colored bottom pill ribbon
-        var pillRect = new Rect(padX - w * 0.03, padY + dh * 0.58, dw + w * 0.06, dh * 0.34);
-        ctx.DrawRectangle(new SolidColorBrush(accent), null, pillRect, dh * 0.08, dh * 0.08);
-
-        string label = string.IsNullOrEmpty(ext) ? "FILE" : (ext.Length > 4 ? ext[..4] : ext);
-        var ft = new FormattedText(
-            label, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-            new Typeface("Segoe UI", FontStyle.Normal, FontWeight.Bold),
-            Math.Max(7.0, pillRect.Height * 0.62), Brushes.White);
-        ctx.DrawText(ft, new Point(pillRect.Center.X - ft.Width / 2, pillRect.Center.Y - ft.Height / 2));
+        // Bottom colored badge
+        var pill = new Rect(left + docW * 0.08, top + docH * 0.62, docW * 0.84, docH * 0.28);
+        ctx.DrawGeometry(new SolidColorBrush(accent), null, new RectangleGeometry(pill, pill.Height * 0.40, pill.Height * 0.40));
+        DrawCenteredLabel(ctx, label, pill, Colors.White, Math.Clamp(pill.Height * 0.72, 7.0, 10.5));
     }
 
-    private static void DrawBadgeText(DrawingContext ctx, Rect rect, string text, Color fg)
+    private static void DrawCenteredLabel(DrawingContext ctx, string text, Rect rect, Color color, double fontSize)
     {
+        if (string.IsNullOrEmpty(text)) return;
         var ft = new FormattedText(
-            text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-            new Typeface("Segoe UI", FontStyle.Normal, FontWeight.Bold),
-            Math.Max(7.5, rect.Height * 0.24), new SolidColorBrush(fg));
-        ctx.DrawText(ft, new Point(rect.Center.X - ft.Width / 2, rect.Bottom - ft.Height - rect.Height * 0.10));
+            text,
+            CultureInfo.InvariantCulture,
+            FlowDirection.LeftToRight,
+            new Typeface("Segoe UI, Microsoft YaHei UI", FontStyle.Normal, FontWeight.Bold),
+            fontSize,
+            new SolidColorBrush(color));
+        double tx = rect.X + (rect.Width - ft.Width) * 0.5;
+        double ty = rect.Y + (rect.Height - ft.Height) * 0.5;
+        ctx.DrawText(ft, new Point(tx, ty));
     }
+
+    private static bool IsArchiveExt(string ext) =>
+        ext is "zip" or "zipx" or "7z" or "7zip" or "rar" or "rar5" or "tar" or "gz" or "tgz"
+            or "bz2" or "xz" or "txz" or "wim" or "iso" or "img" or "cab" or "001" or "z01" or "r00";
 }

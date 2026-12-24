@@ -11,7 +11,8 @@ public sealed record CompressOptions(
     ulong VolumeSizeBytes = 0,
     bool ZipNumberedSplit = true,
     string ZipEncryptionMode = "AES256",
-    string Method = "");
+    string Method = "",
+    uint DictSizeBytes = 0);
 
 public sealed record ExtractOptions(
     string Password = "",
@@ -20,8 +21,63 @@ public sealed record ExtractOptions(
 
 public sealed record OperationResult(bool Success, string Message, bool IsPasswordError = false, bool IsCancelled = false);
 
+public sealed record BinaryCorrectionPlanItem(string SourcePath, string TargetName, string Reason);
+
 public static class ArchiveEngine
 {
+    public static readonly string[] AllSupportedCompressFormats =
+        ["zip", "7z", "tar", "tar.gz", "tar.bz2", "tar.xz", "gz", "bz2", "xz", "wim"];
+
+    public static readonly HashSet<string> StreamOnlyFormats = new(StringComparer.OrdinalIgnoreCase) { "gz", "bz2", "xz" };
+    public static readonly HashSet<string> CompoundTarFormats = new(StringComparer.OrdinalIgnoreCase) { "tar.gz", "tar.bz2", "tar.xz" };
+
+    public static bool IsCompoundTarNeeded(string format, IReadOnlyList<string> sourcePaths)
+    {
+        if (CompoundTarFormats.Contains(format)) return true;
+        if (!StreamOnlyFormats.Contains(format)) return false;
+        return sourcePaths.Count != 1 || Directory.Exists(sourcePaths[0]);
+    }
+
+    public static string ResolveCompressOutputPath(string targetDir, string baseName, string format, IReadOnlyList<string> sourcePaths)
+    {
+        string fmt = format.ToLowerInvariant();
+        string suffix = (StreamOnlyFormats.Contains(fmt) && IsCompoundTarNeeded(fmt, sourcePaths))
+            ? $".tar.{fmt}"
+            : $".{fmt}";
+        string cleanBase = string.IsNullOrWhiteSpace(baseName) ? "Archive" : baseName.Trim();
+        return Path.Combine(targetDir, cleanBase + suffix);
+    }
+
+    public static List<BinaryCorrectionPlanItem> ScanBinaryCorrections(IEnumerable<string> filePaths)
+    {
+        var results = new List<BinaryCorrectionPlanItem>();
+        foreach (string path in filePaths)
+        {
+            if (!File.Exists(path)) continue;
+            string name = Path.GetFileName(path);
+
+            // 1. Check disguised split-extension cleanup (e.g. .7z.001删 / .part1.rar.mp4)
+            string? cleanSplit = SplitArchiveAdvancedEngine.SuggestCleanSplitName(path);
+            if (!string.IsNullOrWhiteSpace(cleanSplit) && !cleanSplit.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                results.Add(new BinaryCorrectionPlanItem(path, cleanSplit, "检测到网盘伪装/污染分卷后缀"));
+                continue;
+            }
+
+            // 2. Check binary magic mismatch
+            var magic = FileDetector.InspectFile(path);
+            if (magic.IsDisguised && !string.IsNullOrWhiteSpace(magic.DetectedExt) && magic.DetectedExt != "bin")
+            {
+                string fixedName = $"{Path.GetFileNameWithoutExtension(path)}.{magic.DetectedExt}";
+                if (!fixedName.Equals(name, StringComparison.OrdinalIgnoreCase))
+                {
+                    results.Add(new BinaryCorrectionPlanItem(path, fixedName, $"文件头真实格式为 {magic.FormatName} (.{magic.DetectedExt})，与当前扩展名不符"));
+                }
+            }
+        }
+        return results;
+    }
+
     public static Task<OperationResult> ExtractAsync(
         string archivePath,
         string destDir,
@@ -37,12 +93,9 @@ public static class ArchiveEngine
 
             string finalDest = destDir;
             if (options.ExtractToSubfolder)
-            {
                 finalDest = Path.Combine(destDir, SplitArchiveHelper.GetArchiveBaseName(group.PrimaryFile));
-            }
             Directory.CreateDirectory(finalDest);
 
-            // Disguised RAR or standard RAR -> UnRAR 7.30 native engine
             if (group.Format == "rar" || magic.EmbeddedArchiveFormat == "rar")
             {
                 long offset = magic.EmbeddedArchiveFormat == "rar" ? magic.EmbeddedArchiveOffset : 0L;
@@ -53,7 +106,6 @@ public static class ArchiveEngine
                 return new OperationResult(false, $"UnRAR 解压失败（错误码 {rarCode}）");
             }
 
-            // Multi-volume 7z / numbered ZIP -> Zero-copy 64-bit MultiVolumeStreamBuf + 0% millisecond password precheck
             if (group.IsMultiVolume && NativeCoreBridge.IsLoaded)
             {
                 onProgress?.Invoke(0.01f, "正在校验分卷密码与归档结构...");
@@ -65,11 +117,9 @@ public static class ArchiveEngine
                     group.OrderedVolumes, finalDest, group.Format, options.Password, options.CodePage, onProgress, ct);
                 if (rc == 0) return new OperationResult(true, $"多分卷零拷贝解压完成：{finalDest}");
                 if (rc == 1 || ct.IsCancellationRequested) return new OperationResult(false, "已取消解压", IsCancelled: true);
-                bool pwdErr = IsPasswordErrorMessage(err);
-                return new OperationResult(false, string.IsNullOrWhiteSpace(err) ? "多分卷解压失败" : err, IsPasswordError: pwdErr);
+                return new OperationResult(false, string.IsNullOrWhiteSpace(err) ? "多分卷解压失败" : err, IsPasswordError: IsPasswordErrorMessage(err));
             }
 
-            // Single-file archive via native 7-Zip / bit7z
             if (NativeCoreBridge.IsLoaded)
             {
                 string fmt = magic.EmbeddedArchiveFormat ?? group.Format;
@@ -84,11 +134,9 @@ public static class ArchiveEngine
                     group.PrimaryFile, finalDest, fmt, options.Password, options.CodePage, onProgress, ct);
                 if (rc == 0) return new OperationResult(true, $"解压完成：{finalDest}");
                 if (rc == 1 || ct.IsCancellationRequested) return new OperationResult(false, "已取消解压", IsCancelled: true);
-                bool pwdErr = IsPasswordErrorMessage(err);
-                return new OperationResult(false, string.IsNullOrWhiteSpace(err) ? "解压失败" : err, IsPasswordError: pwdErr);
+                return new OperationResult(false, string.IsNullOrWhiteSpace(err) ? "解压失败" : err, IsPasswordError: IsPasswordErrorMessage(err));
             }
 
-            // Managed ZIP fallback (used only when native DLL is absent, e.g., Linux tests)
             if (group.Format == "zip")
             {
                 ZipFile.ExtractToDirectory(group.PrimaryFile, finalDest, overwriteFiles: true);
@@ -118,18 +166,55 @@ public static class ArchiveEngine
             if (!string.IsNullOrEmpty(parentDir)) Directory.CreateDirectory(parentDir);
 
             string fmt = options.Format.ToLowerInvariant();
+            bool isCompound = CompoundTarFormats.Contains(fmt) || (StreamOnlyFormats.Contains(fmt) && IsCompoundTarNeeded(fmt, inputPaths));
+
+            // Two-stage TAR -> GZ / BZ2 / XZ pipeline for compound formats
+            if (isCompound && NativeCoreBridge.IsLoaded)
+            {
+                string outerStream = fmt.StartsWith("tar.") ? fmt[4..] : fmt;
+                string tempTar = Path.Combine(Path.GetTempPath(), $"angitq_stage_{Guid.NewGuid():N}.tar");
+                try
+                {
+                    onProgress?.Invoke(0.05f, "阶段 1/2：打包 TAR 归档...");
+                    var (rc1, err1) = NativeCoreBridge.Compress(
+                        inputPaths, tempTar, "tar", 0, "", false, 0, 0, "",
+                        (p, m) => onProgress?.Invoke(p * 0.45f, $"打包 TAR: {m}"), ct);
+                    if (rc1 == 1 || ct.IsCancellationRequested) return new OperationResult(false, "已取消压缩", IsCancelled: true);
+                    if (rc1 != 0) return new OperationResult(false, string.IsNullOrWhiteSpace(err1) ? "TAR 阶段打包失败" : err1);
+
+                    onProgress?.Invoke(0.50f, $"阶段 2/2：压缩为 .{outerStream}...");
+                    bool postSplit = options.VolumeSizeBytes > 0;
+                    var (rc2, err2) = NativeCoreBridge.Compress(
+                        [tempTar], destArchivePath, outerStream, Math.Max(1, options.Level), "", false,
+                        0, 0, "",
+                        (p, m) => onProgress?.Invoke(0.50f + p * 0.48f, $"压缩 {outerStream.ToUpperInvariant()}: {m}"), ct);
+                    if (rc2 == 1 || ct.IsCancellationRequested) return new OperationResult(false, "已取消压缩", IsCancelled: true);
+                    if (rc2 != 0) return new OperationResult(false, string.IsNullOrWhiteSpace(err2) ? "流式压缩失败" : err2);
+
+                    if (postSplit && File.Exists(destArchivePath))
+                    {
+                        SplitFileIntoNumberedVolumes(destArchivePath, (long)options.VolumeSizeBytes, ct);
+                        File.Delete(destArchivePath);
+                    }
+                    onProgress?.Invoke(1.0f, "完成");
+                    return new OperationResult(true, $"压缩完成：{destArchivePath}");
+                }
+                finally
+                {
+                    try { if (File.Exists(tempTar)) File.Delete(tempTar); } catch { }
+                }
+            }
+
             bool postSplitZip = fmt == "zip" && options.VolumeSizeBytes > 0 && options.ZipNumberedSplit;
+            bool postSplitGeneric = fmt != "7z" && fmt != "zip" && options.VolumeSizeBytes > 0;
+            ulong nativeVolSize = (postSplitZip || postSplitGeneric) ? 0UL : options.VolumeSizeBytes;
 
             if (NativeCoreBridge.IsLoaded)
             {
                 string methodHint = options.Method;
-                if (fmt == "zip" && !string.IsNullOrEmpty(options.Password))
-                {
-                    string baseMethod = string.IsNullOrWhiteSpace(methodHint) ? (options.Level == 0 ? "Copy" : "Deflate") : methodHint;
-                    methodHint = $"{baseMethod}|{options.ZipEncryptionMode}";
-                }
+                if (fmt == "zip" && string.IsNullOrEmpty(methodHint) && !string.IsNullOrEmpty(options.Password))
+                    methodHint = options.ZipEncryptionMode;
 
-                ulong nativeVolSize = postSplitZip ? 0UL : options.VolumeSizeBytes;
                 var (rc, err) = NativeCoreBridge.Compress(
                     inputPaths,
                     destArchivePath,
@@ -138,7 +223,7 @@ public static class ArchiveEngine
                     options.Password,
                     options.Solid,
                     nativeVolSize,
-                    dictSize: 0,
+                    options.DictSizeBytes,
                     methodHint,
                     onProgress,
                     ct);
@@ -146,7 +231,7 @@ public static class ArchiveEngine
                 if (rc == 1 || ct.IsCancellationRequested) return new OperationResult(false, "已取消压缩", IsCancelled: true);
                 if (rc != 0) return new OperationResult(false, string.IsNullOrWhiteSpace(err) ? "压缩失败" : err);
 
-                if (postSplitZip && File.Exists(destArchivePath))
+                if ((postSplitZip || postSplitGeneric) && File.Exists(destArchivePath))
                 {
                     SplitFileIntoNumberedVolumes(destArchivePath, (long)options.VolumeSizeBytes, ct);
                     File.Delete(destArchivePath);
@@ -156,7 +241,7 @@ public static class ArchiveEngine
                 return new OperationResult(true, $"压缩完成：{destArchivePath}");
             }
 
-            // Managed ZIP fallback for pure-C# unit tests
+            // Managed ZIP fallback (used in Linux unit tests)
             if (fmt == "zip")
             {
                 if (File.Exists(destArchivePath)) File.Delete(destArchivePath);
@@ -198,7 +283,7 @@ public static class ArchiveEngine
         uint codePage = 0) => Task.Run(() =>
     {
         var smart = SplitArchiveAdvancedEngine.Reconstruct(archivePath);
-            var group = new SplitVolumeGroup(smart.PrimaryFile, smart.OrderedVolumes, smart.DetectedFormat, smart.IsMultiVolume);
+        var group = new SplitVolumeGroup(smart.PrimaryFile, smart.OrderedVolumes, smart.DetectedFormat, smart.IsMultiVolume);
         var magic = FileDetector.InspectFile(group.PrimaryFile);
 
         if (group.Format == "rar" || magic.EmbeddedArchiveFormat == "rar")
@@ -206,16 +291,10 @@ public static class ArchiveEngine
             long offset = magic.EmbeddedArchiveFormat == "rar" ? magic.EmbeddedArchiveOffset : 0L;
             return NativeCoreBridge.ListRarEntries(group.PrimaryFile, password, offset);
         }
-
         if (group.IsMultiVolume && NativeCoreBridge.IsLoaded)
-        {
             return NativeCoreBridge.ListEntriesMultiVolume(group.OrderedVolumes, group.Format, password, codePage);
-        }
-
         if (NativeCoreBridge.IsLoaded)
-        {
             return NativeCoreBridge.ListEntries(group.PrimaryFile, magic.EmbeddedArchiveFormat ?? group.Format, password, codePage);
-        }
 
         if (group.Format == "zip")
         {
@@ -225,19 +304,15 @@ public static class ArchiveEngine
                 var list = zip.Entries.Select(e => new ArchiveEntryInfo(e.FullName, (ulong)e.Length, e.FullName.EndsWith('/'))).ToList();
                 return (list, string.Empty);
             }
-            catch (Exception ex)
-            {
-                return (new List<ArchiveEntryInfo>(), ex.Message);
-            }
+            catch (Exception ex) { return (new List<ArchiveEntryInfo>(), ex.Message); }
         }
-
         return (new List<ArchiveEntryInfo>(), "原生引擎未加载");
     });
 
     public static IReadOnlyList<string> SplitFileIntoNumberedVolumes(string sourceFile, long volumeSizeBytes, CancellationToken ct = default)
     {
         var parts = new List<string>();
-        byte[] buffer = new byte[1024 * 1024]; // 1 MB buffer
+        byte[] buffer = new byte[1024 * 1024];
         using var input = new FileStream(sourceFile, FileMode.Open, FileAccess.Read, FileShare.Read, buffer.Length, FileOptions.SequentialScan);
         int partIdx = 1;
         while (input.Position < input.Length)
@@ -270,17 +345,10 @@ public static class ArchiveEngine
     }
 
     public static async Task<Tools.ConflictCheckResult> DetectExtractConflictsAsync(
-        string archivePath,
-        string destDir,
-        string password = "",
-        uint codePage = 0,
-        bool extractToSubfolder = true)
+        string archivePath, string destDir, string password = "", uint codePage = 0, bool extractToSubfolder = true)
     {
-        string finalDest = extractToSubfolder
-            ? Path.Combine(destDir, SplitArchiveHelper.GetArchiveBaseName(archivePath))
-            : destDir;
-        if (!Directory.Exists(finalDest))
-            return new Tools.ConflictCheckResult(0, [], false);
+        string finalDest = extractToSubfolder ? Path.Combine(destDir, SplitArchiveHelper.GetArchiveBaseName(archivePath)) : destDir;
+        if (!Directory.Exists(finalDest)) return new Tools.ConflictCheckResult(0, [], false);
 
         var (entries, _) = await ListEntriesAsync(archivePath, password, codePage);
         var samples = new List<string>();
@@ -289,8 +357,7 @@ public static class ArchiveEngine
         {
             if (e.IsDirectory) continue;
             string rel = e.Name.Replace('/', Path.DirectorySeparatorChar).TrimStart(Path.DirectorySeparatorChar);
-            string target = Path.Combine(finalDest, rel);
-            if (File.Exists(target))
+            if (File.Exists(Path.Combine(finalDest, rel)))
             {
                 count++;
                 if (samples.Count < 6) samples.Add(e.Name);
@@ -306,9 +373,7 @@ public static class ArchiveEngine
         foreach (string vol in smart.OrderedVolumes)
         {
             if (File.Exists(vol))
-            {
                 Tools.FileOperationsEngine.ExecuteTransfer(vol, failedDir, isMove: true, Tools.ConflictStrategy.Rename);
-            }
         }
     }
 }

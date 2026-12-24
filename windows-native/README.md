@@ -24,4 +24,4 @@ Copy-Item native/build-v3/Release/angitq-core.dll dist-v3-x64/
 
 ## 启用 GitHub Actions 自动发布 v3.0
 
-将仓库中的 `github-workflow-template/build-windows-v3-avalonia.yml` 复制到 `.github/workflows/build-windows-v3-avalonia.yml`，然后推送 `v3.1.0` 标签或在 Actions 页面手动触发即可自动产出 x64 & ARM64 原生安装版与绿色便携版。
+将仓库中的 `github-workflow-template/build-windows-v3-avalonia.yml` 复制到 `.github/workflows/build-windows-v3-avalonia.yml`，然后推送 `v3.2.0` 标签或在 Actions 页面手动触发即可自动产出 x64 & ARM64 原生安装版与绿色便携版。

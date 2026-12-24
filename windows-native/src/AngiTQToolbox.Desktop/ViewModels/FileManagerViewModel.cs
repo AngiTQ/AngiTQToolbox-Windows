@@ -1,6 +1,13 @@
+using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Input;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using AngiTQToolbox.Core.Archive;
@@ -13,7 +20,22 @@ public sealed class QuickPlaceItem
 {
     public string Name { get; init; } = string.Empty;
     public string Path { get; init; } = string.Empty;
-    public string Tag { get; init; } = "DIR";
+    public string IconKey { get; init; } = "folder";
+
+    public Geometry IconGeometry => Geometry.Parse(IconKey switch
+    {
+        "desktop" => "M21,14H3V4H21M21,2H3C1.89,2 1,2.89 1,4V16A2,2 0 0,0 3,18H10L8,21V22H16V21L14,18H21A2,2 0 0,0 23,16V4C23,2.89 22.1,2 21,2Z",
+        "download" => "M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z",
+        "document" => "M14,2H6A2,2 0 0,0 4,4V20A2,2 0 0,0 6,22H18A2,2 0 0,0 20,20V8L14,2M18,20H6V4H13V9H18V20M8,12H16V14H8V12M8,16H13V18H8V16Z",
+        "image" => "M21,19V5C21,3.89 20.1,3 19,3H5A2,2 0 0,0 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19M8.5,13.5L11,16.5L14.5,12L19,18H5L8.5,13.5Z",
+        "video" => "M18,4L20,8H17L15,4H13L15,8H12L10,4H8L10,8H7L5,4H4A2,2 0 0,0 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V4H18Z",
+        "music" => "M12,3V13.55C11.41,13.21 10.73,13 10,13A4,4 0 0,0 6,17A4,4 0 0,0 10,21A4,4 0 0,0 14,17V7H18V3H12Z",
+        "home" => "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
+        "drive" => "M2,20H22V16H2V20M4,17H6V19H4V17M2,4V8H22V4H2M6,7H4V5H6V7M2,14H22V10H2V14M4,11H6V13H4V11Z",
+        "star" => "M12,17.27L18.18,21L16.54,13.97L22,9.24L14.81,8.62L12,2L9.19,8.62L2,9.24L7.45,13.97L5.82,21L12,17.27Z",
+        "history" => "M13.5,8H12V13L16.28,15.54L17,14.33L13.5,12.25V8M13,3A9,9 0 0,0 4,12H1L4.96,16.03L9,12H6A7,7 0 0,1 13,5A7,7 0 0,1 20,12A7,7 0 0,1 13,19C11.07,19 9.32,18.21 8.06,16.94L6.64,18.36C8.27,20 10.5,21 13,21A9,9 0 0,0 22,12A9,9 0 0,0 13,3",
+        _ => "M10,4H4C2.89,4 2,4.89 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8C22,6.89 21.1,6 20,6H12L10,4Z"
+    });
 }
 
 public sealed class BreadcrumbItem
@@ -26,6 +48,7 @@ public sealed class BreadcrumbItem
 public sealed class FileEntryItem : ViewModelBase
 {
     private bool _isSelected;
+    private bool _isRecentViewed;
     private Bitmap? _thumbnail;
 
     public string FullPath { get; init; } = string.Empty;
@@ -37,15 +60,25 @@ public sealed class FileEntryItem : ViewModelBase
     public DateTime LastModified { get; init; }
     public string ModifiedText => LastModified.ToString("yyyy-MM-dd HH:mm");
     public string TypeLabel { get; init; } = string.Empty;
+    public string BadgeText { get; init; } = string.Empty;
+    public bool HasBadge => !string.IsNullOrEmpty(BadgeText);
     public bool IsArchiveCandidate { get; init; }
-    public bool IsApk => Extension.Equals("apk", StringComparison.OrdinalIgnoreCase);
+    public bool IsApk => Extension is "apk" or "apks" or "xapk" or "apkm";
+    public bool IsExe => Extension is "exe" or "msi";
     public bool IsImage => FileDetector.ImageExtensions.Contains(Extension);
-    public bool IsMedia => Extension is "mp4" or "mkv" or "mov" or "avi" or "webm" or "mp3" or "flac" or "wav" or "aac" or "m4s";
+    public bool IsVideo => Extension is "mp4" or "mkv" or "mov" or "avi" or "webm" or "flv" or "wmv" or "m4s";
+    public bool IsMedia => IsVideo || Extension is "mp3" or "flac" or "wav" or "aac" or "ogg" or "m4a";
 
     public bool IsSelected
     {
         get => _isSelected;
         set => SetProperty(ref _isSelected, value);
+    }
+
+    public bool IsRecentViewed
+    {
+        get => _isRecentViewed;
+        set => SetProperty(ref _isRecentViewed, value);
     }
 
     public Bitmap? Thumbnail
@@ -55,48 +88,68 @@ public sealed class FileEntryItem : ViewModelBase
     }
 }
 
+public sealed class RecentFileRecord
+{
+    public string FullPath { get; init; } = string.Empty;
+    public string FileName => Path.GetFileName(FullPath);
+    public string ParentDir => Path.GetDirectoryName(FullPath) ?? string.Empty;
+    public string ViewedTime { get; init; } = DateTime.Now.ToString("HH:mm:ss");
+}
+
 public sealed class FileManagerViewModel : ViewModelBase
 {
-    private readonly MainWindowViewModel _host;
-    private readonly List<FileEntryItem> _allEntries = [];
-    private List<ArchiveEntryInfo> _allPreviewEntries = [];
-    private List<string> _clipboardPaths = [];
-    private bool _clipboardIsCut;
-    private CancellationTokenSource? _thumbLoadCts;
-    private int _lastClickedIndex = -1;
+    public static string FormatBytes(long bytes) => FileOperationsEngine.FormatSize(bytes);
 
-    private string _currentPath;
-    private string _pathInput;
+    private readonly MainWindowViewModel _host;
+    private string _currentPath = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    private string _pathInput = string.Empty;
     private bool _isEditingPath;
     private string _searchQuery = string.Empty;
     private int _sortModeIndex;
+    private bool _sortAscending = true;
     private bool _isGridView;
     private bool _showHidden;
     private bool _isLoading;
     private string _statusSummary = string.Empty;
     private int _selectedCount;
     private int _selectedArchiveCount;
+    private string? _lastAnchorPath;
+    private string? _recentViewedPath;
+    private List<FileEntryItem> _allEntries = [];
+    private CancellationTokenSource? _thumbCts;
 
-    // Single Compress Modal
+    private readonly Stack<string> _backHistory = new();
+    private readonly Stack<(string Source, string Dest)> _undoRenameStack = new();
+
+    private List<string> _clipboardPaths = [];
+    private bool _clipboardIsCut;
+
+    // 1. Compress modal (Exact v2.0.11: ALL 10 formats + 7z Method/Dict + ZIP Enc + Smart Split presets)
     private bool _isCompressModalOpen;
     private string _compressArchiveName = "Archive";
-    private int _compressFormatIndex;
+    private string _compressFormat = "zip";
     private int _compressLevel = 5;
+    private string _compressZipEnc = "AES256";
+    private string _compress7zMethod = "LZMA2";
+    private int _compress7zDictMb = 0; // 0 = Auto
     private string _compressPassword = string.Empty;
-    private bool _compressRememberPassword;
+    private bool _compressShowPassword;
+    private bool _compressRememberPassword = true;
     private bool _compressSolid = true;
-    private string _compressSplitMb = "0";
+    private bool _compressEnableSplit;
+    private string _compressSplitValue = "100";
+    private string _compressSplitUnit = "MB"; // KB, MB, GB
     private bool _compressZipNumberedSplit = true;
 
-    // Batch Compress Modal (exact v2.0.11)
+    // 2. Batch Compress modal
     private bool _isBatchCompressModalOpen;
-    private int _batchCompressFormatIndex; // 0 = ZIP, 1 = 7Z
-    private bool _batchCompressSeparate;   // false = 合并打包, true = 分别打包
-    private string _batchCompressMergedName = string.Empty;
+    private int _batchCompressFormatIndex;
+    private bool _batchCompressSeparate;
+    private string _batchCompressMergedName = DateTime.Now.ToString("yyyyMMdd");
     private string _batchCompressPassword = string.Empty;
-    private bool _batchCompressRememberPassword;
+    private bool _batchCompressRememberPassword = true;
 
-    // Single Extract Modal
+    // 3. Single Extract modal
     private bool _isExtractModalOpen;
     private string _extractTargetArchive = string.Empty;
     private string _extractDestDir = string.Empty;
@@ -104,10 +157,10 @@ public sealed class FileManagerViewModel : ViewModelBase
     private bool _extractToSubfolder = true;
     private int _extractCodePageIndex;
 
-    // Smart Batch Extract Config + Live Progress + Interactive Recovery Modal (exact v2.0.11)
+    // 4. Smart Batch Extract modal + live CircularProgress + Interactive Recovery
     private bool _isBatchExtractConfigOpen;
     private int _batchExtractTargetCount;
-    private bool _batchExtractToTodayFolder;
+    private bool _batchExtractToTodayFolder = true;
     private string _batchExtractPassword = string.Empty;
     private bool _isBatchExtractRunning;
     private double _batchExtractProgress;
@@ -115,78 +168,70 @@ public sealed class FileManagerViewModel : ViewModelBase
     private string _batchExtractCounterText = string.Empty;
     private string _batchExtractEtaText = string.Empty;
     private CancellationTokenSource? _batchExtractCts;
+    private List<string> _pendingBatchArchives = [];
 
     private bool _isBatchRecoveryOpen;
     private string _batchRecoveryFileName = string.Empty;
     private string _batchRecoveryError = string.Empty;
     private string _batchRecoveryPassword = string.Empty;
     private bool _batchRecoveryApplyToAll = true;
-    private TaskCompletionSource<int>? _batchRecoveryTcs; // 0=retry, 1=skip&move, 2=abort
+    private TaskCompletionSource<(string Action, string Password, bool ApplyAll)>? _batchRecoveryTcs;
 
-    // Conflict Strategy Modal (exact v2.0.11 for Paste & Extract)
+    // 5. Conflict modal
     private bool _isConflictModalOpen;
     private string _conflictTitle = string.Empty;
     private string _conflictSummary = string.Empty;
     private bool _conflictHasSamePath;
-    private Action<ConflictStrategy>? _onConflictResolved;
+    private TaskCompletionSource<ConflictStrategy?>? _conflictTcs;
 
-    // Archive Entry Preview Modal
+    // 6. Searchable Archive Preview modal
     private bool _isPreviewModalOpen;
     private string _previewArchiveTitle = string.Empty;
     private string _previewStatus = string.Empty;
     private string _previewFilter = string.Empty;
+    private List<ArchiveEntryInfo> _allPreviewEntries = [];
 
-    // Hex / Text Viewer Modal (exact v2.0.11)
+    // 7. Built-in Image Viewer Dialog (with Prev/Next + Zoom + Exit highlight & scroll!)
+    private bool _isImageViewerOpen;
+    private List<string> _viewerImagePaths = [];
+    private int _viewerImageIndex;
+    private Bitmap? _viewerImageBitmap;
+    private string _viewerImageTitle = string.Empty;
+    private string _viewerImageMeta = string.Empty;
+    private double _viewerZoom = 1.0;
+
+    // 8. Large Text / Hex 16-进制 Viewer Dialog (with Exit highlight & scroll!)
     private bool _isHexModalOpen;
-    private string _hexFileTitle = string.Empty;
-    private bool _hexIsTextMode;
-    private string _hexContent = string.Empty;
     private string _hexFilePath = string.Empty;
+    private string _hexFileTitle = string.Empty;
+    private bool _hexIsTextMode = true;
+    private string _hexContent = string.Empty;
 
-    // Properties & SHA-256 Modal (exact v2.0.11)
+    // 9. Properties & SHA-256 Dialog
     private bool _isPropsModalOpen;
+    private string _propsFilePath = string.Empty;
     private string _propsTitle = string.Empty;
     private string _propsBody = string.Empty;
-    private string _propsSha256 = "计算中...";
+    private string _propsSha256 = string.Empty;
 
-    // Prompt Modal (New Folder / Rename)
+    // 10. Binary Correction Preview Dialog
+    private bool _isCorrectionModalOpen;
+
+    // 11. Recent Files Dialog
+    private bool _isRecentModalOpen;
+
+    // 12. Prompt Dialog (New Folder / Rename)
     private bool _isPromptModalOpen;
     private string _promptTitle = string.Empty;
     private string _promptValue = string.Empty;
     private Action<string>? _promptOnConfirm;
 
+    public event Action<FileEntryItem>? ScrollToItemRequested;
+
     public FileManagerViewModel(MainWindowViewModel host, string? initialPathArg)
     {
         _host = host;
-        var settings = AppSettingsStore.Current;
-        _isGridView = settings.IsGridView;
-        _showHidden = settings.ShowHidden;
-        _compressRememberPassword = settings.RememberCompressPassword;
-        _batchCompressRememberPassword = settings.RememberCompressPassword;
-        if (settings.RememberCompressPassword && !string.IsNullOrEmpty(settings.SavedCompressPasswordEnc))
-        {
-            string saved = AppSettingsStore.DecryptPassword(settings.SavedCompressPasswordEnc);
-            _compressPassword = saved;
-            _batchCompressPassword = saved;
-        }
-
-        string startDir = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (string.IsNullOrEmpty(startDir) || !Directory.Exists(startDir))
-            startDir = Directory.GetCurrentDirectory();
-
-        string? autoArchiveToOpen = null;
-        if (!string.IsNullOrWhiteSpace(initialPathArg))
-        {
-            if (Directory.Exists(initialPathArg)) startDir = initialPathArg;
-            else if (File.Exists(initialPathArg))
-            {
-                startDir = Path.GetDirectoryName(initialPathArg) ?? startDir;
-                autoArchiveToOpen = initialPathArg;
-            }
-        }
-
-        _currentPath = startDir;
-        _pathInput = startDir;
+        _showHidden = AppSettingsStore.Current.ShowHidden;
 
         QuickPlaces = new ObservableCollection<QuickPlaceItem>();
         Drives = new ObservableCollection<QuickPlaceItem>();
@@ -194,65 +239,126 @@ public sealed class FileManagerViewModel : ViewModelBase
         Breadcrumbs = new ObservableCollection<BreadcrumbItem>();
         VisibleEntries = new ObservableCollection<FileEntryItem>();
         PreviewEntries = new ObservableCollection<ArchiveEntryInfo>();
+        CorrectionItems = new ObservableCollection<BinaryCorrectionPlanItem>();
+        RecentFiles = new ObservableCollection<RecentFileRecord>();
 
-        NavigateToCommand = new RelayCommand(p => { if (p is string path) NavigateTo(path); });
+        NavigateToCommand = new RelayCommand(p => { if (p is string path) NavigateTo(path, pushHistory: true); });
+        NavigateBackCommand = new RelayCommand(NavigateBack);
         NavigateUpCommand = new RelayCommand(NavigateUp);
-        GoToPathInputCommand = new RelayCommand(() => { IsEditingPath = false; NavigateTo(PathInput); });
-        ToggleEditPathCommand = new RelayCommand(() => IsEditingPath = !IsEditingPath);
+        GoToPathInputCommand = new RelayCommand(() => { IsEditingPath = false; NavigateTo(PathInput, pushHistory: true); });
+        ToggleEditPathCommand = new RelayCommand(() => { IsEditingPath = !IsEditingPath; PathInput = CurrentPath; });
+        ClearSearchCommand = new RelayCommand(() => SearchQuery = string.Empty);
         RefreshCommand = new RelayCommand(() => LoadDirectoryAsync(CurrentPath));
-        ToggleViewModeCommand = new RelayCommand(() =>
-        {
-            IsGridView = !IsGridView;
-            AppSettingsStore.Update(s => s.IsGridView = IsGridView);
-        });
+        ToggleViewModeCommand = new RelayCommand(() => IsGridView = !IsGridView);
+        ToggleSortDirectionCommand = new RelayCommand(() => { SortAscending = !SortAscending; });
+        SelectSortModeCommand = new RelayCommand(p => { if (p is string s && int.TryParse(s, out int idx)) SortModeIndex = idx; });
+        ToggleShowHiddenCommand = new RelayCommand(() => ShowHidden = !ShowHidden);
+        ToggleSelectAllCommand = new RelayCommand(ToggleSelectAll);
+        InvertSelectionCommand = new RelayCommand(InvertSelection);
         SelectAllCommand = new RelayCommand(SelectAll);
         ClearSelectionCommand = new RelayCommand(ClearSelection);
-        AddFavoriteCommand = new RelayCommand(AddCurrentToFavorites);
+        ToggleFavoriteCommand = new RelayCommand(ToggleCurrentFavorite);
+        UndoLastCommand = new RelayCommand(UndoLastAction);
         OpenCurrentInExplorerCommand = new RelayCommand(() => FileOperationsEngine.RevealInExplorer(CurrentPath));
+        OpenRecentModalCommand = new RelayCommand(() => IsRecentModalOpen = true);
+        CloseRecentModalCommand = new RelayCommand(() => IsRecentModalOpen = false);
+        LocateRecentFileCommand = new RelayCommand(p =>
+        {
+            if (p is string filePath && File.Exists(filePath))
+            {
+                IsRecentModalOpen = false;
+                string? dir = Path.GetDirectoryName(filePath);
+                if (!string.IsNullOrEmpty(dir)) NavigateTo(dir, pushHistory: true);
+                MarkRecentlyViewedAndScroll(filePath);
+            }
+        });
 
         NewFolderCommand = new RelayCommand(OpenNewFolderPrompt);
         RenameSelectedCommand = new RelayCommand(OpenRenamePrompt);
-        CopySelectedCommand = new RelayCommand(() => CaptureClipboard(cut: false));
-        CutSelectedCommand = new RelayCommand(() => CaptureClipboard(cut: true));
-        PasteCommand = new RelayCommand(RequestPaste);
+        CopySelectedCommand = new RelayCommand(() => StageClipboard(isCut: false));
+        CutSelectedCommand = new RelayCommand(() => StageClipboard(isCut: true));
+        PasteCommand = new AsyncRelayCommand(PasteClipboardAsync);
         DeleteSelectedCommand = new AsyncRelayCommand(() => DeleteSelectedAsync(permanent: false));
         PermanentDeleteSelectedCommand = new AsyncRelayCommand(() => DeleteSelectedAsync(permanent: true));
 
+        // Compress modal commands
         OpenCompressModalCommand = new RelayCommand(OpenCompressModal);
-        ConfirmCompressCommand = new AsyncRelayCommand(ConfirmCompressAsync);
+        SelectCompressFormatCommand = new RelayCommand(p => { if (p is string f) CompressFormat = f; });
+        SelectCompressLevelCommand = new RelayCommand(p => { if (p is string s && int.TryParse(s, out int lv)) CompressLevel = lv; });
+        SelectCompressZipEncCommand = new RelayCommand(p => { if (p is string enc) CompressZipEnc = enc; });
+        SelectCompress7zMethodCommand = new RelayCommand(p => { if (p is string m) Compress7zMethod = m; });
+        SelectCompress7zDictCommand = new RelayCommand(p => { if (p is string s && int.TryParse(s, out int mb)) Compress7zDictMb = mb; });
+        ToggleCompressShowPwdCommand = new RelayCommand(() => CompressShowPassword = !CompressShowPassword);
+        ApplySplitPresetCommand = new RelayCommand(p =>
+        {
+            if (p is string preset)
+            {
+                var parts = preset.Split(':');
+                if (parts.Length == 2)
+                {
+                    CompressSplitValue = parts[0];
+                    CompressSplitUnit = parts[1];
+                }
+            }
+        });
+        SelectSplitUnitCommand = new RelayCommand(p => { if (p is string u) CompressSplitUnit = u; });
+        ConfirmCompressCommand = new AsyncRelayCommand(ExecuteCompressAsync);
         CloseCompressModalCommand = new RelayCommand(() => IsCompressModalOpen = false);
 
         OpenBatchCompressModalCommand = new RelayCommand(OpenBatchCompressModal);
-        ConfirmBatchCompressCommand = new AsyncRelayCommand(ConfirmBatchCompressAsync);
+        ConfirmBatchCompressCommand = new AsyncRelayCommand(ExecuteBatchCompressAsync);
         CloseBatchCompressModalCommand = new RelayCommand(() => IsBatchCompressModalOpen = false);
 
-        OpenExtractModalCommand = new RelayCommand(OpenExtractModalForSelection);
-        ConfirmExtractCommand = new AsyncRelayCommand(ConfirmExtractAsync);
+        OpenExtractModalCommand = new RelayCommand(OpenExtractModalForSelected);
+        PickExtractDestDirCommand = new AsyncRelayCommand(async () =>
+        {
+            string? picked = await _host.FilePicker.PickDirectoryAsync("选择解压目标目录", ExtractDestDir);
+            if (!string.IsNullOrEmpty(picked)) ExtractDestDir = picked;
+        });
+        ConfirmExtractCommand = new AsyncRelayCommand(ExecuteExtractAsync);
         CloseExtractModalCommand = new RelayCommand(() => IsExtractModalOpen = false);
 
-        OpenBatchExtractModalCommand = new RelayCommand(OpenBatchExtractModal);
-        StartBatchExtractCommand = new AsyncRelayCommand(RunSmartBatchExtractAsync);
+        OpenBatchExtractModalCommand = new RelayCommand(OpenBatchExtractConfig);
+        StartBatchExtractCommand = new AsyncRelayCommand(ExecuteSmartBatchExtractAsync);
         CloseBatchExtractModalCommand = new RelayCommand(() => IsBatchExtractConfigOpen = false);
         CancelBatchExtractCommand = new RelayCommand(() => _batchExtractCts?.Cancel());
-        BatchRecoveryRetryCommand = new RelayCommand(() => { IsBatchRecoveryOpen = false; _batchRecoveryTcs?.TrySetResult(0); });
-        BatchRecoverySkipCommand = new RelayCommand(() => { IsBatchRecoveryOpen = false; _batchRecoveryTcs?.TrySetResult(1); });
-        BatchRecoveryAbortCommand = new RelayCommand(() => { IsBatchRecoveryOpen = false; _batchRecoveryTcs?.TrySetResult(2); });
+
+        BatchRecoveryRetryCommand = new RelayCommand(() => ResolveBatchRecovery("retry"));
+        BatchRecoverySkipCommand = new RelayCommand(() => ResolveBatchRecovery("skip"));
+        BatchRecoveryAbortCommand = new RelayCommand(() => ResolveBatchRecovery("abort"));
 
         ResolveConflictOverwriteCommand = new RelayCommand(() => ResolveConflict(ConflictStrategy.Overwrite));
         ResolveConflictRenameCommand = new RelayCommand(() => ResolveConflict(ConflictStrategy.Rename));
         ResolveConflictSkipCommand = new RelayCommand(() => ResolveConflict(ConflictStrategy.Skip));
-        CancelConflictCommand = new RelayCommand(() => { IsConflictModalOpen = false; _onConflictResolved = null; });
+        CancelConflictCommand = new RelayCommand(() => ResolveConflict(null));
 
         PreviewSelectedArchiveCommand = new AsyncRelayCommand(PreviewSelectedArchiveAsync);
         ClosePreviewModalCommand = new RelayCommand(() => IsPreviewModalOpen = false);
-        DetectMagicSelectedCommand = new AsyncRelayCommand(DetectMagicSelectedAsync);
 
+        ScanBinaryCorrectionsCommand = new AsyncRelayCommand(ScanBinaryCorrectionsAsync);
+        ExecuteBinaryCorrectionsCommand = new AsyncRelayCommand(ExecuteBinaryCorrectionsAsync);
+        CloseCorrectionModalCommand = new RelayCommand(() => IsCorrectionModalOpen = false);
+
+        // Built-in Image Viewer commands
+        ImageViewerPrevCommand = new RelayCommand(() => StepImageViewer(-1));
+        ImageViewerNextCommand = new RelayCommand(() => StepImageViewer(1));
+        ImageViewerZoomInCommand = new RelayCommand(() => ViewerZoom = Math.Min(4.0, ViewerZoom + 0.25));
+        ImageViewerZoomOutCommand = new RelayCommand(() => ViewerZoom = Math.Max(0.25, ViewerZoom - 0.25));
+        ImageViewerResetZoomCommand = new RelayCommand(() => ViewerZoom = 1.0);
+        ImageViewerOpenExternalCommand = new RelayCommand(() =>
+        {
+            if (_viewerImageIndex >= 0 && _viewerImageIndex < _viewerImagePaths.Count)
+                OpenExternal(_viewerImagePaths[_viewerImageIndex]);
+        });
+        CloseImageViewerCommand = new RelayCommand(CloseImageViewer);
+
+        DetectMagicSelectedCommand = new AsyncRelayCommand(DetectMagicSelectedAsync);
         OpenHexViewerCommand = new RelayCommand(OpenHexViewerForSelected);
         ToggleHexModeCommand = new RelayCommand(() => { HexIsTextMode = !HexIsTextMode; LoadHexOrTextContent(); });
-        CloseHexModalCommand = new RelayCommand(() => IsHexModalOpen = false);
+        CloseHexModalCommand = new RelayCommand(CloseHexViewer);
 
         OpenPropertiesCommand = new AsyncRelayCommand(OpenPropertiesForSelectedAsync);
-        ClosePropsModalCommand = new RelayCommand(() => IsPropsModalOpen = false);
+        ClosePropsModalCommand = new RelayCommand(ClosePropertiesModal);
 
         RevealSelectedInExplorerCommand = new RelayCommand(() =>
         {
@@ -262,7 +368,7 @@ public sealed class FileManagerViewModel : ViewModelBase
         OpenWithSystemDefaultCommand = new RelayCommand(() =>
         {
             var sel = GetSelectedItems();
-            if (sel.Count > 0) NativeCoreBridge.ShellExecuteOpen(sel[0].FullPath, CurrentPath);
+            if (sel.Count > 0) OpenExternal(sel[0].FullPath);
         });
         SendSelectedToToolCommand = new RelayCommand(p =>
         {
@@ -273,7 +379,6 @@ public sealed class FileManagerViewModel : ViewModelBase
                 else _host.SendFilesToTool(toolId, sel.Select(x => x.FullPath).ToList());
             }
         });
-
         ConfirmPromptCommand = new RelayCommand(() =>
         {
             var cb = _promptOnConfirm;
@@ -286,12 +391,26 @@ public sealed class FileManagerViewModel : ViewModelBase
         UseCommonPasswordForExtractCommand = new RelayCommand(p => { if (p is string pwd) ExtractPassword = pwd; });
         UseCommonPasswordForBatchExtractCommand = new RelayCommand(p => { if (p is string pwd) BatchExtractPassword = pwd; });
 
-        RebuildBreadcrumbs(_currentPath);
-        LoadPlacesAsync();
-        LoadDirectoryAsync(_currentPath);
+        InitializeSidebar();
 
-        if (autoArchiveToOpen != null)
-            Dispatcher.UIThread.Post(() => OpenExtractModal(autoArchiveToOpen));
+        string startDir = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string? autoExtractArchive = null;
+        if (!string.IsNullOrWhiteSpace(initialPathArg))
+        {
+            if (Directory.Exists(initialPathArg)) startDir = initialPathArg;
+            else if (File.Exists(initialPathArg))
+            {
+                startDir = Path.GetDirectoryName(initialPathArg) ?? startDir;
+                if (FileDetector.InspectFile(initialPathArg).IsArchive) autoExtractArchive = initialPathArg;
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(AppSettingsStore.Current.LastVisitedDirectory) && Directory.Exists(AppSettingsStore.Current.LastVisitedDirectory))
+        {
+            startDir = AppSettingsStore.Current.LastVisitedDirectory;
+        }
+
+        NavigateTo(startDir, pushHistory: false);
+        if (autoExtractArchive != null) OpenExtractModal(autoExtractArchive);
     }
 
     public ObservableCollection<QuickPlaceItem> QuickPlaces { get; }
@@ -300,23 +419,35 @@ public sealed class FileManagerViewModel : ViewModelBase
     public ObservableCollection<BreadcrumbItem> Breadcrumbs { get; }
     public ObservableCollection<FileEntryItem> VisibleEntries { get; }
     public ObservableCollection<ArchiveEntryInfo> PreviewEntries { get; }
+    public ObservableCollection<BinaryCorrectionPlanItem> CorrectionItems { get; }
+    public ObservableCollection<RecentFileRecord> RecentFiles { get; }
     public ObservableCollection<string> CommonPasswords => _host.CommonPasswords;
 
-    public static string[] CompressFormats { get; } = ["7z", "zip", "tar", "gz", "xz", "wim"];
     public static string[] BatchCompressFormats { get; } = ["ZIP 归档 (.zip)", "7Z 归档 (.7z)"];
     public static string[] SortModes { get; } = ["按名称", "按大小", "按修改时间", "按类型"];
     public static string[] CodePageOptions { get; } = ["自动检测 (UTF-8 / 系统)", "简体中文 GBK (CP936)", "日语 Shift-JIS (CP932)", "韩语 EUC-KR (CP949)", "繁体中文 Big5 (CP950)"];
 
     public ICommand NavigateToCommand { get; }
+    public ICommand NavigateBackCommand { get; }
     public ICommand NavigateUpCommand { get; }
     public ICommand GoToPathInputCommand { get; }
     public ICommand ToggleEditPathCommand { get; }
+    public ICommand ClearSearchCommand { get; }
     public ICommand RefreshCommand { get; }
     public ICommand ToggleViewModeCommand { get; }
+    public ICommand ToggleSortDirectionCommand { get; }
+    public ICommand SelectSortModeCommand { get; }
+    public ICommand ToggleShowHiddenCommand { get; }
+    public ICommand ToggleSelectAllCommand { get; }
+    public ICommand InvertSelectionCommand { get; }
     public ICommand SelectAllCommand { get; }
     public ICommand ClearSelectionCommand { get; }
-    public ICommand AddFavoriteCommand { get; }
+    public ICommand ToggleFavoriteCommand { get; }
+    public ICommand UndoLastCommand { get; }
     public ICommand OpenCurrentInExplorerCommand { get; }
+    public ICommand OpenRecentModalCommand { get; }
+    public ICommand CloseRecentModalCommand { get; }
+    public ICommand LocateRecentFileCommand { get; }
     public ICommand NewFolderCommand { get; }
     public ICommand RenameSelectedCommand { get; }
     public ICommand CopySelectedCommand { get; }
@@ -325,12 +456,21 @@ public sealed class FileManagerViewModel : ViewModelBase
     public ICommand DeleteSelectedCommand { get; }
     public ICommand PermanentDeleteSelectedCommand { get; }
     public ICommand OpenCompressModalCommand { get; }
+    public ICommand SelectCompressFormatCommand { get; }
+    public ICommand SelectCompressLevelCommand { get; }
+    public ICommand SelectCompressZipEncCommand { get; }
+    public ICommand SelectCompress7zMethodCommand { get; }
+    public ICommand SelectCompress7zDictCommand { get; }
+    public ICommand ToggleCompressShowPwdCommand { get; }
+    public ICommand ApplySplitPresetCommand { get; }
+    public ICommand SelectSplitUnitCommand { get; }
     public ICommand ConfirmCompressCommand { get; }
     public ICommand CloseCompressModalCommand { get; }
     public ICommand OpenBatchCompressModalCommand { get; }
     public ICommand ConfirmBatchCompressCommand { get; }
     public ICommand CloseBatchCompressModalCommand { get; }
     public ICommand OpenExtractModalCommand { get; }
+    public ICommand PickExtractDestDirCommand { get; }
     public ICommand ConfirmExtractCommand { get; }
     public ICommand CloseExtractModalCommand { get; }
     public ICommand OpenBatchExtractModalCommand { get; }
@@ -346,6 +486,16 @@ public sealed class FileManagerViewModel : ViewModelBase
     public ICommand CancelConflictCommand { get; }
     public ICommand PreviewSelectedArchiveCommand { get; }
     public ICommand ClosePreviewModalCommand { get; }
+    public ICommand ScanBinaryCorrectionsCommand { get; }
+    public ICommand ExecuteBinaryCorrectionsCommand { get; }
+    public ICommand CloseCorrectionModalCommand { get; }
+    public ICommand ImageViewerPrevCommand { get; }
+    public ICommand ImageViewerNextCommand { get; }
+    public ICommand ImageViewerZoomInCommand { get; }
+    public ICommand ImageViewerZoomOutCommand { get; }
+    public ICommand ImageViewerResetZoomCommand { get; }
+    public ICommand ImageViewerOpenExternalCommand { get; }
+    public ICommand CloseImageViewerCommand { get; }
     public ICommand DetectMagicSelectedCommand { get; }
     public ICommand OpenHexViewerCommand { get; }
     public ICommand ToggleHexModeCommand { get; }
@@ -360,21 +510,54 @@ public sealed class FileManagerViewModel : ViewModelBase
     public ICommand UseCommonPasswordForExtractCommand { get; }
     public ICommand UseCommonPasswordForBatchExtractCommand { get; }
 
-    public string CurrentPath { get => _currentPath; private set => SetProperty(ref _currentPath, value); }
+    public string CurrentPath { get => _currentPath; private set { if (SetProperty(ref _currentPath, value)) RaisePropertyChanged(nameof(IsCurrentFavorite)); } }
     public string PathInput { get => _pathInput; set => SetProperty(ref _pathInput, value); }
     public bool IsEditingPath { get => _isEditingPath; set => SetProperty(ref _isEditingPath, value); }
+    public bool IsCurrentFavorite => AppSettingsStore.Current.Favorites.Any(f => f.Equals(_currentPath, StringComparison.OrdinalIgnoreCase));
+    public bool CanNavigateBack => _backHistory.Count > 0;
+    public bool CanUndo => _undoRenameStack.Count > 0;
 
     public string SearchQuery
     {
         get => _searchQuery;
-        set { if (SetProperty(ref _searchQuery, value)) ApplyFilterAndSort(); }
+        set
+        {
+            if (SetProperty(ref _searchQuery, value))
+            {
+                RaisePropertyChanged(nameof(HasSearchQuery));
+                ApplyFilterAndSort();
+            }
+        }
     }
+    public bool HasSearchQuery => !string.IsNullOrEmpty(_searchQuery);
 
     public int SortModeIndex
     {
         get => _sortModeIndex;
-        set { if (SetProperty(ref _sortModeIndex, value)) ApplyFilterAndSort(); }
+        set
+        {
+            if (SetProperty(ref _sortModeIndex, value))
+            {
+                RaisePropertyChanged(nameof(SortButtonLabel));
+                ApplyFilterAndSort();
+            }
+        }
     }
+
+    public bool SortAscending
+    {
+        get => _sortAscending;
+        set
+        {
+            if (SetProperty(ref _sortAscending, value))
+            {
+                RaisePropertyChanged(nameof(SortButtonLabel));
+                ApplyFilterAndSort();
+            }
+        }
+    }
+
+    public string SortButtonLabel => $"{SortModes[Math.Clamp(_sortModeIndex, 0, SortModes.Length - 1)]} {(_sortAscending ? "↑" : "↓")}";
 
     public bool IsGridView
     {
@@ -389,7 +572,7 @@ public sealed class FileManagerViewModel : ViewModelBase
         }
     }
     public bool IsListView => !_isGridView;
-    public string ViewToggleLabel => _isGridView ? "列表视图" : "网格视图";
+    public string ViewToggleLabel => _isGridView ? "列表" : "网格";
 
     public bool ShowHidden
     {
@@ -409,9 +592,30 @@ public sealed class FileManagerViewModel : ViewModelBase
     public int SelectedCount
     {
         get => _selectedCount;
-        private set { if (SetProperty(ref _selectedCount, value)) RaisePropertyChanged(nameof(HasSelection)); }
+        private set
+        {
+            if (SetProperty(ref _selectedCount, value))
+            {
+                RaisePropertyChanged(nameof(HasSelection));
+                RaisePropertyChanged(nameof(IsAllSelected));
+                RaisePropertyChanged(nameof(SelectionHeaderText));
+            }
+        }
     }
     public bool HasSelection => _selectedCount > 0;
+    public bool? IsAllSelected
+    {
+        get
+        {
+            if (VisibleEntries.Count == 0 || _selectedCount == 0) return false;
+            if (_selectedCount >= VisibleEntries.Count) return true;
+            return null;
+        }
+    }
+    public string SelectionHeaderText => _selectedCount > 0
+        ? $"已选 {_selectedCount} / 共 {VisibleEntries.Count} 项"
+        : $"全选（共 {VisibleEntries.Count} 项）";
+
     public int SelectedArchiveCount
     {
         get => _selectedArchiveCount;
@@ -419,26 +623,153 @@ public sealed class FileManagerViewModel : ViewModelBase
     }
     public bool HasSelectedArchives => _selectedArchiveCount > 0;
     public bool HasClipboard => _clipboardPaths.Count > 0;
+    public string PasteButtonText => $"粘贴 ({_clipboardPaths.Count})";
 
-    // Compress modal bindings
+    // Compress modal bindings (ALL 10 formats!)
     public bool IsCompressModalOpen { get => _isCompressModalOpen; set => SetProperty(ref _isCompressModalOpen, value); }
-    public string CompressArchiveName { get => _compressArchiveName; set => SetProperty(ref _compressArchiveName, value); }
-    public int CompressFormatIndex { get => _compressFormatIndex; set => SetProperty(ref _compressFormatIndex, value); }
-    public int CompressLevel { get => _compressLevel; set => SetProperty(ref _compressLevel, value); }
+    public string CompressArchiveName
+    {
+        get => _compressArchiveName;
+        set { if (SetProperty(ref _compressArchiveName, value)) RaisePropertyChanged(nameof(CompressOutputPreview)); }
+    }
+    public string CompressFormat
+    {
+        get => _compressFormat;
+        set
+        {
+            if (SetProperty(ref _compressFormat, value))
+            {
+                RaisePropertyChanged(nameof(IsFmtZip)); RaisePropertyChanged(nameof(IsFmt7z));
+                RaisePropertyChanged(nameof(IsFmtTar)); RaisePropertyChanged(nameof(IsFmtTarGz));
+                RaisePropertyChanged(nameof(IsFmtTarBz2)); RaisePropertyChanged(nameof(IsFmtTarXz));
+                RaisePropertyChanged(nameof(IsFmtGz)); RaisePropertyChanged(nameof(IsFmtBz2));
+                RaisePropertyChanged(nameof(IsFmtXz)); RaisePropertyChanged(nameof(IsFmtWim));
+                RaisePropertyChanged(nameof(CompressSupportsEncryption));
+                RaisePropertyChanged(nameof(CompressSupportsLevel));
+                RaisePropertyChanged(nameof(CompressAutoUpgradesToTar));
+                RaisePropertyChanged(nameof(CompressOutputPreview));
+                if ((ArchiveEngine.StreamOnlyFormats.Contains(value) || ArchiveEngine.CompoundTarFormats.Contains(value)) && CompressLevel <= 0)
+                    CompressLevel = 5;
+            }
+        }
+    }
+    public bool IsFmtZip => _compressFormat == "zip";
+    public bool IsFmt7z => _compressFormat == "7z";
+    public bool IsFmtTar => _compressFormat == "tar";
+    public bool IsFmtTarGz => _compressFormat == "tar.gz";
+    public bool IsFmtTarBz2 => _compressFormat == "tar.bz2";
+    public bool IsFmtTarXz => _compressFormat == "tar.xz";
+    public bool IsFmtGz => _compressFormat == "gz";
+    public bool IsFmtBz2 => _compressFormat == "bz2";
+    public bool IsFmtXz => _compressFormat == "xz";
+    public bool IsFmtWim => _compressFormat == "wim";
+    public bool CompressSupportsEncryption => _compressFormat is "zip" or "7z";
+    public bool CompressSupportsLevel => _compressFormat is not ("tar" or "wim");
+    public bool CompressAutoUpgradesToTar
+    {
+        get
+        {
+            var sel = GetSelectedItems().Select(x => x.FullPath).ToList();
+            return ArchiveEngine.StreamOnlyFormats.Contains(_compressFormat) && ArchiveEngine.IsCompoundTarNeeded(_compressFormat, sel);
+        }
+    }
+    public string CompressOutputPreview
+    {
+        get
+        {
+            var sel = GetSelectedItems().Select(x => x.FullPath).ToList();
+            string path = ArchiveEngine.ResolveCompressOutputPath(CurrentPath, CompressArchiveName, _compressFormat, sel);
+            return $"输出文件名：{Path.GetFileName(path)}";
+        }
+    }
+    public int CompressLevel
+    {
+        get => _compressLevel;
+        set
+        {
+            if (SetProperty(ref _compressLevel, value))
+            {
+                RaisePropertyChanged(nameof(IsLv0)); RaisePropertyChanged(nameof(IsLv1));
+                RaisePropertyChanged(nameof(IsLv3)); RaisePropertyChanged(nameof(IsLv5));
+                RaisePropertyChanged(nameof(IsLv7)); RaisePropertyChanged(nameof(IsLv9));
+            }
+        }
+    }
+    public bool IsLv0 => _compressLevel == 0;
+    public bool IsLv1 => _compressLevel == 1;
+    public bool IsLv3 => _compressLevel == 3;
+    public bool IsLv5 => _compressLevel == 5;
+    public bool IsLv7 => _compressLevel == 7;
+    public bool IsLv9 => _compressLevel == 9;
+
+    public string CompressZipEnc
+    {
+        get => _compressZipEnc;
+        set { if (SetProperty(ref _compressZipEnc, value)) { RaisePropertyChanged(nameof(IsZipAes)); RaisePropertyChanged(nameof(IsZipCrypto)); } }
+    }
+    public bool IsZipAes => _compressZipEnc == "AES256";
+    public bool IsZipCrypto => _compressZipEnc == "ZipCrypto";
+
+    public string Compress7zMethod
+    {
+        get => _compress7zMethod;
+        set
+        {
+            if (SetProperty(ref _compress7zMethod, value))
+            {
+                RaisePropertyChanged(nameof(IsM7zLzma2)); RaisePropertyChanged(nameof(IsM7zLzma));
+                RaisePropertyChanged(nameof(IsM7zPpmd)); RaisePropertyChanged(nameof(IsM7zBzip2));
+            }
+        }
+    }
+    public bool IsM7zLzma2 => _compress7zMethod == "LZMA2";
+    public bool IsM7zLzma => _compress7zMethod == "LZMA";
+    public bool IsM7zPpmd => _compress7zMethod == "PPMd";
+    public bool IsM7zBzip2 => _compress7zMethod == "BZip2";
+
+    public int Compress7zDictMb
+    {
+        get => _compress7zDictMb;
+        set
+        {
+            if (SetProperty(ref _compress7zDictMb, value))
+            {
+                RaisePropertyChanged(nameof(Compress7zDictLabel));
+                RaisePropertyChanged(nameof(IsDict0)); RaisePropertyChanged(nameof(IsDict4));
+                RaisePropertyChanged(nameof(IsDict16)); RaisePropertyChanged(nameof(IsDict32));
+                RaisePropertyChanged(nameof(IsDict64)); RaisePropertyChanged(nameof(IsDict128));
+            }
+        }
+    }
+    public string Compress7zDictLabel => _compress7zDictMb == 0 ? "自动" : $"{_compress7zDictMb} MB";
+    public bool IsDict0 => _compress7zDictMb == 0;
+    public bool IsDict4 => _compress7zDictMb == 4;
+    public bool IsDict16 => _compress7zDictMb == 16;
+    public bool IsDict32 => _compress7zDictMb == 32;
+    public bool IsDict64 => _compress7zDictMb == 64;
+    public bool IsDict128 => _compress7zDictMb == 128;
+
     public string CompressPassword { get => _compressPassword; set => SetProperty(ref _compressPassword, value); }
+    public bool CompressShowPassword { get => _compressShowPassword; set { if (SetProperty(ref _compressShowPassword, value)) RaisePropertyChanged(nameof(CompressPasswordChar)); } }
+    public char CompressPasswordChar => _compressShowPassword ? '\0' : '•';
     public bool CompressRememberPassword { get => _compressRememberPassword; set => SetProperty(ref _compressRememberPassword, value); }
     public bool CompressSolid { get => _compressSolid; set => SetProperty(ref _compressSolid, value); }
-    public string CompressSplitMb { get => _compressSplitMb; set => SetProperty(ref _compressSplitMb, value); }
+    public bool CompressEnableSplit { get => _compressEnableSplit; set => SetProperty(ref _compressEnableSplit, value); }
+    public string CompressSplitValue { get => _compressSplitValue; set => SetProperty(ref _compressSplitValue, value); }
+    public string CompressSplitUnit
+    {
+        get => _compressSplitUnit;
+        set { if (SetProperty(ref _compressSplitUnit, value)) { RaisePropertyChanged(nameof(IsSplitKb)); RaisePropertyChanged(nameof(IsSplitMb)); RaisePropertyChanged(nameof(IsSplitGb)); } }
+    }
+    public bool IsSplitKb => _compressSplitUnit == "KB";
+    public bool IsSplitMb => _compressSplitUnit == "MB";
+    public bool IsSplitGb => _compressSplitUnit == "GB";
     public bool CompressZipNumberedSplit { get => _compressZipNumberedSplit; set => SetProperty(ref _compressZipNumberedSplit, value); }
 
     // Batch Compress bindings
     public bool IsBatchCompressModalOpen { get => _isBatchCompressModalOpen; set => SetProperty(ref _isBatchCompressModalOpen, value); }
     public int BatchCompressFormatIndex { get => _batchCompressFormatIndex; set => SetProperty(ref _batchCompressFormatIndex, value); }
-    public bool BatchCompressSeparate
-    {
-        get => _batchCompressSeparate;
-        set { if (SetProperty(ref _batchCompressSeparate, value)) RaisePropertyChanged(nameof(BatchCompressMerged)); }
-    }
+    public bool BatchCompressSeparate { get => _batchCompressSeparate; set { if (SetProperty(ref _batchCompressSeparate, value)) RaisePropertyChanged(nameof(BatchCompressMerged)); } }
     public bool BatchCompressMerged => !_batchCompressSeparate;
     public string BatchCompressMergedName { get => _batchCompressMergedName; set => SetProperty(ref _batchCompressMergedName, value); }
     public string BatchCompressPassword { get => _batchCompressPassword; set => SetProperty(ref _batchCompressPassword, value); }
@@ -462,47 +793,60 @@ public sealed class FileManagerViewModel : ViewModelBase
     public string BatchExtractCurrentFile { get => _batchExtractCurrentFile; set => SetProperty(ref _batchExtractCurrentFile, value); }
     public string BatchExtractCounterText { get => _batchExtractCounterText; set => SetProperty(ref _batchExtractCounterText, value); }
     public string BatchExtractEtaText { get => _batchExtractEtaText; set => SetProperty(ref _batchExtractEtaText, value); }
-
     public bool IsBatchRecoveryOpen { get => _isBatchRecoveryOpen; set => SetProperty(ref _isBatchRecoveryOpen, value); }
     public string BatchRecoveryFileName { get => _batchRecoveryFileName; set => SetProperty(ref _batchRecoveryFileName, value); }
     public string BatchRecoveryError { get => _batchRecoveryError; set => SetProperty(ref _batchRecoveryError, value); }
     public string BatchRecoveryPassword { get => _batchRecoveryPassword; set => SetProperty(ref _batchRecoveryPassword, value); }
     public bool BatchRecoveryApplyToAll { get => _batchRecoveryApplyToAll; set => SetProperty(ref _batchRecoveryApplyToAll, value); }
 
-    // Conflict modal bindings
+    // Conflict bindings
     public bool IsConflictModalOpen { get => _isConflictModalOpen; set => SetProperty(ref _isConflictModalOpen, value); }
     public string ConflictTitle { get => _conflictTitle; set => SetProperty(ref _conflictTitle, value); }
     public string ConflictSummary { get => _conflictSummary; set => SetProperty(ref _conflictSummary, value); }
     public bool ConflictHasSamePath { get => _conflictHasSamePath; set => SetProperty(ref _conflictHasSamePath, value); }
 
-    // Preview modal bindings
+    // Preview bindings
     public bool IsPreviewModalOpen { get => _isPreviewModalOpen; set => SetProperty(ref _isPreviewModalOpen, value); }
     public string PreviewArchiveTitle { get => _previewArchiveTitle; set => SetProperty(ref _previewArchiveTitle, value); }
     public string PreviewStatus { get => _previewStatus; set => SetProperty(ref _previewStatus, value); }
-    public string PreviewFilter
-    {
-        get => _previewFilter;
-        set { if (SetProperty(ref _previewFilter, value)) FilterPreviewEntries(); }
-    }
+    public string PreviewFilter { get => _previewFilter; set { if (SetProperty(ref _previewFilter, value)) FilterPreviewEntries(); } }
 
-    // Hex / Text viewer bindings
+    // Built-in Image Viewer bindings
+    public bool IsImageViewerOpen { get => _isImageViewerOpen; set => SetProperty(ref _isImageViewerOpen, value); }
+    public Bitmap? ViewerImageBitmap { get => _viewerImageBitmap; private set => SetProperty(ref _viewerImageBitmap, value); }
+    public string ViewerImageTitle { get => _viewerImageTitle; private set => SetProperty(ref _viewerImageTitle, value); }
+    public string ViewerImageMeta { get => _viewerImageMeta; private set => SetProperty(ref _viewerImageMeta, value); }
+    public double ViewerZoom
+    {
+        get => _viewerZoom;
+        set
+        {
+            if (SetProperty(ref _viewerZoom, value))
+            {
+                RaisePropertyChanged(nameof(ViewerZoomText));
+                RaisePropertyChanged(nameof(ViewerScaledWidth));
+            }
+        }
+    }
+    public string ViewerZoomText => $"{(int)Math.Round(_viewerZoom * 100)}%";
+    public double ViewerScaledWidth => 740.0 * _viewerZoom;
+
+    // Text/Hex Viewer bindings
     public bool IsHexModalOpen { get => _isHexModalOpen; set => SetProperty(ref _isHexModalOpen, value); }
     public string HexFileTitle { get => _hexFileTitle; set => SetProperty(ref _hexFileTitle, value); }
-    public bool HexIsTextMode
-    {
-        get => _hexIsTextMode;
-        set { if (SetProperty(ref _hexIsTextMode, value)) RaisePropertyChanged(nameof(HexModeButtonText)); }
-    }
+    public bool HexIsTextMode { get => _hexIsTextMode; set { if (SetProperty(ref _hexIsTextMode, value)) RaisePropertyChanged(nameof(HexModeButtonText)); } }
     public string HexModeButtonText => _hexIsTextMode ? "切换 Hex 十六进制" : "切换 UTF-8 文本";
     public string HexContent { get => _hexContent; set => SetProperty(ref _hexContent, value); }
 
-    // Properties modal bindings
+    // Properties bindings
     public bool IsPropsModalOpen { get => _isPropsModalOpen; set => SetProperty(ref _isPropsModalOpen, value); }
     public string PropsTitle { get => _propsTitle; set => SetProperty(ref _propsTitle, value); }
     public string PropsBody { get => _propsBody; set => SetProperty(ref _propsBody, value); }
     public string PropsSha256 { get => _propsSha256; set => SetProperty(ref _propsSha256, value); }
 
-    // Generic input prompt bindings
+    // Binary Correction & Recent Files & Prompt bindings
+    public bool IsCorrectionModalOpen { get => _isCorrectionModalOpen; set => SetProperty(ref _isCorrectionModalOpen, value); }
+    public bool IsRecentModalOpen { get => _isRecentModalOpen; set => SetProperty(ref _isRecentModalOpen, value); }
     public bool IsPromptModalOpen { get => _isPromptModalOpen; set => SetProperty(ref _isPromptModalOpen, value); }
     public string PromptTitle { get => _promptTitle; set => SetProperty(ref _promptTitle, value); }
     public string PromptValue { get => _promptValue; set => SetProperty(ref _promptValue, value); }
@@ -511,40 +855,47 @@ public sealed class FileManagerViewModel : ViewModelBase
 
     public void UpdateSelectionCounts()
     {
-        int total = 0, arch = 0;
+        int total = 0, archives = 0;
         foreach (var item in VisibleEntries)
         {
             if (item.IsSelected)
             {
                 total++;
-                if (!item.IsDirectory && item.IsArchiveCandidate && !SplitArchiveHelper.IsContinuationVolume(item.FullPath))
-                    arch++;
+                if (!item.IsDirectory && item.IsArchiveCandidate) archives++;
             }
         }
         SelectedCount = total;
-        SelectedArchiveCount = arch;
+        SelectedArchiveCount = archives;
+    }
+
+    public void ToggleItemCheckbox(FileEntryItem item)
+    {
+        _lastAnchorPath = item.FullPath;
+        UpdateSelectionCounts();
     }
 
     public void HandleItemClick(FileEntryItem item, bool ctrl, bool shift)
     {
-        int idx = VisibleEntries.IndexOf(item);
-        if (shift && _lastClickedIndex >= 0 && idx >= 0)
+        if (shift && _lastAnchorPath != null)
         {
-            int lo = Math.Min(_lastClickedIndex, idx);
-            int hi = Math.Max(_lastClickedIndex, idx);
-            if (!ctrl) foreach (var e in VisibleEntries) e.IsSelected = false;
-            for (int i = lo; i <= hi; i++) VisibleEntries[i].IsSelected = true;
+            int idxA = VisibleEntries.ToList().FindIndex(x => x.FullPath.Equals(_lastAnchorPath, StringComparison.OrdinalIgnoreCase));
+            int idxB = VisibleEntries.IndexOf(item);
+            if (idxA >= 0 && idxB >= 0)
+            {
+                int lo = Math.Min(idxA, idxB), hi = Math.Max(idxA, idxB);
+                if (!ctrl) foreach (var e in VisibleEntries) e.IsSelected = false;
+                for (int i = lo; i <= hi; i++) VisibleEntries[i].IsSelected = true;
+                UpdateSelectionCounts();
+                return;
+            }
         }
-        else if (ctrl)
-        {
-            item.IsSelected = !item.IsSelected;
-            _lastClickedIndex = idx;
-        }
+
+        if (ctrl) item.IsSelected = !item.IsSelected;
         else
         {
             foreach (var e in VisibleEntries) e.IsSelected = ReferenceEquals(e, item);
-            _lastClickedIndex = idx;
         }
+        _lastAnchorPath = item.FullPath;
         UpdateSelectionCounts();
     }
 
@@ -553,32 +904,34 @@ public sealed class FileManagerViewModel : ViewModelBase
         if (!item.IsSelected)
         {
             foreach (var e in VisibleEntries) e.IsSelected = ReferenceEquals(e, item);
+            _lastAnchorPath = item.FullPath;
             UpdateSelectionCounts();
         }
     }
 
     public void ApplyMarqueeSelection(HashSet<FileEntryItem> hitItems, bool additiveCtrl)
     {
-        foreach (var item in VisibleEntries)
+        foreach (var entry in VisibleEntries)
         {
-            if (additiveCtrl)
-            {
-                if (hitItems.Contains(item)) item.IsSelected = true;
-            }
-            else
-            {
-                item.IsSelected = hitItems.Contains(item);
-            }
+            bool hit = hitItems.Contains(entry);
+            entry.IsSelected = additiveCtrl ? (entry.IsSelected || hit) : hit;
         }
         UpdateSelectionCounts();
     }
 
     public void OpenItem(FileEntryItem item)
     {
-        if (item.IsDirectory) { NavigateTo(item.FullPath); return; }
-        if (item.IsApk) { _host.AnalyzeApkInAppManager(item.FullPath); return; }
-        if (item.IsArchiveCandidate) { OpenExtractModal(item.FullPath); return; }
-        NativeCoreBridge.ShellExecuteOpen(item.FullPath, CurrentPath);
+        if (item.IsDirectory) { NavigateTo(item.FullPath, pushHistory: true); return; }
+        if (item.IsApk) { RecordRecent(item.FullPath); _host.AnalyzeApkInAppManager(item.FullPath); return; }
+        if (item.IsArchiveCandidate) { RecordRecent(item.FullPath); OpenExtractModal(item.FullPath); return; }
+        if (item.IsImage) { OpenImageViewer(item.FullPath); return; }
+        if (item.Extension is "txt" or "md" or "json" or "xml" or "ini" or "log" or "yml" or "yaml" or "cs" or "kt" or "cpp" or "h" or "py" or "js" or "ts" or "csv")
+        {
+            OpenHexViewerForPath(item.FullPath, textMode: true);
+            return;
+        }
+        MarkRecentlyViewedAndScroll(item.FullPath);
+        OpenExternal(item.FullPath);
     }
 
     public void OpenSingleSelected()
@@ -587,164 +940,298 @@ public sealed class FileManagerViewModel : ViewModelBase
         if (sel.Count == 1) OpenItem(sel[0]);
     }
 
+    private void RecordRecent(string path)
+    {
+        var existing = RecentFiles.FirstOrDefault(r => r.FullPath.Equals(path, StringComparison.OrdinalIgnoreCase));
+        if (existing != null) RecentFiles.Remove(existing);
+        RecentFiles.Insert(0, new RecentFileRecord { FullPath = path, ViewedTime = DateTime.Now.ToString("HH:mm:ss") });
+        while (RecentFiles.Count > 30) RecentFiles.RemoveAt(RecentFiles.Count - 1);
+    }
+
+    public void MarkRecentlyViewedAndScroll(string filePath)
+    {
+        _recentViewedPath = filePath;
+        RecordRecent(filePath);
+        FileEntryItem? target = null;
+        foreach (var entry in VisibleEntries)
+        {
+            bool match = entry.FullPath.Equals(filePath, StringComparison.OrdinalIgnoreCase);
+            entry.IsRecentViewed = match;
+            if (match) target = entry;
+        }
+        if (target != null)
+            ScrollToItemRequested?.Invoke(target);
+    }
+
+    // ==================== BUILT-IN IMAGE VIEWER (Exact v2.0.11) ====================
+    public void OpenImageViewer(string imagePath)
+    {
+        _viewerImagePaths = VisibleEntries.Where(x => !x.IsDirectory && x.IsImage).Select(x => x.FullPath).ToList();
+        if (!_viewerImagePaths.Any(p => p.Equals(imagePath, StringComparison.OrdinalIgnoreCase)))
+            _viewerImagePaths = [imagePath];
+
+        _viewerImageIndex = _viewerImagePaths.FindIndex(p => p.Equals(imagePath, StringComparison.OrdinalIgnoreCase));
+        if (_viewerImageIndex < 0) _viewerImageIndex = 0;
+
+        ViewerZoom = 1.0;
+        IsImageViewerOpen = true;
+        LoadCurrentViewerImage();
+    }
+
+    public void StepImageViewer(int delta)
+    {
+        if (!_isImageViewerOpen || _viewerImagePaths.Count == 0) return;
+        _viewerImageIndex = (_viewerImageIndex + delta + _viewerImagePaths.Count) % _viewerImagePaths.Count;
+        ViewerZoom = 1.0;
+        LoadCurrentViewerImage();
+    }
+
+    private void LoadCurrentViewerImage()
+    {
+        if (_viewerImageIndex < 0 || _viewerImageIndex >= _viewerImagePaths.Count) return;
+        string path = _viewerImagePaths[_viewerImageIndex];
+        ViewerImageTitle = Path.GetFileName(path);
+        var fi = new FileInfo(path);
+        ViewerImageMeta = $"第 {_viewerImageIndex + 1} / {_viewerImagePaths.Count} 张 · {(fi.Exists ? FileOperationsEngine.FormatSize(fi.Length) : "")}";
+        RecordRecent(path);
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                using var fs = File.OpenRead(path);
+                var bmp = new Bitmap(fs);
+                Dispatcher.UIThread.Post(() =>
+                {
+                    ViewerImageBitmap = bmp;
+                    ViewerImageMeta = $"第 {_viewerImageIndex + 1} / {_viewerImagePaths.Count} 张 · {bmp.PixelSize.Width}×{bmp.PixelSize.Height} · {(fi.Exists ? FileOperationsEngine.FormatSize(fi.Length) : "")}";
+                });
+            }
+            catch
+            {
+                Dispatcher.UIThread.Post(() => ViewerImageBitmap = null);
+            }
+        });
+    }
+
+    private void CloseImageViewer()
+    {
+        string? lastViewed = (_viewerImageIndex >= 0 && _viewerImageIndex < _viewerImagePaths.Count)
+            ? _viewerImagePaths[_viewerImageIndex]
+            : null;
+        IsImageViewerOpen = false;
+        ViewerImageBitmap = null;
+        if (!string.IsNullOrEmpty(lastViewed))
+            MarkRecentlyViewedAndScroll(lastViewed);
+    }
+
     public bool CloseTopModalOrClearSelection()
     {
+        if (IsImageViewerOpen) { CloseImageViewer(); return true; }
         if (IsPromptModalOpen) { IsPromptModalOpen = false; return true; }
-        if (IsConflictModalOpen) { IsConflictModalOpen = false; return true; }
-        if (IsHexModalOpen) { IsHexModalOpen = false; return true; }
-        if (IsPropsModalOpen) { IsPropsModalOpen = false; return true; }
+        if (IsConflictModalOpen) { ResolveConflict(null); return true; }
+        if (IsBatchRecoveryOpen) { ResolveBatchRecovery("abort"); return true; }
+        if (IsCorrectionModalOpen) { IsCorrectionModalOpen = false; return true; }
+        if (IsRecentModalOpen) { IsRecentModalOpen = false; return true; }
+        if (IsHexModalOpen) { CloseHexViewer(); return true; }
+        if (IsPropsModalOpen) { ClosePropertiesModal(); return true; }
         if (IsPreviewModalOpen) { IsPreviewModalOpen = false; return true; }
-        if (IsCompressModalOpen) { IsCompressModalOpen = false; return true; }
+        if (IsBatchExtractConfigOpen) { IsBatchExtractConfigOpen = false; return true; }
         if (IsBatchCompressModalOpen) { IsBatchCompressModalOpen = false; return true; }
         if (IsExtractModalOpen) { IsExtractModalOpen = false; return true; }
-        if (IsBatchExtractConfigOpen) { IsBatchExtractConfigOpen = false; return true; }
+        if (IsCompressModalOpen) { IsCompressModalOpen = false; return true; }
+        if (IsEditingPath) { IsEditingPath = false; return true; }
         if (HasSelection) { ClearSelection(); return true; }
         return false;
     }
 
-    public void NavigateTo(string path)
+    public void NavigateTo(string path, bool pushHistory = true)
     {
-        if (string.IsNullOrWhiteSpace(path)) return;
-        string trimmed = path.Trim();
-        if (!Directory.Exists(trimmed))
+        if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
         {
-            _host.ShowToast($"目录不存在: {trimmed}", isError: true);
+            _host.ShowToast($"目录不存在：{path}", isError: true);
             return;
         }
-        CurrentPath = trimmed;
-        PathInput = trimmed;
-        RebuildBreadcrumbs(trimmed);
-        LoadDirectoryAsync(trimmed);
+        string full = Path.GetFullPath(path);
+        if (pushHistory && !string.IsNullOrEmpty(_currentPath) && !_currentPath.Equals(full, StringComparison.OrdinalIgnoreCase))
+        {
+            _backHistory.Push(_currentPath);
+            RaisePropertyChanged(nameof(CanNavigateBack));
+        }
+        CurrentPath = full;
+        PathInput = full;
+        IsEditingPath = false;
+        AppSettingsStore.Update(s => s.LastVisitedDirectory = full);
+        RebuildBreadcrumbs(full);
+        LoadDirectoryAsync(full);
+    }
+
+    private void NavigateBack()
+    {
+        if (_backHistory.Count == 0) return;
+        string prev = _backHistory.Pop();
+        RaisePropertyChanged(nameof(CanNavigateBack));
+        NavigateTo(prev, pushHistory: false);
     }
 
     public void NavigateUp()
     {
         var parent = Directory.GetParent(CurrentPath);
-        if (parent != null) NavigateTo(parent.FullName);
+        if (parent != null) NavigateTo(parent.FullName, pushHistory: true);
     }
 
     private void RebuildBreadcrumbs(string fullPath)
     {
         Breadcrumbs.Clear();
-        var stack = new Stack<(string Label, string Path)>();
+        var segments = new List<(string Label, string Full)>();
         var cur = new DirectoryInfo(fullPath);
         while (cur != null)
         {
-            string label = string.IsNullOrEmpty(cur.Name) ? cur.FullName : cur.Name.TrimEnd('\\', '/');
-            if (string.IsNullOrEmpty(label)) label = cur.FullName;
-            stack.Push((label, cur.FullName));
+            string label = cur.Parent == null ? cur.Name.TrimEnd('\\') : cur.Name;
+            segments.Add((label, cur.FullName));
             cur = cur.Parent;
         }
-        int total = stack.Count, idx = 0;
-        while (stack.Count > 0)
-        {
-            var (label, path) = stack.Pop();
-            Breadcrumbs.Add(new BreadcrumbItem { Label = label, FullPath = path, IsLast = (++idx == total) });
-        }
+        segments.Reverse();
+        for (int i = 0; i < segments.Count; i++)
+            Breadcrumbs.Add(new BreadcrumbItem { Label = segments[i].Label, FullPath = segments[i].Full, IsLast = i == segments.Count - 1 });
     }
 
-    private void LoadPlacesAsync()
+    private void InitializeSidebar()
     {
-        _ = Task.Run(() =>
+        QuickPlaces.Clear();
+        string user = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        void AddQuick(string name, string path, string iconKey)
         {
-            var quick = new List<QuickPlaceItem>();
-            void TryAdd(string name, string tag, string p)
-            {
-                if (!string.IsNullOrEmpty(p) && Directory.Exists(p))
-                    quick.Add(new QuickPlaceItem { Name = name, Tag = tag, Path = p });
-            }
+            if (!string.IsNullOrWhiteSpace(path) && Directory.Exists(path))
+                QuickPlaces.Add(new QuickPlaceItem { Name = name, Path = path, IconKey = iconKey });
+        }
+        AddQuick("桌面", Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "desktop");
+        AddQuick("下载", Path.Combine(user, "Downloads"), "download");
+        AddQuick("文档", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "document");
+        AddQuick("图片", Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "image");
+        AddQuick("视频", Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "video");
+        AddQuick("音乐", Environment.GetFolderPath(Environment.SpecialFolder.MyMusic), "music");
+        AddQuick("用户目录", user, "home");
 
-            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            TryAdd("桌面", "DESK", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
-            TryAdd("下载", "DL", Path.Combine(home, "Downloads"));
-            TryAdd("文档", "DOC", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
-            TryAdd("图片", "IMG", Environment.GetFolderPath(Environment.SpecialFolder.MyPictures));
-            TryAdd("主目录", "HOME", home);
-
-            var drives = new List<QuickPlaceItem>();
+        Drives.Clear();
+        foreach (var drive in DriveInfo.GetDrives())
+        {
             try
             {
-                foreach (var d in DriveInfo.GetDrives())
-                {
-                    if (!d.IsReady) continue;
-                    string label = string.IsNullOrWhiteSpace(d.VolumeLabel) ? d.Name.TrimEnd('\\') : $"{d.VolumeLabel} ({d.Name.TrimEnd('\\')})";
-                    drives.Add(new QuickPlaceItem { Name = label, Tag = "DISK", Path = d.RootDirectory.FullName });
-                }
+                if (!drive.IsReady) continue;
+                string lbl = string.IsNullOrWhiteSpace(drive.VolumeLabel)
+                    ? $"本地磁盘 ({drive.Name.TrimEnd('\\')})"
+                    : $"{drive.VolumeLabel} ({drive.Name.TrimEnd('\\')})";
+                Drives.Add(new QuickPlaceItem { Name = lbl, Path = drive.RootDirectory.FullName, IconKey = "drive" });
             }
             catch { }
-
-            var favs = AppSettingsStore.Current.Favorites
-                .Where(Directory.Exists)
-                .Select(p => new QuickPlaceItem { Name = Path.GetFileName(p.TrimEnd('\\', '/')), Tag = "STAR", Path = p })
-                .ToList();
-
-            Dispatcher.UIThread.Post(() =>
-            {
-                QuickPlaces.Clear(); foreach (var q in quick) QuickPlaces.Add(q);
-                Drives.Clear(); foreach (var d in drives) Drives.Add(d);
-                Favorites.Clear(); foreach (var f in favs) Favorites.Add(f);
-            });
-        });
+        }
+        ReloadFavorites();
     }
 
-    private void LoadDirectoryAsync(string dirPath)
+    private void ReloadFavorites()
     {
-        _thumbLoadCts?.Cancel();
-        _thumbLoadCts = new CancellationTokenSource();
-        var ct = _thumbLoadCts.Token;
+        Favorites.Clear();
+        foreach (string fav in AppSettingsStore.Current.Favorites)
+        {
+            if (Directory.Exists(fav))
+            {
+                string name = Path.GetFileName(fav.TrimEnd('\\', '/'));
+                Favorites.Add(new QuickPlaceItem { Name = string.IsNullOrEmpty(name) ? fav : name, Path = fav, IconKey = "star" });
+            }
+        }
+        RaisePropertyChanged(nameof(IsCurrentFavorite));
+    }
 
+    private void ToggleCurrentFavorite()
+    {
+        bool wasFav = IsCurrentFavorite;
+        AppSettingsStore.Update(s =>
+        {
+            if (wasFav) s.Favorites.RemoveAll(f => f.Equals(CurrentPath, StringComparison.OrdinalIgnoreCase));
+            else s.Favorites.Add(CurrentPath);
+        });
+        ReloadFavorites();
+        _host.ShowToast(wasFav ? "已取消收藏当前目录" : $"已收藏目录：{Path.GetFileName(CurrentPath)}", isSuccess: !wasFav);
+    }
+
+    private void UndoLastAction()
+    {
+        if (_undoRenameStack.Count == 0) { _host.ShowToast("没有可撤销的最近操作"); return; }
+        var (current, original) = _undoRenameStack.Pop();
+        RaisePropertyChanged(nameof(CanUndo));
+        try
+        {
+            if (Directory.Exists(current)) Directory.Move(current, original);
+            else if (File.Exists(current)) File.Move(current, original);
+            LoadDirectoryAsync(CurrentPath);
+            _host.ShowToast($"已撤销重命名，恢复为 {Path.GetFileName(original)}", isSuccess: true);
+        }
+        catch (Exception ex) { _host.ShowToast($"撤销失败：{ex.Message}", isError: true); }
+    }
+
+    private void LoadDirectoryAsync(string path)
+    {
         IsLoading = true;
-        bool includeHidden = ShowHidden;
+        _thumbCts?.Cancel();
+        _thumbCts = new CancellationTokenSource();
+        var ct = _thumbCts.Token;
+
         _ = Task.Run(() =>
         {
             var list = new List<FileEntryItem>();
             try
             {
-                var di = new DirectoryInfo(dirPath);
-                foreach (var sub in di.EnumerateDirectories())
+                var di = new DirectoryInfo(path);
+                foreach (var entry in di.EnumerateFileSystemInfos())
                 {
-                    if (!includeHidden && (sub.Attributes.HasFlag(FileAttributes.Hidden) || sub.Name.StartsWith('.'))) continue;
-                    list.Add(new FileEntryItem
-                    {
-                        FullPath = sub.FullName,
-                        Name = sub.Name,
-                        IsDirectory = true,
-                        SizeBytes = 0,
-                        SizeText = "文件夹",
-                        LastModified = sub.LastWriteTime,
-                        TypeLabel = "文件夹"
-                    });
-                }
+                    if (!_showHidden && (entry.Attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0)
+                        continue;
 
-                foreach (var fi in di.EnumerateFiles())
-                {
-                    if (!includeHidden && (fi.Attributes.HasFlag(FileAttributes.Hidden) || fi.Name.StartsWith('.'))) continue;
-                    string ext = fi.Extension.TrimStart('.').ToLowerInvariant();
-                    bool isArch = FileDetector.ArchiveExtensions.Contains(ext) ||
-                                  fi.Name.EndsWith(".part1.rar", StringComparison.OrdinalIgnoreCase);
+                    bool isDir = (entry.Attributes & FileAttributes.Directory) != 0;
+                    long size = isDir ? 0L : ((FileInfo)entry).Length;
+                    string ext = isDir ? string.Empty : entry.Extension.TrimStart('.').ToLowerInvariant();
+                    bool isArchive = !isDir && (FileDetector.ArchiveExtensions.Contains(ext) ||
+                                                ext is "001" or "z01" or "r00" ||
+                                                SplitArchiveAdvancedEngine.SuggestCleanSplitName(entry.FullName) != null);
+
+                    string badge = isDir ? "" : ext switch
+                    {
+                        "apk" or "apks" or "xapk" or "apkm" => "APK 安装包",
+                        "exe" or "msi" => "Windows 应用",
+                        "zip" or "zipx" => "ZIP 压缩包",
+                        "7z" or "7zip" => "7-Zip 归档",
+                        "rar" or "rar5" => "RAR 压缩包",
+                        "tar" or "gz" or "tgz" or "bz2" or "xz" => "Tar / 流压缩",
+                        "001" or "z01" or "r00" => "多卷分卷包",
+                        _ => isArchive ? "归档压缩包" : ""
+                    };
+
                     list.Add(new FileEntryItem
                     {
-                        FullPath = fi.FullName,
-                        Name = fi.Name,
+                        FullPath = entry.FullName,
+                        Name = entry.Name,
                         Extension = ext,
-                        IsDirectory = false,
-                        SizeBytes = fi.Length,
-                        SizeText = FileOperationsEngine.FormatSize(fi.Length),
-                        LastModified = fi.LastWriteTime,
-                        TypeLabel = string.IsNullOrEmpty(ext) ? "文件" : ext.ToUpperInvariant(),
-                        IsArchiveCandidate = isArch
+                        IsDirectory = isDir,
+                        SizeBytes = size,
+                        SizeText = isDir ? "文件夹" : FileOperationsEngine.FormatSize(size),
+                        LastModified = entry.LastWriteTime,
+                        TypeLabel = isDir ? "文件夹" : (string.IsNullOrEmpty(ext) ? "文件" : $"{ext.ToUpperInvariant()} 文件"),
+                        BadgeText = badge,
+                        IsArchiveCandidate = isArchive,
+                        IsRecentViewed = !string.IsNullOrEmpty(_recentViewedPath) &&
+                                         entry.FullName.Equals(_recentViewedPath, StringComparison.OrdinalIgnoreCase)
                     });
                 }
             }
             catch (Exception ex)
             {
-                Dispatcher.UIThread.Post(() => _host.ShowToast($"读取目录失败: {ex.Message}", isError: true));
+                _host.ShowToast($"读取目录失败: {ex.Message}", isError: true);
             }
 
             Dispatcher.UIThread.Post(() =>
             {
-                _allEntries.Clear();
-                _allEntries.AddRange(list);
+                _allEntries = list;
                 ApplyFilterAndSort();
                 IsLoading = false;
                 StartAsyncThumbnailLoading(list, ct);
@@ -754,26 +1241,31 @@ public sealed class FileManagerViewModel : ViewModelBase
 
     private void StartAsyncThumbnailLoading(List<FileEntryItem> items, CancellationToken ct)
     {
-        var thumbCandidates = items.Where(x => !x.IsDirectory && ThumbnailEngine.SupportsPreviewThumbnail(x.FullPath)).Take(120).ToList();
+        var thumbCandidates = items.Where(x => !x.IsDirectory && ThumbnailEngine.SupportsPreviewThumbnail(x.FullPath)).Take(240).ToList();
         if (thumbCandidates.Count == 0) return;
 
         _ = Task.Run(async () =>
         {
-            foreach (var item in thumbCandidates)
+            using var gate = new SemaphoreSlim(3);
+            var tasks = thumbCandidates.Select(async entry =>
             {
-                if (ct.IsCancellationRequested) break;
-                byte[]? png = await ThumbnailEngine.GetFileThumbnailPngAsync(item.FullPath, 144, ct);
-                if (png is { Length: > 0 } && !ct.IsCancellationRequested)
+                if (ct.IsCancellationRequested) return;
+                await gate.WaitAsync(ct);
+                try
                 {
-                    try
+                    if (ct.IsCancellationRequested) return;
+                    byte[]? png = await ThumbnailEngine.GetFileThumbnailPngAsync(entry.FullPath, 144, ct);
+                    if (png is { Length: > 0 } && !ct.IsCancellationRequested)
                     {
                         using var ms = new MemoryStream(png);
                         var bmp = new Bitmap(ms);
-                        Dispatcher.UIThread.Post(() => item.Thumbnail = bmp);
+                        Dispatcher.UIThread.Post(() => entry.Thumbnail = bmp);
                     }
-                    catch { }
                 }
-            }
+                catch { }
+                finally { gate.Release(); }
+            });
+            try { await Task.WhenAll(tasks); } catch { }
         }, ct);
     }
 
@@ -783,54 +1275,71 @@ public sealed class FileManagerViewModel : ViewModelBase
         if (!string.IsNullOrWhiteSpace(SearchQuery))
         {
             string q = SearchQuery.Trim();
-            seq = seq.Where(x => x.Name.Contains(q, StringComparison.OrdinalIgnoreCase));
+            seq = seq.Where(e => e.Name.Contains(q, StringComparison.OrdinalIgnoreCase));
         }
 
-        seq = SortModeIndex switch
+        IOrderedEnumerable<FileEntryItem> ordered = seq.OrderByDescending(e => e.IsDirectory);
+        ordered = (SortModeIndex, SortAscending) switch
         {
-            1 => seq.OrderByDescending(x => x.IsDirectory).ThenByDescending(x => x.SizeBytes).ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase),
-            2 => seq.OrderByDescending(x => x.IsDirectory).ThenByDescending(x => x.LastModified),
-            3 => seq.OrderByDescending(x => x.IsDirectory).ThenBy(x => x.TypeLabel, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase),
-            _ => seq.OrderByDescending(x => x.IsDirectory).ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
+            (1, true) => ordered.ThenBy(e => e.SizeBytes),
+            (1, false) => ordered.ThenByDescending(e => e.SizeBytes),
+            (2, true) => ordered.ThenBy(e => e.LastModified),
+            (2, false) => ordered.ThenByDescending(e => e.LastModified),
+            (3, true) => ordered.ThenBy(e => e.Extension, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase),
+            (3, false) => ordered.ThenByDescending(e => e.Extension, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase),
+            (_, false) => ordered.ThenByDescending(e => e.Name, StringComparer.OrdinalIgnoreCase),
+            _ => ordered.ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
         };
 
+        var result = ordered.ToList();
         VisibleEntries.Clear();
-        long totalSize = 0;
-        int dirs = 0, files = 0;
-        foreach (var item in seq)
-        {
-            VisibleEntries.Add(item);
-            if (item.IsDirectory) dirs++;
-            else { files++; totalSize += item.SizeBytes; }
-        }
+        foreach (var item in result) VisibleEntries.Add(item);
+
+        int dirs = result.Count(x => x.IsDirectory);
+        int files = result.Count - dirs;
+        long totalSize = result.Where(x => !x.IsDirectory).Sum(x => x.SizeBytes);
+        StatusSummary = $"{result.Count} 项（{dirs} 个文件夹，{files} 个文件 · 共 {FileOperationsEngine.FormatSize(totalSize)}）";
         UpdateSelectionCounts();
-        StatusSummary = $"共 {dirs} 个文件夹，{files} 个文件 · 总计 {FileOperationsEngine.FormatSize(totalSize)}";
+        RaisePropertyChanged(nameof(SelectionHeaderText));
     }
 
     public List<FileEntryItem> GetSelectedItems() => VisibleEntries.Where(x => x.IsSelected).ToList();
 
+    private void ToggleSelectAll()
+    {
+        bool selectAll = _selectedCount < VisibleEntries.Count;
+        foreach (var e in VisibleEntries) e.IsSelected = selectAll;
+        UpdateSelectionCounts();
+    }
+
+    private void InvertSelection()
+    {
+        foreach (var e in VisibleEntries) e.IsSelected = !e.IsSelected;
+        UpdateSelectionCounts();
+    }
+
     public void SelectAll()
     {
-        foreach (var item in VisibleEntries) item.IsSelected = true;
+        foreach (var e in VisibleEntries) e.IsSelected = true;
         UpdateSelectionCounts();
     }
 
     public void ClearSelection()
     {
-        foreach (var item in VisibleEntries) item.IsSelected = false;
+        foreach (var e in VisibleEntries) e.IsSelected = false;
         UpdateSelectionCounts();
     }
 
-    private void AddCurrentToFavorites()
+    private static void OpenExternal(string path)
     {
-        if (string.IsNullOrEmpty(CurrentPath)) return;
-        AppSettingsStore.Update(s =>
+        try
         {
-            if (!s.Favorites.Contains(CurrentPath, StringComparer.OrdinalIgnoreCase))
-                s.Favorites.Add(CurrentPath);
-        });
-        LoadPlacesAsync();
-        _host.ShowToast("已收藏当前目录", isSuccess: true);
+            if (OperatingSystem.IsWindows() && NativeCoreBridge.IsLoaded)
+                NativeCoreBridge.ShellExecuteOpen(path);
+            else
+                Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        }
+        catch { }
     }
 
     public void OpenNewFolderPrompt()
@@ -841,9 +1350,10 @@ public sealed class FileManagerViewModel : ViewModelBase
         {
             try
             {
-                Directory.CreateDirectory(Path.Combine(CurrentPath, name));
+                string dest = FileOperationsEngine.DeduplicatePath(Path.Combine(CurrentPath, name));
+                Directory.CreateDirectory(dest);
                 LoadDirectoryAsync(CurrentPath);
-                _host.ShowToast($"已创建文件夹: {name}", isSuccess: true);
+                _host.ShowToast($"已创建文件夹: {Path.GetFileName(dest)}", isSuccess: true);
             }
             catch (Exception ex) { _host.ShowToast($"创建失败: {ex.Message}", isError: true); }
         };
@@ -853,7 +1363,7 @@ public sealed class FileManagerViewModel : ViewModelBase
     public void OpenRenamePrompt()
     {
         var sel = GetSelectedItems();
-        if (sel.Count != 1) { _host.ShowToast("请先选择 1 个文件或文件夹进行重命名", isError: true); return; }
+        if (sel.Count != 1) { _host.ShowToast("请选择单个文件或文件夹进行重命名", isError: true); return; }
         var target = sel[0];
         PromptTitle = "重命名";
         PromptValue = target.Name;
@@ -864,80 +1374,94 @@ public sealed class FileManagerViewModel : ViewModelBase
                 string dest = Path.Combine(CurrentPath, newName);
                 if (target.IsDirectory) Directory.Move(target.FullPath, dest);
                 else File.Move(target.FullPath, dest);
+                _undoRenameStack.Push((dest, target.FullPath));
+                RaisePropertyChanged(nameof(CanUndo));
                 LoadDirectoryAsync(CurrentPath);
-                _host.ShowToast("重命名成功", isSuccess: true);
+                _host.ShowToast($"已重命名为: {newName}", isSuccess: true);
             }
             catch (Exception ex) { _host.ShowToast($"重命名失败: {ex.Message}", isError: true); }
         };
         IsPromptModalOpen = true;
     }
 
-    private void CaptureClipboard(bool cut)
+    private void StageClipboard(bool isCut)
     {
         var sel = GetSelectedItems();
-        if (sel.Count == 0) { _host.ShowToast("请先选择文件", isError: true); return; }
+        if (sel.Count == 0) { _host.ShowToast("请先选择文件或文件夹", isError: true); return; }
         _clipboardPaths = sel.Select(x => x.FullPath).ToList();
-        _clipboardIsCut = cut;
+        _clipboardIsCut = isCut;
         RaisePropertyChanged(nameof(HasClipboard));
-        _host.ShowToast(cut ? $"已剪切 {sel.Count} 项" : $"已复制 {sel.Count} 项");
+        RaisePropertyChanged(nameof(PasteButtonText));
+        _host.ShowToast($"已{(isCut ? "剪切" : "复制")} {_clipboardPaths.Count} 个项目，切换到目标目录按 Ctrl+V 粘贴");
     }
 
-    private void RequestPaste()
+    private Task<ConflictStrategy?> AskConflictStrategyAsync(string title, ConflictCheckResult conflict)
     {
-        if (_clipboardPaths.Count == 0) { _host.ShowToast("剪贴板为空", isError: true); return; }
-        var check = FileOperationsEngine.DetectPasteConflicts(_clipboardPaths, CurrentPath);
-        if (check.HasConflicts)
+        var tcs = new TaskCompletionSource<ConflictStrategy?>();
+        _conflictTcs = tcs;
+        Dispatcher.UIThread.Post(() =>
         {
-            ConflictTitle = _clipboardIsCut ? "移动文件冲突" : "复制文件冲突";
-            ConflictSummary = $"目标目录中已有 {check.TotalConflicts} 个同名项目：{string.Join("、", check.SampleNames)}";
-            ConflictHasSamePath = check.HasSamePathConflict;
-            _onConflictResolved = strategy => _ = ExecutePasteAsync(strategy);
+            ConflictTitle = title;
+            ConflictHasSamePath = conflict.HasSamePathConflict;
+            string sampleStr = string.Join("、", conflict.SampleNames.Take(4));
+            ConflictSummary = $"检测到 {conflict.TotalConflicts} 个同名项目冲突（如：{sampleStr}）。请选择处理方式：";
             IsConflictModalOpen = true;
-        }
-        else
-        {
-            _ = ExecutePasteAsync(ConflictStrategy.Overwrite);
-        }
+        });
+        return tcs.Task;
     }
 
-    private void ResolveConflict(ConflictStrategy strategy)
+    private void ResolveConflict(ConflictStrategy? strategy)
     {
-        var cb = _onConflictResolved;
         IsConflictModalOpen = false;
-        _onConflictResolved = null;
-        cb?.Invoke(strategy);
+        _conflictTcs?.TrySetResult(strategy);
+        _conflictTcs = null;
     }
 
-    private async Task ExecutePasteAsync(ConflictStrategy strategy)
+    private async Task PasteClipboardAsync()
     {
-        var paths = _clipboardPaths.ToList();
-        bool isCut = _clipboardIsCut;
-        string dest = CurrentPath;
+        if (_clipboardPaths.Count == 0) { _host.ShowToast("剪贴板为空"); return; }
+        var sources = _clipboardPaths.ToList();
+        bool isMove = _clipboardIsCut;
 
-        await _host.RunGlobalTaskAsync(isCut ? "正在移动文件" : "正在复制文件", async (report, ct) =>
+        var conflict = FileOperationsEngine.DetectPasteConflicts(sources, CurrentPath);
+        ConflictStrategy strategy = ConflictStrategy.Rename;
+        if (conflict.TotalConflicts > 0)
+        {
+            var chosen = await AskConflictStrategyAsync(isMove ? "移动文件冲突" : "复制文件冲突", conflict);
+            if (chosen == null) return;
+            strategy = chosen.Value;
+        }
+
+        await _host.RunGlobalTaskAsync(isMove ? "正在移动文件" : "正在复制文件", async (report, ct) =>
         {
             await Task.Run(() =>
             {
-                for (int i = 0; i < paths.Count; i++)
+                for (int i = 0; i < sources.Count; i++)
                 {
                     ct.ThrowIfCancellationRequested();
-                    report((float)i / paths.Count, Path.GetFileName(paths[i]));
-                    FileOperationsEngine.ExecuteTransfer(paths[i], dest, isCut, strategy);
+                    report((float)i / sources.Count, Path.GetFileName(sources[i]));
+                    FileOperationsEngine.ExecuteTransfer(sources[i], CurrentPath, isMove, strategy);
                 }
-                report(1f, "完成");
             }, ct);
         });
 
-        if (isCut) { _clipboardPaths.Clear(); RaisePropertyChanged(nameof(HasClipboard)); }
+        if (isMove)
+        {
+            _clipboardPaths.Clear();
+            RaisePropertyChanged(nameof(HasClipboard));
+            RaisePropertyChanged(nameof(PasteButtonText));
+        }
         LoadDirectoryAsync(CurrentPath);
-        _host.ShowToast(isCut ? "移动完成" : "粘贴完成", isSuccess: true);
+        _host.ShowToast($"已完成{(isMove ? "移动" : "复制")} {sources.Count} 项", isSuccess: true);
     }
 
     private async Task DeleteSelectedAsync(bool permanent)
     {
         var sel = GetSelectedItems();
         if (sel.Count == 0) { _host.ShowToast("请先选择要删除的项目", isError: true); return; }
-        await _host.RunGlobalTaskAsync(permanent ? "正在彻底删除" : "正在移至回收站", async (report, ct) =>
+
+        int ok = 0;
+        await _host.RunGlobalTaskAsync(permanent ? "正在永久删除" : "正在移入回收站", async (report, ct) =>
         {
             await Task.Run(() =>
             {
@@ -945,57 +1469,65 @@ public sealed class FileManagerViewModel : ViewModelBase
                 {
                     ct.ThrowIfCancellationRequested();
                     report((float)i / sel.Count, sel[i].Name);
-                    FileOperationsEngine.DeleteEntry(sel[i].FullPath, permanent);
+                    if (FileOperationsEngine.DeleteEntry(sel[i].FullPath, permanent)) ok++;
                 }
             }, ct);
         });
         LoadDirectoryAsync(CurrentPath);
-        _host.ShowToast(permanent ? $"已彻底删除 {sel.Count} 项" : $"已将 {sel.Count} 项移至回收站", isSuccess: true);
+        _host.ShowToast($"已{(permanent ? "彻底删除" : "移入回收站")} {ok} 项", isSuccess: ok > 0);
     }
 
     private void OpenCompressModal()
     {
         var sel = GetSelectedItems();
         if (sel.Count == 0) { _host.ShowToast("请先选择要压缩的文件或文件夹", isError: true); return; }
-        // Exact v2.0.11 / Android naming: single item -> item name, multi-select -> yyyyMMdd
         CompressArchiveName = sel.Count == 1
             ? (sel[0].IsDirectory ? sel[0].Name : Path.GetFileNameWithoutExtension(sel[0].Name))
             : DateTime.Now.ToString("yyyyMMdd");
+        CompressPassword = string.Empty;
+        CompressEnableSplit = false;
+        RaisePropertyChanged(nameof(CompressAutoUpgradesToTar));
+        RaisePropertyChanged(nameof(CompressOutputPreview));
         IsCompressModalOpen = true;
     }
 
-    private async Task ConfirmCompressAsync()
+    private async Task ExecuteCompressAsync()
     {
         var sel = GetSelectedItems();
         if (sel.Count == 0) return;
         IsCompressModalOpen = false;
 
-        AppSettingsStore.Update(s =>
-        {
-            s.RememberCompressPassword = CompressRememberPassword;
-            s.SavedCompressPasswordEnc = CompressRememberPassword && !string.IsNullOrEmpty(CompressPassword)
-                ? AppSettingsStore.EncryptPassword(CompressPassword) : string.Empty;
-        });
+        var srcPaths = sel.Select(x => x.FullPath).ToList();
+        string destPath = FileOperationsEngine.DeduplicatePath(
+            ArchiveEngine.ResolveCompressOutputPath(CurrentPath, CompressArchiveName, CompressFormat, srcPaths));
 
-        string format = CompressFormats[Math.Clamp(CompressFormatIndex, 0, CompressFormats.Length - 1)];
-        string baseName = string.IsNullOrWhiteSpace(CompressArchiveName) ? DateTime.Now.ToString("yyyyMMdd") : CompressArchiveName.Trim();
-        string outputPath = FileOperationsEngine.DeduplicatePath(Path.Combine(CurrentPath, $"{baseName}.{format}"));
-        ulong splitBytes = double.TryParse(CompressSplitMb, out double mb) && mb > 0 ? (ulong)(mb * 1024 * 1024) : 0;
+        ulong volBytes = 0;
+        if (CompressEnableSplit && double.TryParse(CompressSplitValue.Trim(), out double val) && val > 0)
+        {
+            double mult = CompressSplitUnit switch { "KB" => 1024.0, "GB" => 1024.0 * 1024 * 1024, _ => 1024.0 * 1024 };
+            volBytes = (ulong)(val * mult);
+        }
+
+        string pwd = CompressSupportsEncryption ? CompressPassword : string.Empty;
+        if (CompressRememberPassword && !string.IsNullOrWhiteSpace(pwd))
+            _host.RememberPasswordIfNeeded(pwd);
 
         var opt = new CompressOptions(
-            Format: format,
-            Level: Math.Clamp(CompressLevel, 0, 9),
-            Password: CompressPassword,
+            Format: CompressFormat,
+            Level: CompressLevel,
+            Password: pwd,
             Solid: CompressSolid,
-            VolumeSizeBytes: splitBytes,
-            ZipNumberedSplit: CompressZipNumberedSplit);
+            VolumeSizeBytes: volBytes,
+            ZipNumberedSplit: CompressZipNumberedSplit,
+            ZipEncryptionMode: CompressZipEnc,
+            Method: CompressFormat == "7z" ? Compress7zMethod : string.Empty,
+            DictSizeBytes: CompressFormat == "7z" && Compress7zDictMb > 0 ? (uint)(Compress7zDictMb * 1024 * 1024) : 0u);
 
         OperationResult res = new(false, "未执行");
-        await _host.RunGlobalTaskAsync($"正在压缩 ({format.ToUpperInvariant()})", async (report, ct) =>
+        await _host.RunGlobalTaskAsync($"正在压缩 {Path.GetFileName(destPath)}", async (report, ct) =>
         {
-            res = await ArchiveEngine.CompressAsync(sel.Select(x => x.FullPath).ToList(), outputPath, opt, report, ct);
+            res = await ArchiveEngine.CompressAsync(srcPaths, destPath, opt, report, ct);
         });
-
         LoadDirectoryAsync(CurrentPath);
         _host.ShowToast(res.Message, isError: !res.Success, isSuccess: res.Success);
     }
@@ -1003,68 +1535,56 @@ public sealed class FileManagerViewModel : ViewModelBase
     private void OpenBatchCompressModal()
     {
         var sel = GetSelectedItems();
-        if (sel.Count == 0) { _host.ShowToast("请先选择要批量压缩的文件或文件夹", isError: true); return; }
-        BatchCompressMergedName = sel.Count == 1
-            ? (sel[0].IsDirectory ? sel[0].Name : Path.GetFileNameWithoutExtension(sel[0].Name))
-            : DateTime.Now.ToString("yyyyMMdd");
+        if (sel.Count == 0) { _host.ShowToast("请先勾选或选中至少一个文件/文件夹", isError: true); return; }
+        BatchCompressMergedName = DateTime.Now.ToString("yyyyMMdd");
+        BatchCompressPassword = string.Empty;
         IsBatchCompressModalOpen = true;
     }
 
-    private async Task ConfirmBatchCompressAsync()
+    private async Task ExecuteBatchCompressAsync()
     {
         var sel = GetSelectedItems();
         if (sel.Count == 0) return;
         IsBatchCompressModalOpen = false;
 
         string fmt = BatchCompressFormatIndex == 0 ? "zip" : "7z";
-        AppSettingsStore.Update(s =>
-        {
-            s.RememberCompressPassword = BatchCompressRememberPassword;
-            s.SavedCompressPasswordEnc = BatchCompressRememberPassword && !string.IsNullOrEmpty(BatchCompressPassword)
-                ? AppSettingsStore.EncryptPassword(BatchCompressPassword) : string.Empty;
-        });
+        string pwd = BatchCompressPassword;
+        if (BatchCompressRememberPassword && !string.IsNullOrWhiteSpace(pwd))
+            _host.RememberPasswordIfNeeded(pwd);
 
-        var opt = new CompressOptions(Format: fmt, Level: 5, Password: BatchCompressPassword, Solid: fmt == "7z");
-
-        if (!BatchCompressSeparate)
+        int ok = 0;
+        await _host.RunGlobalTaskAsync(BatchCompressSeparate ? "正在分别批量压缩" : "正在合并批量压缩", async (report, ct) =>
         {
-            string name = string.IsNullOrWhiteSpace(BatchCompressMergedName) ? DateTime.Now.ToString("yyyyMMdd") : BatchCompressMergedName.Trim();
-            string outFile = FileOperationsEngine.DeduplicatePath(Path.Combine(CurrentPath, $"{name}.{fmt}"));
-            OperationResult res = new(false, "未执行");
-            await _host.RunGlobalTaskAsync($"批量合并打包 ({fmt.ToUpperInvariant()})", async (report, ct) =>
-            {
-                res = await ArchiveEngine.CompressAsync(sel.Select(x => x.FullPath).ToList(), outFile, opt, report, ct);
-            });
-            LoadDirectoryAsync(CurrentPath);
-            _host.ShowToast(res.Message, isError: !res.Success, isSuccess: res.Success);
-        }
-        else
-        {
-            int ok = 0;
-            await _host.RunGlobalTaskAsync($"分别打包 {sel.Count} 项 ({fmt.ToUpperInvariant()})", async (report, ct) =>
+            if (BatchCompressSeparate)
             {
                 for (int i = 0; i < sel.Count; i++)
                 {
                     ct.ThrowIfCancellationRequested();
-                    var item = sel[i];
-                    string baseName = item.IsDirectory ? item.Name : Path.GetFileNameWithoutExtension(item.Name);
-                    string outFile = FileOperationsEngine.DeduplicatePath(Path.Combine(CurrentPath, $"{baseName}.{fmt}"));
-                    var r = await ArchiveEngine.CompressAsync([item.FullPath], outFile, opt, (p, _) =>
-                    {
-                        report((i + p) / sel.Count, $"[{i + 1}/{sel.Count}] {item.Name}");
-                    }, ct);
+                    string stem = sel[i].IsDirectory ? sel[i].Name : Path.GetFileNameWithoutExtension(sel[i].Name);
+                    string outPath = FileOperationsEngine.DeduplicatePath(Path.Combine(CurrentPath, $"{stem}.{fmt}"));
+                    int idx = i;
+                    var r = await ArchiveEngine.CompressAsync([sel[i].FullPath], outPath, new CompressOptions(fmt, 5, pwd, fmt == "7z"),
+                        (p, _) => report((idx + p) / sel.Count, sel[idx].Name), ct);
                     if (r.Success) ok++;
                 }
-            });
-            LoadDirectoryAsync(CurrentPath);
-            _host.ShowToast($"批量分别打包完成：成功 {ok} / {sel.Count} 项", isError: ok == 0, isSuccess: ok > 0);
-        }
+            }
+            else
+            {
+                string name = string.IsNullOrWhiteSpace(BatchCompressMergedName) ? DateTime.Now.ToString("yyyyMMdd") : BatchCompressMergedName.Trim();
+                string outPath = FileOperationsEngine.DeduplicatePath(Path.Combine(CurrentPath, $"{name}.{fmt}"));
+                var r = await ArchiveEngine.CompressAsync(sel.Select(x => x.FullPath).ToList(), outPath, new CompressOptions(fmt, 5, pwd, fmt == "7z"), report, ct);
+                if (r.Success) ok = sel.Count;
+            }
+        });
+
+        LoadDirectoryAsync(CurrentPath);
+        _host.ShowToast($"批量压缩完成（成功 {ok}/{sel.Count}）", isError: ok == 0, isSuccess: ok > 0);
     }
 
-    private void OpenExtractModalForSelection()
+    private void OpenExtractModalForSelected()
     {
         var sel = GetSelectedItems().Where(x => !x.IsDirectory).ToList();
-        if (sel.Count == 0) { _host.ShowToast("请先选择要解压的压缩包", isError: true); return; }
+        if (sel.Count == 0) { _host.ShowToast("请先选择一个压缩包", isError: true); return; }
         OpenExtractModal(sel[0].FullPath);
     }
 
@@ -1077,145 +1597,165 @@ public sealed class FileManagerViewModel : ViewModelBase
         IsExtractModalOpen = true;
     }
 
-    private async Task ConfirmExtractAsync()
+    private async Task ExecuteExtractAsync()
     {
-        if (string.IsNullOrWhiteSpace(ExtractTargetArchive)) return;
+        if (!File.Exists(ExtractTargetArchive)) return;
         IsExtractModalOpen = false;
 
-        uint cp = ExtractCodePageIndex switch { 1 => 936, 2 => 932, 3 => 949, 4 => 950, _ => 0 };
-        var conflicts = await ArchiveEngine.DetectExtractConflictsAsync(ExtractTargetArchive, ExtractDestDir, ExtractPassword, cp, ExtractToSubfolder);
-        if (conflicts.HasConflicts)
-        {
-            ConflictTitle = "解压目标文件冲突";
-            ConflictSummary = $"解压目录中已存在 {conflicts.TotalConflicts} 个同名文件：{string.Join("、", conflicts.SampleNames)}";
-            ConflictHasSamePath = false;
-            _onConflictResolved = strategy =>
-            {
-                string target = strategy == ConflictStrategy.Rename
-                    ? FileOperationsEngine.DeduplicatePath(Path.Combine(ExtractDestDir, SplitArchiveHelper.GetArchiveBaseName(ExtractTargetArchive)))
-                    : ExtractDestDir;
-                bool sub = strategy != ConflictStrategy.Rename && ExtractToSubfolder;
-                if (strategy != ConflictStrategy.Skip) _ = ExecuteSingleExtractAsync(target, cp, sub);
-            };
-            IsConflictModalOpen = true;
-        }
-        else
-        {
-            await ExecuteSingleExtractAsync(ExtractDestDir, cp, ExtractToSubfolder);
-        }
-    }
+        uint cp = ExtractCodePageIndex switch { 1 => 936u, 2 => 932u, 3 => 949u, 4 => 950u, _ => 0u };
+        string destDir = string.IsNullOrWhiteSpace(ExtractDestDir) ? CurrentPath : ExtractDestDir;
 
-    private async Task ExecuteSingleExtractAsync(string destDir, uint cp, bool toSubfolder)
-    {
-        var opt = new ExtractOptions(Password: ExtractPassword, CodePage: cp, ExtractToSubfolder: toSubfolder);
+        var conflict = await ArchiveEngine.DetectExtractConflictsAsync(ExtractTargetArchive, destDir, ExtractPassword, cp, ExtractToSubfolder);
+        if (conflict.TotalConflicts > 0)
+        {
+            var chosen = await AskConflictStrategyAsync("解压目标文件冲突", conflict);
+            if (chosen == null) return;
+            if (chosen == ConflictStrategy.Rename)
+                destDir = FileOperationsEngine.DeduplicatePath(Path.Combine(destDir, SplitArchiveHelper.GetArchiveBaseName(ExtractTargetArchive)));
+        }
+
+        var passwordsToTry = BuildPasswordCandidates(ExtractPassword);
         OperationResult res = new(false, "未执行");
         await _host.RunGlobalTaskAsync($"正在解压 {Path.GetFileName(ExtractTargetArchive)}", async (report, ct) =>
         {
-            res = await ArchiveEngine.ExtractAsync(ExtractTargetArchive, destDir, opt, report, ct);
+            foreach (string pwd in passwordsToTry)
+            {
+                ct.ThrowIfCancellationRequested();
+                res = await ArchiveEngine.ExtractAsync(ExtractTargetArchive, destDir, new ExtractOptions(pwd, cp, ExtractToSubfolder), report, ct);
+                if (res.Success || res.IsCancelled || !res.IsPasswordError) break;
+            }
         });
 
         LoadDirectoryAsync(CurrentPath);
         _host.ShowToast(res.Message, isError: !res.Success, isSuccess: res.Success);
-        if (res.IsPasswordError) IsExtractModalOpen = true;
     }
 
-    private void OpenBatchExtractModal()
+    private List<string> BuildPasswordCandidates(string explicitPwd)
     {
-        var archives = GetSelectedItems()
-            .Where(x => !x.IsDirectory && !SplitArchiveHelper.IsContinuationVolume(x.FullPath))
-            .ToList();
-        if (archives.Count == 0) { _host.ShowToast("请先勾选一个或多个压缩包", isError: true); return; }
-        BatchExtractTargetCount = archives.Count;
+        var list = new List<string>();
+        if (!string.IsNullOrEmpty(explicitPwd)) list.Add(explicitPwd);
+        list.Add(string.Empty);
+        foreach (string saved in AppSettingsStore.GetCommonPasswords())
+            if (!list.Contains(saved)) list.Add(saved);
+        return list;
+    }
+
+    private void OpenBatchExtractConfig()
+    {
+        var selected = GetSelectedItems().Where(x => !x.IsDirectory && x.IsArchiveCandidate).Select(x => x.FullPath).ToList();
+        if (selected.Count == 0)
+            selected = VisibleEntries.Where(x => !x.IsDirectory && x.IsArchiveCandidate).Select(x => x.FullPath).ToList();
+        if (selected.Count == 0) { _host.ShowToast("当前未选中且目录中无待解压的压缩包", isError: true); return; }
+
+        var primarySet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var primaries = new List<string>();
+        foreach (string f in selected)
+        {
+            var group = SplitArchiveAdvancedEngine.Reconstruct(f);
+            if (primarySet.Add(group.PrimaryFile)) primaries.Add(group.PrimaryFile);
+        }
+
+        _pendingBatchArchives = primaries;
+        BatchExtractTargetCount = primaries.Count;
         BatchExtractPassword = string.Empty;
+        BatchExtractToTodayFolder = true;
         IsBatchExtractConfigOpen = true;
     }
 
-    private async Task RunSmartBatchExtractAsync()
+    private Task<(string Action, string Password, bool ApplyAll)> AskBatchRecoveryAsync(string fileName, string error)
     {
-        var archives = GetSelectedItems()
-            .Where(x => !x.IsDirectory && !SplitArchiveHelper.IsContinuationVolume(x.FullPath))
-            .Select(x => x.FullPath)
-            .ToList();
-        if (archives.Count == 0) return;
+        var tcs = new TaskCompletionSource<(string, string, bool)>();
+        _batchRecoveryTcs = tcs;
+        Dispatcher.UIThread.Post(() =>
+        {
+            BatchRecoveryFileName = fileName;
+            BatchRecoveryError = error;
+            BatchRecoveryPassword = string.Empty;
+            BatchRecoveryApplyToAll = true;
+            IsBatchRecoveryOpen = true;
+        });
+        return tcs.Task;
+    }
 
+    private void ResolveBatchRecovery(string action)
+    {
+        IsBatchRecoveryOpen = false;
+        _batchRecoveryTcs?.TrySetResult((action, BatchRecoveryPassword, BatchRecoveryApplyToAll));
+        _batchRecoveryTcs = null;
+    }
+
+    private async Task ExecuteSmartBatchExtractAsync()
+    {
         IsBatchExtractConfigOpen = false;
-        IsBatchExtractRunning = true;
-        BatchExtractProgress = 0;
-        using var cts = new CancellationTokenSource();
-        _batchExtractCts = cts;
+        if (_pendingBatchArchives.Count == 0) return;
 
-        string activePassword = BatchExtractPassword;
-        string baseDest = BatchExtractToTodayFolder
-            ? Path.Combine(CurrentPath, DateTime.Now.ToString("yyyy-MM-dd"))
-            : CurrentPath;
-        if (BatchExtractToTodayFolder) Directory.CreateDirectory(baseDest);
+        var archives = _pendingBatchArchives.ToList();
+        string baseOut = BatchExtractToTodayFolder ? Path.Combine(CurrentPath, DateTime.Now.ToString("yyyyMMdd")) : CurrentPath;
+        Directory.CreateDirectory(baseOut);
         string failedDir = Path.Combine(CurrentPath, "批量解压失败存档");
 
-        var sw = Stopwatch.StartNew();
+        var cts = new CancellationTokenSource();
+        _batchExtractCts = cts;
+        IsBatchExtractRunning = true;
+        BatchExtractProgress = 0;
+
+        string activePwd = BatchExtractPassword;
         int succeeded = 0, skipped = 0;
+        var sw = Stopwatch.StartNew();
 
         try
         {
             for (int i = 0; i < archives.Count; i++)
             {
                 if (cts.IsCancellationRequested) break;
-                string arch = archives[i];
-                string fileName = Path.GetFileName(arch);
-                string pwdForThis = activePassword;
+                string arc = archives[i];
+                string fileName = Path.GetFileName(arc);
+                int idx = i;
 
                 while (!cts.IsCancellationRequested)
                 {
-                    int idxSnapshot = i;
-                    var opt = new ExtractOptions(Password: pwdForThis, CodePage: 0, ExtractToSubfolder: !BatchExtractToTodayFolder);
-                    var res = await ArchiveEngine.ExtractAsync(arch, baseDest, opt, (p, msg) =>
-                    {
-                        double overall = (idxSnapshot + p) / archives.Count;
-                        string eta = overall > 0.03
-                            ? $"预计剩余 {Math.Max(1, (int)(sw.Elapsed.TotalSeconds * (1 - overall) / overall))} 秒"
-                            : "正在计算剩余时间...";
-                        Dispatcher.UIThread.Post(() =>
-                        {
-                            BatchExtractProgress = Math.Clamp(overall * 100.0, 0, 100);
-                            BatchExtractCurrentFile = string.IsNullOrEmpty(msg) ? fileName : $"{fileName} · {msg}";
-                            BatchExtractCounterText = $"第 {idxSnapshot + 1} / {archives.Count} 个（成功 {succeeded}，跳过 {skipped}）";
-                            BatchExtractEtaText = eta;
-                        });
-                    }, cts.Token);
-
-                    if (res.Success)
-                    {
-                        succeeded++;
-                        break;
-                    }
-                    if (res.IsCancelled) break;
-
-                    // Pause and ask user via exact v2.0.11 interactive recovery modal
-                    _batchRecoveryTcs = new TaskCompletionSource<int>();
                     Dispatcher.UIThread.Post(() =>
                     {
-                        BatchRecoveryFileName = fileName;
-                        BatchRecoveryError = res.IsPasswordError ? "密码错误或需要解压密码" : res.Message;
-                        BatchRecoveryPassword = pwdForThis;
-                        BatchRecoveryApplyToAll = true;
-                        IsBatchRecoveryOpen = true;
+                        BatchExtractCurrentFile = fileName;
+                        BatchExtractCounterText = $"正在解压第 {idx + 1} / {archives.Count} 个";
                     });
 
-                    int action = await _batchRecoveryTcs.Task;
-                    if (action == 0)
+                    var candidates = BuildPasswordCandidates(activePwd);
+                    OperationResult lastRes = new(false, "解压失败");
+                    foreach (string pwd in candidates)
                     {
-                        pwdForThis = BatchRecoveryPassword;
-                        if (BatchRecoveryApplyToAll) activePassword = BatchRecoveryPassword;
-                        continue;
+                        lastRes = await ArchiveEngine.ExtractAsync(arc, baseOut, new ExtractOptions(pwd, 0, true), (p, _) =>
+                        {
+                            double overall = (idx + Math.Clamp(p, 0, 1)) / archives.Count * 100.0;
+                            string eta = overall > 2 && sw.Elapsed.TotalSeconds > 1
+                                ? $"预计剩余 {TimeSpan.FromSeconds(sw.Elapsed.TotalSeconds * (100.0 - overall) / overall):mm\\:ss}"
+                                : "正在估算剩余时间...";
+                            Dispatcher.UIThread.Post(() => { BatchExtractProgress = overall; BatchExtractEtaText = eta; });
+                        }, cts.Token);
+
+                        if (lastRes.Success || lastRes.IsCancelled || !lastRes.IsPasswordError) break;
                     }
-                    if (action == 1)
+
+                    if (lastRes.Success) { succeeded++; break; }
+                    if (lastRes.IsCancelled) break;
+
+                    var (action, newPwd, applyAll) = await AskBatchRecoveryAsync(fileName, lastRes.Message);
+                    if (action == "abort") { cts.Cancel(); break; }
+                    if (action == "skip")
                     {
+                        ArchiveEngine.MoveArchiveAndVolumesToFailedDir(arc, failedDir);
                         skipped++;
-                        ArchiveEngine.MoveArchiveAndVolumesToFailedDir(arch, failedDir);
                         break;
                     }
-                    // action == 2 -> abort
-                    cts.Cancel();
-                    break;
+                    if (!string.IsNullOrEmpty(newPwd))
+                    {
+                        if (applyAll) { activePwd = newPwd; _host.RememberPasswordIfNeeded(newPwd); }
+                        else
+                        {
+                            var retry = await ArchiveEngine.ExtractAsync(arc, baseOut, new ExtractOptions(newPwd, 0, true), null, cts.Token);
+                            if (retry.Success) { succeeded++; break; }
+                        }
+                    }
                 }
             }
         }
@@ -1225,8 +1765,48 @@ public sealed class FileManagerViewModel : ViewModelBase
             IsBatchExtractRunning = false;
             IsBatchRecoveryOpen = false;
             LoadDirectoryAsync(CurrentPath);
-            _host.ShowToast($"批量解压结束：成功 {succeeded} 个，跳过/移入失败目录 {skipped} 个", isError: succeeded == 0 && skipped > 0, isSuccess: succeeded > 0);
+            _host.ShowToast($"批量解压结束：成功 {succeeded} 个，跳过 {skipped} 个", isError: succeeded == 0 && skipped > 0, isSuccess: succeeded > 0);
         }
+    }
+
+    private async Task ScanBinaryCorrectionsAsync()
+    {
+        var targets = GetSelectedItems().Where(x => !x.IsDirectory).Select(x => x.FullPath).ToList();
+        if (targets.Count == 0)
+            targets = VisibleEntries.Where(x => !x.IsDirectory).Select(x => x.FullPath).ToList();
+
+        var plan = await Task.Run(() => ArchiveEngine.ScanBinaryCorrections(targets));
+        CorrectionItems.Clear();
+        foreach (var item in plan) CorrectionItems.Add(item);
+        if (plan.Count == 0)
+        {
+            _host.ShowToast("扫描完成：未发现伪装或损坏的分卷/文件后缀", isSuccess: true);
+            return;
+        }
+        IsCorrectionModalOpen = true;
+    }
+
+    private async Task ExecuteBinaryCorrectionsAsync()
+    {
+        var items = CorrectionItems.ToList();
+        IsCorrectionModalOpen = false;
+        int fixedCount = 0;
+        await Task.Run(() =>
+        {
+            foreach (var it in items)
+            {
+                try
+                {
+                    if (!File.Exists(it.SourcePath)) continue;
+                    string dst = FileOperationsEngine.DeduplicatePath(Path.Combine(Path.GetDirectoryName(it.SourcePath) ?? ".", it.TargetName));
+                    File.Move(it.SourcePath, dst);
+                    fixedCount++;
+                }
+                catch { }
+            }
+        });
+        LoadDirectoryAsync(CurrentPath);
+        _host.ShowToast($"已完成二进制纠错修复 {fixedCount}/{items.Count} 项", isSuccess: fixedCount > 0);
     }
 
     private async Task PreviewSelectedArchiveAsync()
@@ -1247,9 +1827,7 @@ public sealed class FileManagerViewModel : ViewModelBase
         {
             _allPreviewEntries = entries;
             FilterPreviewEntries();
-            PreviewStatus = string.IsNullOrEmpty(err)
-                ? $"共 {entries.Count} 个条目"
-                : $"读取提示: {err}";
+            PreviewStatus = string.IsNullOrEmpty(err) ? $"共 {entries.Count} 个条目" : $"读取提示: {err}";
         });
     }
 
@@ -1258,10 +1836,7 @@ public sealed class FileManagerViewModel : ViewModelBase
         PreviewEntries.Clear();
         IEnumerable<ArchiveEntryInfo> seq = _allPreviewEntries;
         if (!string.IsNullOrWhiteSpace(PreviewFilter))
-        {
-            string q = PreviewFilter.Trim();
-            seq = seq.Where(x => x.Name.Contains(q, StringComparison.OrdinalIgnoreCase));
-        }
+            seq = seq.Where(x => x.Name.Contains(PreviewFilter.Trim(), StringComparison.OrdinalIgnoreCase));
         foreach (var e in seq.Take(1000)) PreviewEntries.Add(e);
     }
 
@@ -1269,11 +1844,10 @@ public sealed class FileManagerViewModel : ViewModelBase
     {
         var sel = GetSelectedItems().Where(x => !x.IsDirectory).ToList();
         if (sel.Count == 0) { _host.ShowToast("请先选择一个文件进行魔数检测", isError: true); return; }
-        string target = sel[0].FullPath;
-        var res = await Task.Run(() => FileDetector.InspectFile(target));
+        var res = await Task.Run(() => FileDetector.InspectFile(sel[0].FullPath));
         string msg = $"真实格式: {res.FormatName} (.{res.DetectedExt})";
         if (res.IsDisguised) msg += $" · 检测到后缀伪装！{res.Recommendation}";
-        if (res.EmbeddedArchiveOffset > 0) msg += $" · 发现尾部嵌套压缩包 ({res.EmbeddedArchiveFormat}, 偏移 {res.EmbeddedArchiveOffset}B)";
+        if (res.EmbeddedArchiveOffset > 0) msg += $" · 发现尾部嵌套包 ({res.EmbeddedArchiveFormat})";
         _host.ShowToast(msg, isError: res.IsDisguised, durationMs: 6000);
     }
 
@@ -1281,11 +1855,24 @@ public sealed class FileManagerViewModel : ViewModelBase
     {
         var sel = GetSelectedItems().Where(x => !x.IsDirectory).ToList();
         if (sel.Count == 0) { _host.ShowToast("请先选择一个文件", isError: true); return; }
-        _hexFilePath = sel[0].FullPath;
-        HexFileTitle = sel[0].Name;
-        HexIsTextMode = sel[0].Extension is "txt" or "md" or "json" or "xml" or "cs" or "kt" or "cpp" or "h" or "yml" or "yaml" or "ini" or "log" or "bat";
+        bool isText = sel[0].Extension is "txt" or "md" or "json" or "xml" or "cs" or "kt" or "cpp" or "h" or "yml" or "yaml" or "ini" or "log" or "bat";
+        OpenHexViewerForPath(sel[0].FullPath, isText);
+    }
+
+    private void OpenHexViewerForPath(string filePath, bool textMode)
+    {
+        _hexFilePath = filePath;
+        HexFileTitle = Path.GetFileName(filePath);
+        HexIsTextMode = textMode;
         LoadHexOrTextContent();
         IsHexModalOpen = true;
+    }
+
+    private void CloseHexViewer()
+    {
+        string path = _hexFilePath;
+        IsHexModalOpen = false;
+        if (!string.IsNullOrEmpty(path)) MarkRecentlyViewedAndScroll(path);
     }
 
     private void LoadHexOrTextContent()
@@ -1301,6 +1888,7 @@ public sealed class FileManagerViewModel : ViewModelBase
         var sel = GetSelectedItems();
         if (sel.Count == 0) return;
         var item = sel[0];
+        _propsFilePath = item.FullPath;
         PropsTitle = item.Name;
         var lines = new List<string>
         {
@@ -1326,12 +1914,18 @@ public sealed class FileManagerViewModel : ViewModelBase
         }
     }
 
+    private void ClosePropertiesModal()
+    {
+        string path = _propsFilePath;
+        IsPropsModalOpen = false;
+        if (!string.IsNullOrEmpty(path)) MarkRecentlyViewedAndScroll(path);
+    }
+
     public void HandleDroppedPaths(IEnumerable<string> paths)
     {
         var list = paths.Where(p => File.Exists(p) || Directory.Exists(p)).ToList();
         if (list.Count == 0) return;
-
-        if (list.Count == 1 && Directory.Exists(list[0])) { NavigateTo(list[0]); return; }
+        if (list.Count == 1 && Directory.Exists(list[0])) { NavigateTo(list[0], pushHistory: true); return; }
         if (list.Count == 1 && File.Exists(list[0]))
         {
             var magic = FileDetector.InspectFile(list[0]);
