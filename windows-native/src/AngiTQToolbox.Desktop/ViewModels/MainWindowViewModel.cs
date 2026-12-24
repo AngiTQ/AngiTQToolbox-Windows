@@ -27,6 +27,8 @@ public sealed class MainWindowViewModel : ViewModelBase
     private string _toastMessage = string.Empty;
     private bool _toastIsError;
     private bool _toastIsSuccess;
+    private string? _toastActionPath;
+    private bool _autoNestedExtract;
     private string _engineSummary = "正在加载原生引擎...";
     private string _ffmpegSummary = "检测中...";
     private string _customFfmpegPath;
@@ -40,6 +42,7 @@ public sealed class MainWindowViewModel : ViewModelBase
         _themeModeIndex = s.ThemeMode;
         _customFfmpegPath = s.CustomFfmpegPath;
         _selectedTabIndex = Math.Clamp(s.LastActiveTab, 0, 2);
+        _autoNestedExtract = s.AutoNestedExtract;
 
         CommonPasswords = new ObservableCollection<string>(AppSettingsStore.GetCommonPasswords());
 
@@ -93,6 +96,21 @@ public sealed class MainWindowViewModel : ViewModelBase
             ShowToast("已清空全部常用密码", isSuccess: true);
         });
         CancelClearAllPasswordsCommand = new RelayCommand(() => IsClearAllPwdConfirming = false);
+        ToastJumpToFileCommand = new RelayCommand(() =>
+        {
+            if (!string.IsNullOrWhiteSpace(ToastActionPath))
+                JumpToPathInFileManager(ToastActionPath);
+        });
+        ToastRevealInExplorerCommand = new RelayCommand(() =>
+        {
+            if (!string.IsNullOrWhiteSpace(ToastActionPath))
+                RevealInExplorer(ToastActionPath);
+        });
+        DismissToastCommand = new RelayCommand(() =>
+        {
+            _toastCts?.Cancel();
+            IsToastVisible = false;
+        });
     }
 
     public FilePickerViewModel FilePicker { get; } = new();
@@ -117,6 +135,9 @@ public sealed class MainWindowViewModel : ViewModelBase
     public ICommand PickFfmpegPathCommand { get; }
     public ICommand RequestClearAllPasswordsCommand { get; }
     public ICommand CancelClearAllPasswordsCommand { get; }
+    public ICommand ToastJumpToFileCommand { get; }
+    public ICommand ToastRevealInExplorerCommand { get; }
+    public ICommand DismissToastCommand { get; }
 
     public bool HasCommonPasswords => CommonPasswords.Count > 0;
     public string PasswordBookCountText => $"已存 {CommonPasswords.Count} 条";
@@ -189,6 +210,29 @@ public sealed class MainWindowViewModel : ViewModelBase
     public string ToastMessage { get => _toastMessage; private set => SetProperty(ref _toastMessage, value); }
     public bool ToastIsError { get => _toastIsError; private set => SetProperty(ref _toastIsError, value); }
     public bool ToastIsSuccess { get => _toastIsSuccess; private set => SetProperty(ref _toastIsSuccess, value); }
+    public string? ToastActionPath
+    {
+        get => _toastActionPath;
+        private set
+        {
+            if (SetProperty(ref _toastActionPath, value))
+                RaisePropertyChanged(nameof(HasToastAction));
+        }
+    }
+    public bool HasToastAction => !string.IsNullOrWhiteSpace(_toastActionPath);
+
+    public bool AutoNestedExtract
+    {
+        get => _autoNestedExtract;
+        set
+        {
+            if (SetProperty(ref _autoNestedExtract, value))
+            {
+                AppSettingsStore.Update(st => st.AutoNestedExtract = value);
+                FileManager.SyncAutoNestedExtractSetting(value);
+            }
+        }
+    }
 
     public string EngineSummary { get => _engineSummary; private set => SetProperty(ref _engineSummary, value); }
     public string FfmpegSummary { get => _ffmpegSummary; private set => SetProperty(ref _ffmpegSummary, value); }
@@ -207,6 +251,60 @@ public sealed class MainWindowViewModel : ViewModelBase
         AppManager.SubTabIndex = 1;
         AppManager.ApkFilePath = apkPath;
         _ = AppManager.AnalyzeApkAsync();
+    }
+
+    /// <summary>
+    /// Jumps directly into the in-app File Manager for any processed output file or folder.
+    /// If target is a directory, opens it directly; if target is a file, navigates to its parent
+    /// folder and highlights + scrolls to the exact item.
+    /// </summary>
+    public void JumpToPathInFileManager(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        string? resolved = path;
+        if (!File.Exists(resolved) && !Directory.Exists(resolved))
+        {
+            string? parent = Path.GetDirectoryName(resolved);
+            if (!string.IsNullOrEmpty(parent) && Directory.Exists(parent))
+                resolved = parent;
+            else
+            {
+                ShowToast("目标文件或目录不存在", isError: true);
+                return;
+            }
+        }
+        _toastCts?.Cancel();
+        IsToastVisible = false;
+        SelectedTabIndex = 0;
+        FileManager.NavigateAndHighlightPath(resolved);
+    }
+
+    public void RevealInExplorer(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        try
+        {
+            if (File.Exists(path))
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+            }
+            else if (Directory.Exists(path))
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
+            }
+            else
+            {
+                string? parent = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(parent) && Directory.Exists(parent))
+                    Process.Start(new ProcessStartInfo("explorer.exe", $"\"{parent}\"") { UseShellExecute = true });
+            }
+            _toastCts?.Cancel();
+            IsToastVisible = false;
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"打开资源管理器失败：{ex.Message}", isError: true);
+        }
     }
 
     public void RefreshRuntimeInfoAsync()
@@ -286,7 +384,7 @@ public sealed class MainWindowViewModel : ViewModelBase
         TaskStatus = "正在取消...";
     }
 
-    public void ShowToast(string message, bool isError = false, int durationMs = 3600, bool isSuccess = false)
+    public void ShowToast(string message, bool isError = false, int durationMs = 3600, bool isSuccess = false, string? actionPath = null)
     {
         Dispatcher.UIThread.Post(() =>
         {
@@ -296,9 +394,14 @@ public sealed class MainWindowViewModel : ViewModelBase
             ToastMessage = message;
             ToastIsError = isError;
             ToastIsSuccess = !isError && (isSuccess || message.Contains("完成") || message.Contains("成功") || message.Contains("已保存"));
+            bool hasAction = !isError && !string.IsNullOrWhiteSpace(actionPath) &&
+                             (File.Exists(actionPath) || Directory.Exists(actionPath) ||
+                              (!string.IsNullOrEmpty(Path.GetDirectoryName(actionPath)) && Directory.Exists(Path.GetDirectoryName(actionPath))));
+            ToastActionPath = hasAction ? actionPath : null;
             IsToastVisible = true;
 
-            _ = Task.Delay(durationMs, cts.Token).ContinueWith(t =>
+            int effectiveMs = hasAction && durationMs <= 4000 ? 7800 : durationMs;
+            _ = Task.Delay(effectiveMs, cts.Token).ContinueWith(t =>
             {
                 if (!t.IsCanceled)
                     Dispatcher.UIThread.Post(() => IsToastVisible = false);

@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Windows.Input;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using SkiaSharp;
@@ -9,7 +10,25 @@ using AngiTQToolbox.Core.Tools;
 
 namespace AngiTQToolbox.Desktop.ViewModels;
 
-public sealed record ToolCardInfo(string Id, string Title, string Subtitle, string Badge, string AccentHex, string IconPath);
+public sealed record ToolCardInfo(string Id, string Title, string Subtitle, string Badge, string AccentHex, string IconPath)
+{
+    public IBrush AccentBrush { get; } = CreateBrush(AccentHex, 255);
+    public IBrush AccentTintBrush { get; } = CreateBrush(AccentHex, 34);
+    public IBrush AccentBorderBrush { get; } = CreateBrush(AccentHex, 78);
+
+    private static IBrush CreateBrush(string hex, byte alpha)
+    {
+        try
+        {
+            var c = Color.Parse(hex);
+            return new SolidColorBrush(Color.FromArgb(alpha, c.R, c.G, c.B));
+        }
+        catch
+        {
+            return new SolidColorBrush(Color.FromArgb(alpha, 99, 102, 241));
+        }
+    }
+}
 
 public sealed class SelectableFileItem : ViewModelBase
 {
@@ -174,32 +193,50 @@ public sealed class RenamePreviewRow : ViewModelBase
 
 public sealed class MagicFixRow : ViewModelBase
 {
+    private string _filePath;
     private bool _isSelected;
     private bool _isFixed;
 
-    public MagicFixRow(string filePath, FileMagicResult magic, string? suggestedName, bool needsFix)
+    public MagicFixRow(SmartCorrectionItem plan)
     {
-        FilePath = filePath;
-        Magic = magic;
-        SuggestedName = suggestedName ?? string.Empty;
-        NeedsFix = needsFix;
-        _isSelected = needsFix;
+        Plan = plan;
+        _filePath = plan.FilePath;
+        SuggestedName = plan.SuggestedName ?? string.Empty;
+        NeedsFix = plan.NeedsFix && !string.IsNullOrWhiteSpace(plan.SuggestedName);
+        _isSelected = NeedsFix;
+        (BadgeBrush, BadgeBgBrush) = ResolveCategoryBrushes(plan.CategoryBadge, NeedsFix);
     }
 
-    public string FilePath { get; }
-    public string FileName => Path.GetFileName(FilePath);
-    public FileMagicResult Magic { get; }
-    public string DetectedLabel => $"{Magic.FormatName} (.{Magic.DetectedExt})";
+    public SmartCorrectionItem Plan { get; }
+    public string FilePath
+    {
+        get => _filePath;
+        set
+        {
+            if (SetProperty(ref _filePath, value))
+                RaisePropertyChanged(nameof(FileName));
+        }
+    }
+    public string FileName => Path.GetFileName(_filePath);
+    public string DetectedLabel => Plan.BinaryFormat != BinaryArchiveFormat.Unknown
+        ? SplitArchiveBinaryInspector.DisplayLabel(Plan.BinaryFormat)
+        : !string.IsNullOrWhiteSpace(Plan.DetectedMagicExt)
+            ? $".{Plan.DetectedMagicExt.ToUpperInvariant()}"
+            : "二进制校验";
+    public string CategoryBadge => _isFixed ? "已修复" : Plan.CategoryBadge;
+    public string DetailReason => Plan.Reason;
     public string SuggestedName { get; }
     public bool NeedsFix { get; }
-    public bool HasEmbedded => !string.IsNullOrEmpty(Magic.EmbeddedArchiveFormat);
+    public bool CanFixNow => NeedsFix && !_isFixed;
+    public IBrush BadgeBrush { get; }
+    public IBrush BadgeBgBrush { get; }
     public string StatusText => _isFixed
-        ? "已修复"
-        : HasEmbedded
-            ? $"内嵌 {Magic.EmbeddedArchiveFormat!.ToUpperInvariant()}"
-            : NeedsFix
-                ? $"建议 → {SuggestedName}"
-                : "格式一致";
+        ? $"已修复为 {FileName}"
+        : NeedsFix
+            ? $"建议修正 → {SuggestedName}"
+            : Plan.CategoryBadge.Contains("图种") || Plan.CategoryBadge.Contains("内嵌")
+                ? "检测到图种 / 尾部隐藏归档"
+                : "校验通过 · 后缀一致";
 
     public bool IsSelected { get => _isSelected; set => SetProperty(ref _isSelected, value); }
     public bool IsFixed
@@ -208,8 +245,27 @@ public sealed class MagicFixRow : ViewModelBase
         set
         {
             if (SetProperty(ref _isFixed, value))
+            {
                 RaisePropertyChanged(nameof(StatusText));
+                RaisePropertyChanged(nameof(CategoryBadge));
+                RaisePropertyChanged(nameof(CanFixNow));
+            }
         }
+    }
+
+    private static (IBrush Fg, IBrush Bg) ResolveCategoryBrushes(string badge, bool needsFix)
+    {
+        if (badge.Contains("伪分卷"))
+            return (new SolidColorBrush(Color.Parse("#D97706")), new SolidColorBrush(Color.FromArgb(36, 245, 158, 11)));
+        if (badge.Contains("真分卷") || badge.Contains("分卷纠错"))
+            return (new SolidColorBrush(Color.Parse("#DC2626")), new SolidColorBrush(Color.FromArgb(34, 239, 68, 68)));
+        if (badge.Contains("混淆"))
+            return (new SolidColorBrush(Color.Parse("#7C3AED")), new SolidColorBrush(Color.FromArgb(34, 139, 92, 246)));
+        if (badge.Contains("图种") || badge.Contains("内嵌"))
+            return (new SolidColorBrush(Color.Parse("#0284C7")), new SolidColorBrush(Color.FromArgb(34, 14, 165, 233)));
+        if (needsFix)
+            return (new SolidColorBrush(Color.Parse("#EA580C")), new SolidColorBrush(Color.FromArgb(34, 249, 115, 22)));
+        return (new SolidColorBrush(Color.Parse("#059669")), new SolidColorBrush(Color.FromArgb(32, 16, 185, 129)));
     }
 }
 
@@ -218,6 +274,8 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
     private readonly MainWindowViewModel _host;
     private readonly string _confusionTempDir;
     private string? _activeToolId;
+    private string _lastOutputPath = string.Empty;
+    private string _lastOutputSummary = string.Empty;
 
     // 1. Batch Compress
     private string _batchFormat = "zip";
@@ -345,7 +403,7 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
                 "M4,4H7L9,2H15L17,4H20A2,2 0 0,1 22,6V18A2,2 0 0,1 20,20H4A2,2 0 0,1 2,18V6A2,2 0 0,1 4,4M12,7A5,5 0 0,0 7,12A5,5 0 0,0 12,17A5,5 0 0,0 17,12A5,5 0 0,0 12,7Z"),
             new ToolCardInfo("batch_rename", "批量重命名", "占位符模板、正则替换、大小写转换、冲突检测与一键撤销", "智能预览", "#6366F1",
                 "M15,16L11,20H21V16H15M12.06,7.19L3,16.25V20H6.75L15.81,10.94L12.06,7.19M18.71,8.04C19.1,7.65 19.1,7 18.71,6.63L16.37,4.29C16,3.9 15.35,3.9 14.96,4.29L13.13,6.12L16.88,9.87L18.71,8.04Z"),
-            new ToolCardInfo("magic_detect", "文件头识别与纠错", "批量深度读取二进制魔数，自动识别伪装后缀并一键修复", "魔数引擎", "#EF4444",
+            new ToolCardInfo("magic_detect", "真伪分卷与后缀纠错", "深度解析 7Z/ZIP/RAR 底层结构，识别伪分卷、混淆后缀与错乱扩展名并两阶段安全修复", "真伪分卷", "#F97316",
                 "M15.5,14H14.71L14.43,13.73C15.41,12.59 16,11.11 16,9.5A6.5,6.5 0 0,0 9.5,3A6.5,6.5 0 0,0 3,9.5A6.5,6.5 0 0,0 9.5,16C11.11,16 12.59,15.41 13.73,14.43L14,14.71V15.5L19,20.49L20.49,19L15.5,14M9.5,14A4.5,4.5 0 0,1 5,9.5A4.5,4.5 0 0,1 9.5,5A4.5,4.5 0 0,1 14,9.5A4.5,4.5 0 0,1 9.5,14Z")
         ];
 
@@ -354,6 +412,21 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
         // Hub & navigation
         OpenToolCommand = new RelayCommand(p => { if (p is string id) OpenTool(id); });
         ReturnToHubCommand = new RelayCommand(() => ActiveToolId = null);
+        JumpToLastOutputCommand = new RelayCommand(() =>
+        {
+            if (!string.IsNullOrWhiteSpace(LastOutputPath))
+                _host.JumpToPathInFileManager(LastOutputPath);
+        });
+        RevealLastOutputCommand = new RelayCommand(() =>
+        {
+            if (!string.IsNullOrWhiteSpace(LastOutputPath))
+                _host.RevealInExplorer(LastOutputPath);
+        });
+        ClearLastOutputCommand = new RelayCommand(() =>
+        {
+            LastOutputPath = string.Empty;
+            LastOutputSummary = string.Empty;
+        });
 
         // Tool 1: Batch Compress
         BatchAddFilesCommand = new RelayCommand(async () => await AddBatchFilesAsync(false));
@@ -595,11 +668,16 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
                 catch (Exception ex) { _host.ShowToast($"扫描失败: {ex.Message}", isError: true); }
             }
         });
-        MagicClearCommand = new RelayCommand(() => { MagicRows.Clear(); RaisePropertyChanged(nameof(MagicFixSelectedText)); });
+        MagicClearCommand = new RelayCommand(() => { MagicRows.Clear(); RaisePropertyChanged(nameof(MagicFixSelectedText)); RaisePropertyChanged(nameof(MagicSummaryText)); });
         MagicSelectAllCommand = new RelayCommand(() => { foreach (var r in MagicRows) if (r.NeedsFix && !r.IsFixed) r.IsSelected = true; RaisePropertyChanged(nameof(MagicFixSelectedText)); });
         MagicInvertSelectCommand = new RelayCommand(() => { foreach (var r in MagicRows) if (r.NeedsFix && !r.IsFixed) r.IsSelected = !r.IsSelected; RaisePropertyChanged(nameof(MagicFixSelectedText)); });
         MagicFixOneCommand = new RelayCommand(p => { if (p is MagicFixRow row) FixMagicRows([row]); });
         MagicFixSelectedCommand = new RelayCommand(() => FixMagicRows(MagicRows.Where(r => r.IsSelected && r.NeedsFix && !r.IsFixed).ToList()));
+        MagicJumpToItemCommand = new RelayCommand(p =>
+        {
+            if (p is MagicFixRow row && !string.IsNullOrWhiteSpace(row.FilePath))
+                _host.JumpToPathInFileManager(row.FilePath);
+        });
 
         RefreshFfmpegStatus();
     }
@@ -1023,8 +1101,50 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
     public ICommand RunBatchRenameCommand { get; }
     public ICommand UndoBatchRenameCommand { get; }
 
+    // Persistent Output Result Jump Bar (shown after any tool completes)
+    public string LastOutputPath
+    {
+        get => _lastOutputPath;
+        private set
+        {
+            if (SetProperty(ref _lastOutputPath, value))
+                RaisePropertyChanged(nameof(HasLastOutput));
+        }
+    }
+    public string LastOutputSummary { get => _lastOutputSummary; private set => SetProperty(ref _lastOutputSummary, value); }
+    public bool HasLastOutput => !string.IsNullOrWhiteSpace(_lastOutputPath);
+    public ICommand JumpToLastOutputCommand { get; }
+    public ICommand RevealLastOutputCommand { get; }
+    public ICommand ClearLastOutputCommand { get; }
+
+    private void RecordOutputAndToast(string message, string? outputPath, bool isError = false, bool isSuccess = false)
+    {
+        if (!isError && isSuccess && !string.IsNullOrWhiteSpace(outputPath))
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                LastOutputPath = outputPath;
+                LastOutputSummary = message;
+            });
+        }
+        _host.ShowToast(message, isError: isError, isSuccess: isSuccess, actionPath: (!isError && isSuccess) ? outputPath : null);
+    }
+
     // Tool 8 Properties & Commands
-    public string MagicFixSelectedText => $"修复选中 ({MagicRows.Count(r => r.IsSelected && r.NeedsFix && !r.IsFixed)})";
+    public string MagicFixSelectedText => $"一键纠错修复 ({MagicRows.Count(r => r.IsSelected && r.NeedsFix && !r.IsFixed)})";
+    public string MagicSummaryText
+    {
+        get
+        {
+            if (MagicRows.Count == 0)
+                return "支持 7Z / ZIP / ZIP64 / RAR4 / RAR5 真伪分卷判定、网盘删字/混淆分卷还原与二进制魔数纠错";
+            int pending = MagicRows.Count(r => r.NeedsFix && !r.IsFixed);
+            int done = MagicRows.Count(r => r.IsFixed);
+            int falseSplits = MagicRows.Count(r => r.Plan.BinaryVerdict == BinarySplitVerdict.StandaloneComplete && r.NeedsFix);
+            int trueSplits = MagicRows.Count(r => r.Plan.BinaryVerdict is BinarySplitVerdict.TrueMultiVolume or BinarySplitVerdict.ContinuationSlice && r.NeedsFix);
+            return $"共扫描 {MagicRows.Count} 项 · 待修复 {pending} 项 · 已修复 {done} 项（伪分卷 {falseSplits} / 真分卷纠错 {trueSplits}）";
+        }
+    }
     public ICommand MagicAddFilesCommand { get; }
     public ICommand MagicScanFolderCommand { get; }
     public ICommand MagicClearCommand { get; }
@@ -1032,6 +1152,7 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
     public ICommand MagicInvertSelectCommand { get; }
     public ICommand MagicFixOneCommand { get; }
     public ICommand MagicFixSelectedCommand { get; }
+    public ICommand MagicJumpToItemCommand { get; }
 
     // ===================== PUBLIC ENTRY POINTS =====================
 
@@ -1142,7 +1263,7 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
                 outFile = FileOperationsEngine.DeduplicatePath(outFile);
                 var opts = new CompressOptions(fmt, 5, pwd);
                 var res = await ArchiveEngine.CompressAsync(items, outFile, opts, report, ct);
-                _host.ShowToast(res.Success ? $"合并压缩完成：{Path.GetFileName(outFile)}" : res.Message, isError: !res.Success, isSuccess: res.Success);
+                RecordOutputAndToast(res.Success ? $"合并压缩完成：{Path.GetFileName(outFile)}" : res.Message, res.OutputPath ?? outFile, isError: !res.Success, isSuccess: res.Success);
             }
             else
             {
@@ -1158,7 +1279,7 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
                         (p, m) => report((idx + p) / items.Count, $"[{idx + 1}/{items.Count}] {Path.GetFileName(src)}"), ct);
                     if (res.Success) ok++;
                 }
-                _host.ShowToast($"逐个压缩完成：{ok}/{items.Count} 项成功", isSuccess: ok == items.Count, isError: ok == 0);
+                RecordOutputAndToast($"逐个压缩完成：{ok}/{items.Count} 项成功", BatchOutputDir, isError: ok == 0, isSuccess: ok > 0);
             }
         });
     }
@@ -1208,6 +1329,7 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
         {
             int ok = 0;
             string lastErr = string.Empty;
+            string? lastOut = null;
             for (int i = 0; i < items.Count; i++)
             {
                 ct.ThrowIfCancellationRequested();
@@ -1228,9 +1350,9 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
                 int idx = i;
                 var res = await EzConvertEngine.ConvertAsync(src, outFile, opts, AppSettingsStore.Current.CustomFfmpegPath,
                     (p, m) => report((idx + p) / items.Count, $"[{idx + 1}/{items.Count}] {Path.GetFileName(src)} · {m}"), ct);
-                if (res.Success) ok++; else lastErr = res.Message;
+                if (res.Success) { ok++; lastOut = outFile; } else lastErr = res.Message;
             }
-            _host.ShowToast(ok > 0 ? $"转换完成：{ok}/{items.Count} 项成功" : $"转换失败：{lastErr}", isError: ok == 0, isSuccess: ok == items.Count);
+            RecordOutputAndToast(ok > 0 ? $"转换完成：{ok}/{items.Count} 项成功" : $"转换失败：{lastErr}", items.Count == 1 ? lastOut : EzOutputDir, isError: ok == 0, isSuccess: ok > 0);
         });
     }
 
@@ -1260,6 +1382,7 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
         {
             int ok = 0;
             string lastErr = string.Empty;
+            string? lastMp4 = null;
             for (int i = 0; i < selected.Count; i++)
             {
                 ct.ThrowIfCancellationRequested();
@@ -1269,11 +1392,11 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
                 report((float)i / selected.Count, $"[{i + 1}/{selected.Count}] 正在合并 {item.Title}");
                 var res = await BiliMergeEngine.MergeAsync(item.VideoM4sPath, item.AudioM4sPath, outMp4,
                     AppSettingsStore.Current.CustomFfmpegPath, BiliDeleteSource, ct);
-                if (res.Success) ok++; else lastErr = res.Message;
+                if (res.Success) { ok++; lastMp4 = outMp4; } else lastErr = res.Message;
             }
             report(1f, "合并完成");
-            _host.ShowToast(ok > 0 ? $"合并完成：{ok}/{selected.Count} 个视频已输出至 {BiliOutputDir}" : $"合并失败：{lastErr}",
-                isError: ok == 0, isSuccess: ok == selected.Count);
+            RecordOutputAndToast(ok > 0 ? $"合并完成：{ok}/{selected.Count} 个视频已输出至 {BiliOutputDir}" : $"合并失败：{lastErr}",
+                selected.Count == 1 ? lastMp4 : BiliOutputDir, isError: ok == 0, isSuccess: ok > 0);
             if (BiliDeleteSource && ok > 0)
                 Dispatcher.UIThread.Post(ScanBiliCache);
         });
@@ -1296,7 +1419,7 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
             var res = await BiliMergeEngine.MergeAsync(BiliManualVideo, BiliManualAudio, outMp4,
                 AppSettingsStore.Current.CustomFfmpegPath, BiliDeleteSource, ct);
             report(1f, res.Message);
-            _host.ShowToast(res.Success ? $"合并完成：{Path.GetFileName(outMp4)}" : res.Message, isError: !res.Success, isSuccess: res.Success);
+            RecordOutputAndToast(res.Success ? $"合并完成：{Path.GetFileName(outMp4)}" : res.Message, outMp4, isError: !res.Success, isSuccess: res.Success);
         });
     }
 
@@ -1317,7 +1440,7 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
         {
             var res = await FileCamouflageEngine.CreateSeedAsync(
                 CamoCoverPath, payloads, outPath, CamoFormat, CamoPassword, CamoDirectAppend, report, ct);
-            _host.ShowToast(res.Success ? $"图种制作成功：{Path.GetFileName(outPath)}" : res.Message, isError: !res.Success, isSuccess: res.Success);
+            RecordOutputAndToast(res.Success ? $"图种制作成功：{Path.GetFileName(outPath)}" : res.Message, outPath, isError: !res.Success, isSuccess: res.Success);
         });
     }
 
@@ -1364,14 +1487,15 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
                     string extractDir = FileOperationsEngine.DeduplicatePath(
                         Path.Combine(CamoRestoreOutputDir, Path.GetFileNameWithoutExtension(restoredFile)));
                     var exRes = await ArchiveEngine.ExtractAsync(restoredFile, extractDir,
-                        new ExtractOptions(CamoRestorePassword), (p, m) => report(0.4f + p * 0.6f, m), ct);
-                    _host.ShowToast(exRes.Success ? $"已还原并解压到：{extractDir}" : $"归档已还原，但解压失败：{exRes.Message}",
-                        isError: !exRes.Success, isSuccess: exRes.Success);
+                        new ExtractOptions(CamoRestorePassword, ExtractToSubfolder: false, NestedExtract: AppSettingsStore.Current.AutoNestedExtract, PasswordBook: AppSettingsStore.GetCommonPasswords()),
+                        (p, m) => report(0.4f + p * 0.6f, m), ct);
+                    RecordOutputAndToast(exRes.Success ? $"已还原并解压到：{extractDir}" : $"归档已还原，但解压失败：{exRes.Message}",
+                        exRes.Success ? extractDir : restoredFile, isError: !exRes.Success, isSuccess: exRes.Success);
                     return;
                 }
             }
             report(1f, "还原完成");
-            _host.ShowToast(res.Message, isSuccess: true);
+            RecordOutputAndToast(res.Message, CamoRestoreOutputDir, isSuccess: true);
         });
     }
 
@@ -1482,7 +1606,7 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
         string? dest = await _host.FilePicker.PickSaveFileAsync("保存当前图片", defaultName, Path.GetDirectoryName(CurrentConfusionItem.OriginalPath), ["png"]);
         if (string.IsNullOrEmpty(dest)) return;
         File.Copy(CurrentConfusionItem.WorkingPath, dest, overwrite: true);
-        _host.ShowToast($"已保存：{Path.GetFileName(dest)}", isSuccess: true);
+        RecordOutputAndToast($"已保存：{Path.GetFileName(dest)}", dest, isSuccess: true);
     }
 
     private async Task SaveConfusionBatchAsync()
@@ -1502,7 +1626,7 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
             }
             catch { }
         }
-        _host.ShowToast($"批量保存完成：{ok}/{ConfusionQueue.Count} 张", isSuccess: ok > 0);
+        RecordOutputAndToast($"批量保存完成：{ok}/{ConfusionQueue.Count} 张", dir, isError: ok == 0, isSuccess: ok > 0);
     }
 
     private void RestoreConfusionCurrent()
@@ -1633,7 +1757,7 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
             var res = ExifToolEngine.EditJpegExifLossless(path, path, ExifDateTimeOriginal, ExifMake, ExifModel, ExifSoftware);
             Dispatcher.UIThread.Post(() =>
             {
-                _host.ShowToast(res.Message, isError: !res.Success, isSuccess: res.Success);
+                RecordOutputAndToast(res.Message, path, isError: !res.Success, isSuccess: res.Success);
                 if (res.Success) InspectCurrentExif();
             });
         });
@@ -1668,7 +1792,7 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
                 }
                 InspectCurrentExif();
             });
-            _host.ShowToast($"无损隐私清理完成：{ok}/{targets.Count} 张 JPEG 已清除元数据", isError: ok == 0, isSuccess: ok > 0);
+            RecordOutputAndToast($"无损隐私清理完成：{ok}/{targets.Count} 张 JPEG 已清除元数据", targets.FirstOrDefault(), isError: ok == 0, isSuccess: ok > 0);
         });
     }
 
@@ -1678,7 +1802,7 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
         string? refFile = await _host.FilePicker.PickSingleFileAsync("选择参考照片（复制其 EXIF 到当前照片）", null, ["jpg", "jpeg"]);
         if (string.IsNullOrEmpty(refFile)) return;
         var res = ExifToolEngine.CloneExifFromReference(refFile, CurrentExifItem.FilePath);
-        _host.ShowToast(res.Message, isError: !res.Success, isSuccess: res.Success);
+        RecordOutputAndToast(res.Message, CurrentExifItem.FilePath, isError: !res.Success, isSuccess: res.Success);
         if (res.Success) InspectCurrentExif();
     }
 
@@ -1686,7 +1810,7 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
     {
         if (CurrentExifItem == null) { _host.ShowToast("请先选择照片", isError: true); return; }
         var res = ExifToolEngine.SyncFileDateFromExif(CurrentExifItem.FilePath);
-        _host.ShowToast(res.Message, isError: !res.Success, isSuccess: res.Success);
+        RecordOutputAndToast(res.Message, CurrentExifItem.FilePath, isError: !res.Success, isSuccess: res.Success);
         if (res.Success) InspectCurrentExif();
     }
 
@@ -1694,7 +1818,7 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
     {
         if (CurrentExifItem == null) { _host.ShowToast("请先选择照片", isError: true); return; }
         var res = ExifToolEngine.WriteFileDateToExif(CurrentExifItem.FilePath);
-        _host.ShowToast(res.Message, isError: !res.Success, isSuccess: res.Success);
+        RecordOutputAndToast(res.Message, CurrentExifItem.FilePath, isError: !res.Success, isSuccess: res.Success);
         if (res.Success) InspectCurrentExif();
     }
 
@@ -1761,7 +1885,7 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
             RebuildRenamePreview();
             RaisePropertyChanged(nameof(CanUndoRename));
             RaisePropertyChanged(nameof(RenameUndoButtonText));
-            _host.ShowToast($"批量重命名完成：已更新 {undo.Count} 项", isSuccess: true);
+            RecordOutputAndToast($"批量重命名完成：已更新 {undo.Count} 项", undo.FirstOrDefault()?.OriginalPath, isSuccess: true);
         }
         catch (Exception ex)
         {
@@ -1791,56 +1915,75 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
         }
     }
 
-    // ===================== TOOL 8: MAGIC DETECT =====================
+    // ===================== TOOL 8: TRUE/FALSE SPLIT & MAGIC DETECT =====================
 
     private async Task ScanMagicFilesAsync(IReadOnlyList<string> paths)
     {
         if (paths.Count == 0) return;
-        var rows = await Task.Run(() =>
-        {
-            var list = new List<MagicFixRow>();
-            foreach (string p in paths)
-            {
-                if (!File.Exists(p)) continue;
-                var magic = FileDetector.InspectFile(p);
-                string curExt = Path.GetExtension(p).TrimStart('.').ToLowerInvariant();
-                bool needsFix = magic.IsDisguised && !string.IsNullOrEmpty(magic.DetectedExt) && !string.Equals(curExt, magic.DetectedExt, StringComparison.OrdinalIgnoreCase);
-                string? suggested = needsFix ? $"{Path.GetFileNameWithoutExtension(p)}.{magic.DetectedExt}" : null;
-                list.Add(new MagicFixRow(p, magic, suggested, needsFix));
-            }
-            return list;
-        });
 
-        foreach (var r in rows)
+        // Combine existing scanned files with newly added paths so sibling split volumes in the same folder
+        // are analyzed together for accurate 7Z/ZIP/RAR topology reconstruction!
+        var combined = MagicRows.Where(r => !r.IsFixed).Select(r => r.FilePath)
+            .Concat(paths)
+            .Where(File.Exists)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var plans = await Task.Run(() => SplitArchiveBinaryInspector.PlanBatchCorrections(combined));
+
+        var fixedRows = MagicRows.Where(r => r.IsFixed).ToList();
+        MagicRows.Clear();
+        foreach (var f in fixedRows) MagicRows.Add(f);
+        foreach (var plan in plans)
         {
-            if (!MagicRows.Any(x => string.Equals(x.FilePath, r.FilePath, StringComparison.OrdinalIgnoreCase)))
-                MagicRows.Add(r);
+            if (!MagicRows.Any(x => string.Equals(x.FilePath, plan.FilePath, StringComparison.OrdinalIgnoreCase)))
+                MagicRows.Add(new MagicFixRow(plan));
         }
+
         RaisePropertyChanged(nameof(MagicFixSelectedText));
-        int fixCount = rows.Count(r => r.NeedsFix);
-        _host.ShowToast($"已扫描 {rows.Count} 个文件，其中 {fixCount} 项检测到后缀不符", isSuccess: true);
+        RaisePropertyChanged(nameof(MagicSummaryText));
+
+        int fixCount = plans.Count(p => p.NeedsFix);
+        int falseSplits = plans.Count(p => p.BinaryVerdict == BinarySplitVerdict.StandaloneComplete && p.NeedsFix);
+        int trueSplits = plans.Count(p => p.BinaryVerdict is BinarySplitVerdict.TrueMultiVolume or BinarySplitVerdict.ContinuationSlice && p.NeedsFix);
+        string msg = fixCount > 0
+            ? $"扫描 {plans.Count} 个文件：发现 {fixCount} 项待纠错（伪分卷 {falseSplits} / 真分卷 {trueSplits}）"
+            : $"扫描 {plans.Count} 个文件：全部校验正常，未发现错乱后缀或伪分卷";
+        _host.ShowToast(msg, isSuccess: true);
     }
 
     private void FixMagicRows(List<MagicFixRow> rows)
     {
         if (rows.Count == 0) { _host.ShowToast("没有可修复的勾选项目", isError: true); return; }
+
+        var jobs = rows
+            .Where(r => !string.IsNullOrWhiteSpace(r.SuggestedName))
+            .Select(r => (r.FilePath, r.SuggestedName))
+            .ToList();
+        var results = SplitArchiveBinaryInspector.ExecutePlannedBatchRenames(jobs);
+        var bySource = results.ToDictionary(r => r.OriginalPath, r => r.FinalPath, StringComparer.OrdinalIgnoreCase);
+
         int ok = 0;
+        string? firstFixedPath = null;
         foreach (var row in rows)
         {
-            if (string.IsNullOrWhiteSpace(row.SuggestedName)) continue;
-            try
+            if (bySource.TryGetValue(row.FilePath, out string? finalPath) && !string.IsNullOrWhiteSpace(finalPath))
             {
-                string dir = Path.GetDirectoryName(row.FilePath) ?? ".";
-                string target = FileOperationsEngine.DeduplicatePath(Path.Combine(dir, row.SuggestedName));
-                File.Move(row.FilePath, target);
+                row.FilePath = finalPath;
                 row.IsFixed = true;
                 row.IsSelected = false;
+                firstFixedPath ??= finalPath;
                 ok++;
             }
-            catch { }
         }
+
         RaisePropertyChanged(nameof(MagicFixSelectedText));
-        _host.ShowToast($"后缀纠错完成：已修复 {ok}/{rows.Count} 项", isError: ok == 0, isSuccess: ok > 0);
+        RaisePropertyChanged(nameof(MagicSummaryText));
+        RecordOutputAndToast(
+            $"真伪分卷与后缀纠错完成：已修复 {ok}/{rows.Count} 项",
+            firstFixedPath,
+            isError: ok == 0,
+            isSuccess: ok > 0);
     }
 
     private static string SanitizeFileName(string name)

@@ -175,6 +175,9 @@ public sealed class AppManagerViewModel : ViewModelBase
     public bool IsApkTab => _subTabIndex == 1;
 
     public string WindowsTabLabel => $"Windows 软件 ({_allApps.Count})";
+    public string FilteredCountText => InstalledApps.Count == _allApps.Count
+        ? $"共 {_allApps.Count} 款应用"
+        : $"已筛选 {InstalledApps.Count} / {_allApps.Count} 款";
 
     public bool IsScanning { get => _isScanning; private set => SetProperty(ref _isScanning, value); }
     public string StatusText { get => _statusText; private set => SetProperty(ref _statusText, value); }
@@ -348,6 +351,7 @@ public sealed class AppManagerViewModel : ViewModelBase
 
         InstalledApps.Clear();
         foreach (var item in q) InstalledApps.Add(item);
+        RaisePropertyChanged(nameof(FilteredCountText));
     }
 
     public async Task AnalyzeApkAsync()
@@ -409,8 +413,12 @@ public sealed class AppManagerViewModel : ViewModelBase
 
         await _host.RunGlobalTaskAsync($"解包 {Path.GetFileName(src)}", async (report, ct) =>
         {
-            var res = await ArchiveEngine.ExtractAsync(src, target, new ExtractOptions(), report, ct);
-            _host.ShowToast(res.Success ? $"安装包已解包至：{target}" : res.Message, isError: !res.Success, isSuccess: res.Success);
+            var res = await ArchiveEngine.ExtractAsync(src, target, new ExtractOptions(ExtractToSubfolder: false, NestedExtract: false), report, ct);
+            _host.ShowToast(
+                res.Success ? $"安装包已解包至：{target}" : res.Message,
+                isError: !res.Success,
+                isSuccess: res.Success,
+                actionPath: res.Success ? target : null);
         });
     }
 }

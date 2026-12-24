@@ -32,6 +32,8 @@ public sealed class AppSettingsData
     public bool RememberDecompressPassword { get; set; }
     public string SavedDecompressPasswordEnc { get; set; } = string.Empty;
     public List<string> CommonPasswordsEnc { get; set; } = [];
+    public bool AutoNestedExtract { get; set; } = true;
+    public bool DeleteSourceAfterExtract { get; set; }
 
     // FFmpeg & Advanced Tools Preferences
     public string CustomFfmpegPath { get; set; } = string.Empty;

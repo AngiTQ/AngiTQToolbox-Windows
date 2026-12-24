@@ -741,7 +741,11 @@
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
-          <CheckBox IsChecked="{Binding ExtractToSubfolder}" Content="自动创建同名子文件夹" FontSize="12" />
+          <StackPanel Spacing="6">
+            <CheckBox IsChecked="{Binding ExtractToSubfolder}" Content="自动创建同名子文件夹（TAR.GZ/BZ2/XZ 自动去除 .tar 后缀）" FontSize="12" />
+            <CheckBox IsChecked="{Binding ExtractNestedArchives}" Content="自动递归嵌套解压内层压缩包（最多 3 层，跳过 APK/Office）" FontSize="12" />
+            <CheckBox IsChecked="{Binding ExtractDeleteSource}" Content="解压成功后自动删除原压缩包（含分卷）" FontSize="12" />
+          </StackPanel>
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
             <Button Classes="glass-btn" Command="{Binding CloseExtractModalCommand}" Content="取消" />
             <Button Classes="primary" Command="{Binding ConfirmExtractCommand}" Content="开始解压" />
@@ -761,7 +765,11 @@
               <Run Text=" 组独立压缩包（自动合并多卷 RAR5/7z/ZIP 分卷，遇加密或损坏暂停等待重试或移入失败目录）。" />
             </TextBlock>
           </Border>
-          <CheckBox IsChecked="{Binding BatchExtractToTodayFolder}" Content="统一输出到当日日期子目录 (yyyyMMdd)" />
+          <StackPanel Spacing="6">
+            <CheckBox IsChecked="{Binding BatchExtractToTodayFolder}" Content="统一输出到当日日期子目录 (yyyyMMdd)" />
+            <CheckBox IsChecked="{Binding BatchExtractNestedArchives}" Content="自动递归嵌套解压内层压缩包（支持多层套娃）" />
+            <CheckBox IsChecked="{Binding BatchExtractDeleteSource}" Content="每组解压成功后删除原压缩包与分卷" />
+          </StackPanel>
           <TextBox Text="{Binding BatchExtractPassword}" PasswordChar="•" Watermark="预设密码（可选）" />
           <ItemsControl ItemsSource="{Binding CommonPasswords}">
             <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>

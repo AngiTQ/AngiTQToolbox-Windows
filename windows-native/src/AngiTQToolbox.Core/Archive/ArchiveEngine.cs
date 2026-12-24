@@ -1,3 +1,4 @@
+using System.Formats.Tar;
 using System.IO.Compression;
 using AngiTQToolbox.Core.Native;
 
@@ -17,9 +18,18 @@ public sealed record CompressOptions(
 public sealed record ExtractOptions(
     string Password = "",
     uint CodePage = 0,
-    bool ExtractToSubfolder = true);
+    bool ExtractToSubfolder = true,
+    bool NestedExtract = true,
+    int MaxNestedDepth = 3,
+    bool DeleteSourceAfterExtract = false,
+    IReadOnlyList<string>? PasswordBook = null);
 
-public sealed record OperationResult(bool Success, string Message, bool IsPasswordError = false, bool IsCancelled = false);
+public sealed record OperationResult(
+    bool Success,
+    string Message,
+    bool IsPasswordError = false,
+    bool IsCancelled = false,
+    string? OutputPath = null);
 
 public sealed record BinaryCorrectionPlanItem(string SourcePath, string TargetName, string Reason);
 
@@ -30,6 +40,22 @@ public static class ArchiveEngine
 
     public static readonly HashSet<string> StreamOnlyFormats = new(StringComparer.OrdinalIgnoreCase) { "gz", "bz2", "xz" };
     public static readonly HashSet<string> CompoundTarFormats = new(StringComparer.OrdinalIgnoreCase) { "tar.gz", "tar.bz2", "tar.xz" };
+
+    // Nested extraction whitelist & protection lists (100% synced with Android ArchiveEngine)
+    private static readonly HashSet<string> NestedExtractableExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "zip", "7z", "rar", "tar", "gz", "bz2", "xz", "tgz", "tbz", "tbz2", "txz", "zst", "tzst",
+        "cab", "arj", "lzh", "lha", "cpio"
+    };
+
+    private static readonly HashSet<string> ProtectedContainerExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "apk", "apks", "xapk", "apkm", "jar", "aar", "war", "ear",
+        "docx", "xlsx", "pptx", "docm", "xlsm", "pptm", "odt", "ods", "odp",
+        "epub", "cbz", "cbr", "cb7", "cbt", "iso", "img", "dmg", "wim",
+        "exe", "msi", "dll", "so", "deb", "rpm", "nupkg", "vsix", "crx", "xpi",
+        "jpg", "jpeg", "png", "gif", "webp", "bmp", "mp4", "mkv", "avi", "mov", "mp3", "flac", "wav", "pdf"
+    };
 
     public static bool IsCompoundTarNeeded(string format, IReadOnlyList<string> sourcePaths)
     {
@@ -48,34 +74,17 @@ public static class ArchiveEngine
         return Path.Combine(targetDir, cleanBase + suffix);
     }
 
+    /// <summary>
+    /// Full Android-parity binary split & magic-header scanner.
+    /// Detects false splits, true split topology errors, obfuscated names, and extension mismatches.
+    /// </summary>
     public static List<BinaryCorrectionPlanItem> ScanBinaryCorrections(IEnumerable<string> filePaths)
     {
-        var results = new List<BinaryCorrectionPlanItem>();
-        foreach (string path in filePaths)
-        {
-            if (!File.Exists(path)) continue;
-            string name = Path.GetFileName(path);
-
-            // 1. Check disguised split-extension cleanup (e.g. .7z.001删 / .part1.rar.mp4)
-            string? cleanSplit = SplitArchiveAdvancedEngine.SuggestCleanSplitName(path);
-            if (!string.IsNullOrWhiteSpace(cleanSplit) && !cleanSplit.Equals(name, StringComparison.OrdinalIgnoreCase))
-            {
-                results.Add(new BinaryCorrectionPlanItem(path, cleanSplit, "检测到网盘伪装/污染分卷后缀"));
-                continue;
-            }
-
-            // 2. Check binary magic mismatch
-            var magic = FileDetector.InspectFile(path);
-            if (magic.IsDisguised && !string.IsNullOrWhiteSpace(magic.DetectedExt) && magic.DetectedExt != "bin")
-            {
-                string fixedName = $"{Path.GetFileNameWithoutExtension(path)}.{magic.DetectedExt}";
-                if (!fixedName.Equals(name, StringComparison.OrdinalIgnoreCase))
-                {
-                    results.Add(new BinaryCorrectionPlanItem(path, fixedName, $"文件头真实格式为 {magic.FormatName} (.{magic.DetectedExt})，与当前扩展名不符"));
-                }
-            }
-        }
-        return results;
+        var planned = SplitArchiveBinaryInspector.PlanBatchCorrections(filePaths);
+        return planned
+            .Where(p => p.NeedsFix && !string.IsNullOrWhiteSpace(p.SuggestedName))
+            .Select(p => new BinaryCorrectionPlanItem(p.FilePath, p.SuggestedName!, $"【{p.CategoryBadge}】{p.Reason}"))
+            .ToList();
     }
 
     public static Task<OperationResult> ExtractAsync(
@@ -96,61 +105,451 @@ public static class ArchiveEngine
                 finalDest = Path.Combine(destDir, SplitArchiveHelper.GetArchiveBaseName(group.PrimaryFile));
             Directory.CreateDirectory(finalDest);
 
-            if (group.Format == "rar" || magic.EmbeddedArchiveFormat == "rar")
+            // Outer extraction (with automatic compound TAR.GZ / TAR.BZ2 / TAR.XZ unwrap!)
+            var outerRes = ExtractSingleArchiveInternal(
+                group,
+                magic,
+                finalDest,
+                options.Password,
+                options.CodePage,
+                onProgress: options.NestedExtract
+                    ? (p, m) => onProgress?.Invoke(p * 0.85f, m)
+                    : onProgress,
+                ct);
+
+            if (!outerRes.Success)
+                return outerRes;
+
+            // Recursive nested archive extraction (Android parity)
+            int nestedCount = 0;
+            if (options.NestedExtract && options.MaxNestedDepth > 0 && !ct.IsCancellationRequested)
             {
-                long offset = magic.EmbeddedArchiveFormat == "rar" ? magic.EmbeddedArchiveOffset : 0L;
-                int rarCode = NativeCoreBridge.ExtractRar(group.PrimaryFile, finalDest, options.Password, offset, onProgress, ct);
-                if (rarCode == 0) return new OperationResult(true, $"解压完成：{finalDest}");
-                if (rarCode == -999 || ct.IsCancellationRequested) return new OperationResult(false, "已取消解压", IsCancelled: true);
-                if (rarCode is 22 or 24) return new OperationResult(false, "RAR 密码错误或缺失密码", IsPasswordError: true);
-                return new OperationResult(false, $"UnRAR 解压失败（错误码 {rarCode}）");
+                nestedCount = ExtractNestedArchivesRecursive(
+                    finalDest,
+                    options.Password,
+                    options.PasswordBook,
+                    options.CodePage,
+                    options.MaxNestedDepth,
+                    onProgress,
+                    ct);
             }
 
-            if (group.IsMultiVolume && NativeCoreBridge.IsLoaded)
+            // Optional delete source after successful extraction
+            if (options.DeleteSourceAfterExtract && !ct.IsCancellationRequested)
             {
-                onProgress?.Invoke(0.01f, "正在校验分卷密码与归档结构...");
-                int verify = NativeCoreBridge.VerifyPasswordMultiVolume(group.OrderedVolumes, group.Format, options.Password);
-                if (verify == 1)
-                    return new OperationResult(false, "压缩包密码错误或需要密码（0% 秒级预检拦截）", IsPasswordError: true);
-
-                var (rc, err) = NativeCoreBridge.DecompressMultiVolume(
-                    group.OrderedVolumes, finalDest, group.Format, options.Password, options.CodePage, onProgress, ct);
-                if (rc == 0) return new OperationResult(true, $"多分卷零拷贝解压完成：{finalDest}");
-                if (rc == 1 || ct.IsCancellationRequested) return new OperationResult(false, "已取消解压", IsCancelled: true);
-                return new OperationResult(false, string.IsNullOrWhiteSpace(err) ? "多分卷解压失败" : err, IsPasswordError: IsPasswordErrorMessage(err));
-            }
-
-            if (NativeCoreBridge.IsLoaded)
-            {
-                string fmt = magic.EmbeddedArchiveFormat ?? group.Format;
-                if (fmt == "7z")
+                foreach (string vol in group.OrderedVolumes)
                 {
-                    int enc = NativeCoreBridge.Is7zEncrypted(group.PrimaryFile);
-                    if (enc == 1 && string.IsNullOrEmpty(options.Password))
-                        return new OperationResult(false, "该 7z 压缩包已加密，请输入密码", IsPasswordError: true);
+                    try { if (File.Exists(vol)) File.Delete(vol); } catch { }
                 }
-
-                var (rc, err) = NativeCoreBridge.Decompress(
-                    group.PrimaryFile, finalDest, fmt, options.Password, options.CodePage, onProgress, ct);
-                if (rc == 0) return new OperationResult(true, $"解压完成：{finalDest}");
-                if (rc == 1 || ct.IsCancellationRequested) return new OperationResult(false, "已取消解压", IsCancelled: true);
-                return new OperationResult(false, string.IsNullOrWhiteSpace(err) ? "解压失败" : err, IsPasswordError: IsPasswordErrorMessage(err));
             }
 
-            if (group.Format == "zip")
-            {
-                ZipFile.ExtractToDirectory(group.PrimaryFile, finalDest, overwriteFiles: true);
-                onProgress?.Invoke(1.0f, "完成");
-                return new OperationResult(true, $"ZIP 解压完成：{finalDest}");
-            }
-
-            return new OperationResult(false, "原生压缩引擎 angitq-core.dll 未加载");
+            onProgress?.Invoke(1.0f, "解压完成");
+            string summary = nestedCount > 0
+                ? $"解压完成（已自动嵌套解压 {nestedCount} 个内层压缩包）：{finalDest}"
+                : $"解压完成：{finalDest}";
+            return new OperationResult(true, summary, OutputPath: finalDest);
+        }
+        catch (OperationCanceledException)
+        {
+            return new OperationResult(false, "已取消解压", IsCancelled: true);
         }
         catch (Exception ex)
         {
             return new OperationResult(false, ex.Message, IsPasswordError: IsPasswordErrorMessage(ex.Message));
         }
     }, ct);
+
+    private static OperationResult ExtractSingleArchiveInternal(
+        SplitVolumeGroup group,
+        FileMagicResult magic,
+        string finalDest,
+        string password,
+        uint codePage,
+        Action<float, string>? onProgress,
+        CancellationToken ct)
+    {
+        string fmt = (magic.EmbeddedArchiveFormat ?? group.Format).ToLowerInvariant();
+        bool isCompoundOrStream =
+            SplitArchiveHelper.IsCompoundTarArchiveName(group.PrimaryFile) ||
+            fmt is "gz" or "bz2" or "xz" or "zst";
+
+        if (isCompoundOrStream)
+        {
+            return ExtractCompoundOrStreamArchive(group, fmt, finalDest, password, codePage, onProgress, ct);
+        }
+
+        return ExtractRawArchiveDirect(group, magic, fmt, finalDest, password, codePage, onProgress, ct);
+    }
+
+    /// <summary>
+    /// Extracts .tar.gz / .tar.bz2 / .tar.xz / .tgz / .tbz2 / .txz / .gz / .bz2 / .xz cleanly:
+    /// Stage 1 decompresses outer stream into a temp stage dir;
+    /// if the unpacked single file is a TAR (by extension or POSIX/V7 TAR header checksum),
+    /// Stage 2 extracts the TAR directly into finalDest and deletes the intermediate .tar!
+    /// </summary>
+    private static OperationResult ExtractCompoundOrStreamArchive(
+        SplitVolumeGroup group,
+        string fmt,
+        string finalDest,
+        string password,
+        uint codePage,
+        Action<float, string>? onProgress,
+        CancellationToken ct)
+    {
+        string stageDir = Path.Combine(finalDest, $".angitq_tar_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(stageDir);
+        try
+        {
+            var stage1Res = ExtractStreamStage1(
+                group,
+                fmt,
+                stageDir,
+                password,
+                codePage,
+                (p, m) => onProgress?.Invoke(p * 0.50f, $"阶段 1/2 解压外层流: {m}"),
+                ct);
+
+            if (!stage1Res.Success)
+                return stage1Res;
+
+            var extractedFiles = Directory.GetFiles(stageDir, "*", SearchOption.AllDirectories);
+            var extractedDirs = Directory.GetDirectories(stageDir);
+
+            // Check if stage 1 produced a single .tar payload (by name or TAR binary header!)
+            if (extractedFiles.Length == 1 && extractedDirs.Length == 0)
+            {
+                string innerFile = extractedFiles[0];
+                bool isTarPayload =
+                    innerFile.EndsWith(".tar", StringComparison.OrdinalIgnoreCase) ||
+                    SplitArchiveHelper.IsCompoundTarArchiveName(group.PrimaryFile) ||
+                    FileDetector.HasValidTarHeader(innerFile);
+
+                if (isTarPayload)
+                {
+                    onProgress?.Invoke(0.52f, "阶段 2/2 正在展开内层 TAR 归档...");
+                    var tarRes = ExtractTarFileToDirectory(
+                        innerFile,
+                        finalDest,
+                        codePage,
+                        (p, m) => onProgress?.Invoke(0.52f + p * 0.46f, $"展开 TAR: {m}"),
+                        ct);
+                    if (!tarRes.Success)
+                        return tarRes;
+
+                    return new OperationResult(true, $"解压完成：{finalDest}", OutputPath: finalDest);
+                }
+            }
+
+            // Otherwise (e.g., plain report.txt.gz -> report.txt), move unpacked entries into finalDest
+            MoveDirectoryContents(stageDir, finalDest);
+            return new OperationResult(true, $"解压完成：{finalDest}", OutputPath: finalDest);
+        }
+        finally
+        {
+            try { if (Directory.Exists(stageDir)) Directory.Delete(stageDir, recursive: true); } catch { }
+        }
+    }
+
+    private static OperationResult ExtractStreamStage1(
+        SplitVolumeGroup group,
+        string fmt,
+        string stageDir,
+        string password,
+        uint codePage,
+        Action<float, string>? onProgress,
+        CancellationToken ct)
+    {
+        if (group.IsMultiVolume && NativeCoreBridge.IsLoaded)
+        {
+            var (rc, err) = NativeCoreBridge.DecompressMultiVolume(
+                group.OrderedVolumes, stageDir, fmt, password, codePage, onProgress, ct);
+            if (rc == 0) return new OperationResult(true, "Stage 1 OK");
+            if (rc == 1 || ct.IsCancellationRequested) return new OperationResult(false, "已取消解压", IsCancelled: true);
+            return new OperationResult(false, string.IsNullOrWhiteSpace(err) ? "外层分卷解压失败" : err, IsPasswordError: IsPasswordErrorMessage(err));
+        }
+
+        if (NativeCoreBridge.IsLoaded)
+        {
+            var (rc, err) = NativeCoreBridge.Decompress(
+                group.PrimaryFile, stageDir, fmt, password, codePage, onProgress, ct);
+            if (rc == 0) return new OperationResult(true, "Stage 1 OK");
+            if (rc == 1 || ct.IsCancellationRequested) return new OperationResult(false, "已取消解压", IsCancelled: true);
+            return new OperationResult(false, string.IsNullOrWhiteSpace(err) ? "外层流解压失败" : err, IsPasswordError: IsPasswordErrorMessage(err));
+        }
+
+        // Pure managed GZip fallback (enables Linux/unit-test verification for .tar.gz / .tgz / .gz)
+        if (fmt == "gz" || group.PrimaryFile.EndsWith(".gz", StringComparison.OrdinalIgnoreCase) || group.PrimaryFile.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase))
+        {
+            string outName = Path.GetFileNameWithoutExtension(group.PrimaryFile);
+            if (group.PrimaryFile.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase))
+                outName += ".tar";
+            else if (string.IsNullOrWhiteSpace(outName))
+                outName = "payload.bin";
+
+            string outFile = Path.Combine(stageDir, outName);
+            using var inFs = File.OpenRead(group.PrimaryFile);
+            using var gz = new GZipStream(inFs, CompressionMode.Decompress);
+            using var outFs = File.Create(outFile);
+            gz.CopyTo(outFs);
+            onProgress?.Invoke(1.0f, outName);
+            return new OperationResult(true, "Stage 1 GZip OK");
+        }
+
+        return new OperationResult(false, "原生压缩引擎 angitq-core.dll 未加载");
+    }
+
+    private static OperationResult ExtractTarFileToDirectory(
+        string tarFilePath,
+        string finalDest,
+        uint codePage,
+        Action<float, string>? onProgress,
+        CancellationToken ct)
+    {
+        if (NativeCoreBridge.IsLoaded)
+        {
+            var (rc, err) = NativeCoreBridge.Decompress(
+                tarFilePath, finalDest, "tar", "", codePage, onProgress, ct);
+            if (rc == 0) return new OperationResult(true, "TAR OK");
+            if (rc == 1 || ct.IsCancellationRequested) return new OperationResult(false, "已取消解压", IsCancelled: true);
+            return new OperationResult(false, string.IsNullOrWhiteSpace(err) ? "内层 TAR 解压失败" : err);
+        }
+
+        // Pure managed .NET 9 System.Formats.Tar fallback
+        TarFile.ExtractToDirectory(tarFilePath, finalDest, overwriteFiles: true);
+        onProgress?.Invoke(1.0f, "完成");
+        return new OperationResult(true, "TAR OK");
+    }
+
+    private static OperationResult ExtractRawArchiveDirect(
+        SplitVolumeGroup group,
+        FileMagicResult magic,
+        string fmt,
+        string finalDest,
+        string password,
+        uint codePage,
+        Action<float, string>? onProgress,
+        CancellationToken ct)
+    {
+        if (fmt == "rar")
+        {
+            long offset = magic.EmbeddedArchiveFormat == "rar" ? magic.EmbeddedArchiveOffset : 0L;
+            int rarCode = NativeCoreBridge.ExtractRar(group.PrimaryFile, finalDest, password, offset, onProgress, ct);
+            if (rarCode == 0) return new OperationResult(true, $"解压完成：{finalDest}", OutputPath: finalDest);
+            if (rarCode == -999 || ct.IsCancellationRequested) return new OperationResult(false, "已取消解压", IsCancelled: true);
+            if (rarCode is 22 or 24) return new OperationResult(false, "RAR 密码错误或缺失密码", IsPasswordError: true);
+            return new OperationResult(false, $"UnRAR 解压失败（错误码 {rarCode}）");
+        }
+
+        if (group.IsMultiVolume && NativeCoreBridge.IsLoaded)
+        {
+            onProgress?.Invoke(0.01f, "正在校验分卷密码与归档结构...");
+            int verify = NativeCoreBridge.VerifyPasswordMultiVolume(group.OrderedVolumes, fmt, password);
+            if (verify == 1)
+                return new OperationResult(false, "压缩包密码错误或需要密码（0% 秒级预检拦截）", IsPasswordError: true);
+
+            var (rc, err) = NativeCoreBridge.DecompressMultiVolume(
+                group.OrderedVolumes, finalDest, fmt, password, codePage, onProgress, ct);
+            if (rc == 0) return new OperationResult(true, $"多分卷零拷贝解压完成：{finalDest}", OutputPath: finalDest);
+            if (rc == 1 || ct.IsCancellationRequested) return new OperationResult(false, "已取消解压", IsCancelled: true);
+            return new OperationResult(false, string.IsNullOrWhiteSpace(err) ? "多分卷解压失败" : err, IsPasswordError: IsPasswordErrorMessage(err));
+        }
+
+        if (NativeCoreBridge.IsLoaded)
+        {
+            if (fmt == "7z")
+            {
+                int enc = NativeCoreBridge.Is7zEncrypted(group.PrimaryFile);
+                if (enc == 1 && string.IsNullOrEmpty(password))
+                    return new OperationResult(false, "该 7z 压缩包已加密，请输入密码", IsPasswordError: true);
+            }
+
+            var (rc, err) = NativeCoreBridge.Decompress(
+                group.PrimaryFile, finalDest, fmt, password, codePage, onProgress, ct);
+            if (rc == 0) return new OperationResult(true, $"解压完成：{finalDest}", OutputPath: finalDest);
+            if (rc == 1 || ct.IsCancellationRequested) return new OperationResult(false, "已取消解压", IsCancelled: true);
+            return new OperationResult(false, string.IsNullOrWhiteSpace(err) ? "解压失败" : err, IsPasswordError: IsPasswordErrorMessage(err));
+        }
+
+        // Pure managed fallbacks when native DLL is not loaded (e.g., Linux CI unit tests)
+        if (fmt == "zip")
+        {
+            ZipFile.ExtractToDirectory(group.PrimaryFile, finalDest, overwriteFiles: true);
+            onProgress?.Invoke(1.0f, "完成");
+            return new OperationResult(true, $"ZIP 解压完成：{finalDest}", OutputPath: finalDest);
+        }
+        if (fmt == "tar")
+        {
+            TarFile.ExtractToDirectory(group.PrimaryFile, finalDest, overwriteFiles: true);
+            onProgress?.Invoke(1.0f, "完成");
+            return new OperationResult(true, $"TAR 解压完成：{finalDest}", OutputPath: finalDest);
+        }
+
+        return new OperationResult(false, "原生压缩引擎 angitq-core.dll 未加载");
+    }
+
+    /// <summary>
+    /// Recursively detects and unpacks nested archives inside an extracted directory (up to maxDepth).
+    /// Protects Office/APK/JAR/media files, respects split volumes, tries outer password + password book,
+    /// deletes inner archive on success, and never aborts outer extraction if an inner archive fails.
+    /// </summary>
+    private static int ExtractNestedArchivesRecursive(
+        string rootDir,
+        string outerPassword,
+        IReadOnlyList<string>? passwordBook,
+        uint codePage,
+        int maxDepth,
+        Action<float, string>? onProgress,
+        CancellationToken ct)
+    {
+        int totalExtracted = 0;
+        var attempted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Build password candidates once: outer password -> empty (if outer non-empty) -> password book
+        var pwdCandidates = new List<string>();
+        if (!string.IsNullOrEmpty(outerPassword))
+            pwdCandidates.Add(outerPassword);
+        pwdCandidates.Add(string.Empty);
+        if (passwordBook != null)
+        {
+            foreach (string p in passwordBook)
+            {
+                if (!string.IsNullOrEmpty(p) && !pwdCandidates.Contains(p))
+                    pwdCandidates.Add(p);
+            }
+        }
+
+        for (int depth = 1; depth <= maxDepth; depth++)
+        {
+            if (ct.IsCancellationRequested || !Directory.Exists(rootDir)) break;
+
+            var candidates = Directory.EnumerateFiles(rootDir, "*", SearchOption.AllDirectories)
+                .Where(f => !attempted.Contains(f))
+                .Where(IsNestedArchiveCandidate)
+                .ToList();
+
+            if (candidates.Count == 0) break;
+
+            bool anyExtractedThisRound = false;
+            int idx = 0;
+
+            foreach (string file in candidates)
+            {
+                if (ct.IsCancellationRequested) break;
+                if (!File.Exists(file) || attempted.Contains(file)) continue;
+                if (SplitArchiveHelper.IsContinuationVolume(file)) continue;
+
+                idx++;
+                var smart = SplitArchiveAdvancedEngine.Reconstruct(file);
+                var group = new SplitVolumeGroup(smart.PrimaryFile, smart.OrderedVolumes, smart.DetectedFormat, smart.IsMultiVolume);
+                foreach (string v in group.OrderedVolumes)
+                    attempted.Add(v);
+
+                var magic = FileDetector.InspectFile(group.PrimaryFile);
+                if (!magic.IsArchive && group.Format == "auto")
+                    continue;
+                // Do not destroy disguised media (image seeds / videos) during automatic nested unpack
+                if (magic.EmbeddedArchiveFormat != null)
+                    continue;
+
+                string parentDir = Path.GetDirectoryName(group.PrimaryFile) ?? rootDir;
+                string subName = SplitArchiveHelper.GetArchiveBaseName(group.PrimaryFile);
+                string subDest = Path.Combine(parentDir, subName);
+
+                // Avoid colliding with an existing file that has the same name as subDest
+                if (File.Exists(subDest))
+                    subDest += "_extracted";
+
+                bool createdSubDir = !Directory.Exists(subDest);
+                Directory.CreateDirectory(subDest);
+
+                float baseProg = 0.85f + 0.14f * ((depth - 1 + (float)idx / Math.Max(1, candidates.Count)) / maxDepth);
+                onProgress?.Invoke(Math.Min(0.99f, baseProg), $"嵌套解压 (第{depth}层): {Path.GetFileName(group.PrimaryFile)}");
+
+                bool innerSuccess = false;
+                foreach (string pwd in pwdCandidates)
+                {
+                    if (ct.IsCancellationRequested) break;
+                    var res = ExtractSingleArchiveInternal(group, magic, subDest, pwd, codePage, null, ct);
+                    if (res.Success)
+                    {
+                        innerSuccess = true;
+                        break;
+                    }
+                    if (!res.IsPasswordError)
+                        break;
+                }
+
+                if (innerSuccess)
+                {
+                    totalExtracted++;
+                    anyExtractedThisRound = true;
+                    foreach (string vol in group.OrderedVolumes)
+                    {
+                        try { if (File.Exists(vol)) File.Delete(vol); } catch { }
+                    }
+                }
+                else if (createdSubDir)
+                {
+                    // Clean up empty folder if inner archive failed
+                    try
+                    {
+                        if (Directory.Exists(subDest) && !Directory.EnumerateFileSystemEntries(subDest).Any())
+                            Directory.Delete(subDest, false);
+                    }
+                    catch { }
+                }
+            }
+
+            if (!anyExtractedThisRound) break;
+        }
+
+        return totalExtracted;
+    }
+
+    private static bool IsNestedArchiveCandidate(string filePath)
+    {
+        try
+        {
+            var fi = new FileInfo(filePath);
+            if (!fi.Exists || fi.Length < 16) return false;
+        }
+        catch { return false; }
+
+        string name = Path.GetFileName(filePath);
+        if (name.StartsWith(".angitq_", StringComparison.OrdinalIgnoreCase)) return false;
+
+        string ext = Path.GetExtension(name).TrimStart('.').ToLowerInvariant();
+        if (ProtectedContainerExtensions.Contains(ext)) return false;
+
+        if (SplitArchiveHelper.IsCompoundTarArchiveName(name)) return true;
+        if (NestedExtractableExtensions.Contains(ext)) return true;
+
+        // Support first split volumes (.001, .part1.rar, obfuscated splits)
+        string normalized = SplitArchiveNameUtils.NormalizeArchiveFileName(name);
+        if (normalized.EndsWith(".001", StringComparison.OrdinalIgnoreCase) ||
+            normalized.EndsWith(".part1.rar", StringComparison.OrdinalIgnoreCase) ||
+            normalized.EndsWith(".part01.rar", StringComparison.OrdinalIgnoreCase) ||
+            normalized.EndsWith(".part001.rar", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        return false;
+    }
+
+    private static void MoveDirectoryContents(string srcDir, string dstDir)
+    {
+        Directory.CreateDirectory(dstDir);
+        foreach (string dir in Directory.GetDirectories(srcDir))
+        {
+            string targetSub = Path.Combine(dstDir, Path.GetFileName(dir));
+            MoveDirectoryContents(dir, targetSub);
+            try { Directory.Delete(dir, false); } catch { }
+        }
+        foreach (string file in Directory.GetFiles(srcDir))
+        {
+            string targetFile = Path.Combine(dstDir, Path.GetFileName(file));
+            File.Move(file, targetFile, overwrite: true);
+        }
+    }
 
     public static Task<OperationResult> CompressAsync(
         IReadOnlyList<string> inputPaths,
@@ -191,13 +590,15 @@ public static class ArchiveEngine
                     if (rc2 == 1 || ct.IsCancellationRequested) return new OperationResult(false, "已取消压缩", IsCancelled: true);
                     if (rc2 != 0) return new OperationResult(false, string.IsNullOrWhiteSpace(err2) ? "流式压缩失败" : err2);
 
+                    string finalOut = destArchivePath;
                     if (postSplit && File.Exists(destArchivePath))
                     {
-                        SplitFileIntoNumberedVolumes(destArchivePath, (long)options.VolumeSizeBytes, ct);
+                        var parts = SplitFileIntoNumberedVolumes(destArchivePath, (long)options.VolumeSizeBytes, ct);
                         File.Delete(destArchivePath);
+                        if (parts.Count > 0) finalOut = parts[0];
                     }
                     onProgress?.Invoke(1.0f, "完成");
-                    return new OperationResult(true, $"压缩完成：{destArchivePath}");
+                    return new OperationResult(true, $"压缩完成：{finalOut}", OutputPath: finalOut);
                 }
                 finally
                 {
@@ -231,42 +632,88 @@ public static class ArchiveEngine
                 if (rc == 1 || ct.IsCancellationRequested) return new OperationResult(false, "已取消压缩", IsCancelled: true);
                 if (rc != 0) return new OperationResult(false, string.IsNullOrWhiteSpace(err) ? "压缩失败" : err);
 
+                string finalOut = destArchivePath;
                 if ((postSplitZip || postSplitGeneric) && File.Exists(destArchivePath))
                 {
-                    SplitFileIntoNumberedVolumes(destArchivePath, (long)options.VolumeSizeBytes, ct);
+                    var parts = SplitFileIntoNumberedVolumes(destArchivePath, (long)options.VolumeSizeBytes, ct);
                     File.Delete(destArchivePath);
+                    if (parts.Count > 0) finalOut = parts[0];
+                }
+                else if (!File.Exists(finalOut) && File.Exists(finalOut + ".001"))
+                {
+                    finalOut += ".001";
                 }
 
                 onProgress?.Invoke(1.0f, "完成");
-                return new OperationResult(true, $"压缩完成：{destArchivePath}");
+                return new OperationResult(true, $"压缩完成：{finalOut}", OutputPath: finalOut);
             }
 
             // Managed ZIP fallback (used in Linux unit tests)
             if (fmt == "zip")
             {
                 if (File.Exists(destArchivePath)) File.Delete(destArchivePath);
-                using var archive = ZipFile.Open(destArchivePath, ZipArchiveMode.Create);
-                foreach (string p in inputPaths)
+                using (var archive = ZipFile.Open(destArchivePath, ZipArchiveMode.Create))
                 {
-                    if (File.Exists(p))
-                        archive.CreateEntryFromFile(p, Path.GetFileName(p));
-                    else if (Directory.Exists(p))
+                    foreach (string p in inputPaths)
                     {
-                        string rootName = Path.GetFileName(p.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-                        foreach (string file in Directory.EnumerateFiles(p, "*", SearchOption.AllDirectories))
+                        if (File.Exists(p))
+                            archive.CreateEntryFromFile(p, Path.GetFileName(p));
+                        else if (Directory.Exists(p))
                         {
-                            string rel = Path.Combine(rootName, Path.GetRelativePath(p, file)).Replace('\\', '/');
-                            archive.CreateEntryFromFile(file, rel);
+                            string rootName = Path.GetFileName(p.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                            foreach (string file in Directory.EnumerateFiles(p, "*", SearchOption.AllDirectories))
+                            {
+                                string rel = Path.Combine(rootName, Path.GetRelativePath(p, file)).Replace('\\', '/');
+                                archive.CreateEntryFromFile(file, rel);
+                            }
                         }
                     }
                 }
+                string finalOut = destArchivePath;
                 if (postSplitZip)
                 {
-                    SplitFileIntoNumberedVolumes(destArchivePath, (long)options.VolumeSizeBytes, ct);
+                    var parts = SplitFileIntoNumberedVolumes(destArchivePath, (long)options.VolumeSizeBytes, ct);
                     File.Delete(destArchivePath);
+                    if (parts.Count > 0) finalOut = parts[0];
                 }
                 onProgress?.Invoke(1.0f, "完成");
-                return new OperationResult(true, $"ZIP 压缩完成：{destArchivePath}");
+                return new OperationResult(true, $"ZIP 压缩完成：{finalOut}", OutputPath: finalOut);
+            }
+
+            // Managed TAR.GZ fallback (for Linux unit tests)
+            if (fmt == "tar.gz")
+            {
+                if (File.Exists(destArchivePath)) File.Delete(destArchivePath);
+                string stageDir = Path.Combine(Path.GetTempPath(), $"angitq_tgz_{Guid.NewGuid():N}");
+                Directory.CreateDirectory(stageDir);
+                try
+                {
+                    foreach (string p in inputPaths)
+                    {
+                        if (File.Exists(p))
+                            File.Copy(p, Path.Combine(stageDir, Path.GetFileName(p)), overwrite: true);
+                        else if (Directory.Exists(p))
+                        {
+                            string rootName = Path.GetFileName(p.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                            foreach (string file in Directory.EnumerateFiles(p, "*", SearchOption.AllDirectories))
+                            {
+                                string rel = Path.GetRelativePath(p, file);
+                                string target = Path.Combine(stageDir, rootName, rel);
+                                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                                File.Copy(file, target, overwrite: true);
+                            }
+                        }
+                    }
+                    using var outFs = File.Create(destArchivePath);
+                    using var gz = new GZipStream(outFs, CompressionLevel.Optimal);
+                    TarFile.CreateFromDirectory(stageDir, gz, includeBaseDirectory: false);
+                }
+                finally
+                {
+                    try { Directory.Delete(stageDir, true); } catch { }
+                }
+                onProgress?.Invoke(1.0f, "完成");
+                return new OperationResult(true, $"TAR.GZ 压缩完成：{destArchivePath}", OutputPath: destArchivePath);
             }
 
             return new OperationResult(false, "原生压缩引擎 angitq-core.dll 未加载");

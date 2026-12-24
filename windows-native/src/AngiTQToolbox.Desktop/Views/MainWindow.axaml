@@ -99,14 +99,40 @@
       </Grid>
     </Border>
 
-    <!-- Exact v2.0.11 Top-Right Color-Coded Floating Toast Stack -->
+    <!-- Floating Color-Coded Toast with One-Click Jump-to-File & Explorer Reveal -->
     <Border IsVisible="{Binding IsToastVisible}"
-            Classes="glass-capsule" CornerRadius="14" Padding="16,10"
-            HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,14,18,0" MaxWidth="460">
-      <StackPanel Orientation="Horizontal" Spacing="10">
-        <Ellipse Width="10" Height="10" VerticalAlignment="Center" Fill="{DynamicResource AccentBrush}" IsVisible="{Binding !ToastIsError}" />
-        <Ellipse Width="10" Height="10" VerticalAlignment="Center" Fill="{DynamicResource DangerBrush}" IsVisible="{Binding ToastIsError}" />
-        <TextBlock Text="{Binding ToastMessage}" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap" MaxWidth="400" />
+            Classes="glass-capsule" CornerRadius="16" Padding="16,11"
+            HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,14,18,0" MaxWidth="540">
+      <StackPanel Spacing="9">
+        <Grid ColumnDefinitions="Auto,*,Auto">
+          <Ellipse Grid.Column="0" Width="10" Height="10" VerticalAlignment="Center" Margin="0,0,10,0"
+                   Fill="{DynamicResource AccentBrush}" IsVisible="{Binding !ToastIsError}" />
+          <Ellipse Grid.Column="0" Width="10" Height="10" VerticalAlignment="Center" Margin="0,0,10,0"
+                   Fill="{DynamicResource DangerBrush}" IsVisible="{Binding ToastIsError}" />
+          <TextBlock Grid.Column="1" Text="{Binding ToastMessage}" FontSize="12.5" FontWeight="SemiBold"
+                     TextWrapping="Wrap" MaxWidth="430" VerticalAlignment="Center" />
+          <Button Grid.Column="2" Classes="icon-circle" Width="24" Height="24" Padding="0" Margin="8,0,0,0"
+                  Command="{Binding DismissToastCommand}" ToolTip.Tip="关闭提示">
+            <PathIcon Data="M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z"
+                      Width="11" Height="11" Foreground="{DynamicResource TextSecondaryBrush}" />
+          </Button>
+        </Grid>
+        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" IsVisible="{Binding HasToastAction}">
+          <Button Classes="primary" Padding="12,5" FontSize="11.5" Command="{Binding ToastJumpToFileCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <PathIcon Data="M10,4H4C2.89,4 2,4.89 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8C22,6.89 21.1,6 20,6H12L10,4Z"
+                        Width="13" Height="13" Foreground="White" />
+              <TextBlock Text="定位查看" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Button Classes="glass-btn" Padding="11,5" FontSize="11.5" Command="{Binding ToastRevealInExplorerCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <PathIcon Data="M14,3V5H17.59L7.76,14.83L9.17,16.24L19,6.41V10H21V3M19,19H5V5H12V3H5C3.89,3 3,3.9 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V12H19V19Z"
+                        Width="12" Height="12" />
+              <TextBlock Text="资源管理器" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+        </StackPanel>
       </StackPanel>
     </Border>
 
@@ -139,6 +165,18 @@
                     <ComboBoxItem Content="浅色液态玻璃 (Light Indigo)" />
                     <ComboBoxItem Content="深邃暗夜玻璃 (OLED Dark)" />
                   </ComboBox>
+                </Grid>
+              </Border>
+
+              <!-- Archive & Nested Extract Preferences (Synced with Android) -->
+              <Border Background="{DynamicResource GlassControlBrush}" CornerRadius="14" Padding="14">
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <TextBlock Text="智能递归嵌套解压（默认开启）" FontWeight="SemiBold" FontSize="14" />
+                    <TextBlock Text="自动展开 TAR.GZ/BZ2/XZ 内层 TAR 与多层嵌套压缩包（最多 3 层），自动跳过 APK 与 Office 文档"
+                               FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <ToggleSwitch Grid.Column="1" IsChecked="{Binding AutoNestedExtract}" OnContent="开启" OffContent="关闭" VerticalAlignment="Center" />
                 </Grid>
               </Border>
 

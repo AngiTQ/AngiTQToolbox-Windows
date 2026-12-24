@@ -1,3 +1,4 @@
+using System.Formats.Tar;
 using System.IO.Compression;
 using AngiTQToolbox.Core.Archive;
 using AngiTQToolbox.Core.Tools;
@@ -239,6 +240,143 @@ public class CoreEnginesTests
 
             string hex = FileOperationsEngine.ReadHexDump(s1, 64);
             Assert.Contains("41 6E 67 69 54 51", hex);
+        }
+        finally
+        {
+            Directory.Delete(tmp, true);
+        }
+    }
+
+    [Fact]
+    public void SplitArchiveHelper_GetArchiveBaseName_StripsCompoundTarAndSplits()
+    {
+        Assert.Equal("project", SplitArchiveHelper.GetArchiveBaseName("project.tar.gz"));
+        Assert.Equal("project", SplitArchiveHelper.GetArchiveBaseName("project.tar.bz2"));
+        Assert.Equal("project", SplitArchiveHelper.GetArchiveBaseName("project.tar.xz"));
+        Assert.Equal("project", SplitArchiveHelper.GetArchiveBaseName("project.tgz"));
+        Assert.Equal("project", SplitArchiveHelper.GetArchiveBaseName("project.tbz2"));
+        Assert.Equal("project", SplitArchiveHelper.GetArchiveBaseName("project.txz"));
+        Assert.Equal("backup", SplitArchiveHelper.GetArchiveBaseName("backup.tar.gz.001"));
+        Assert.Equal("archive", SplitArchiveHelper.GetArchiveBaseName("archive.7z.001"));
+        Assert.Equal("movie", SplitArchiveHelper.GetArchiveBaseName("movie.part1.rar"));
+        Assert.Equal("report", SplitArchiveHelper.GetArchiveBaseName("report.txt.gz"));
+        Assert.Equal("demo", SplitArchiveHelper.GetArchiveBaseName("demo.7z001删"));
+    }
+
+    [Fact]
+    public void SplitArchiveNameUtils_NormalizesObfuscatedNames_AndProtectsNormalFiles()
+    {
+        Assert.Equal("123.7z.001", SplitArchiveNameUtils.ToCanonicalCorrectedSplitFileName("123.7z001删"));
+        Assert.Equal("123.part1.rar", SplitArchiveNameUtils.ToCanonicalCorrectedSplitFileName("123.part1.r_a_r.mp4"));
+        Assert.Equal("123.zip", SplitArchiveNameUtils.ToCanonicalCorrectedSplitFileName("123.zip_删.txt"));
+        Assert.Equal("demo.7z.002", SplitArchiveNameUtils.ToCanonicalCorrectedSplitFileName("demo.7z.002.bak"));
+
+        // Must NOT falsely corrupt normal media / checksum / library filenames
+        Assert.Null(SplitArchiveNameUtils.ToCanonicalCorrectedSplitFileName("IMG.001.jpg"));
+        Assert.Null(SplitArchiveNameUtils.ToCanonicalCorrectedSplitFileName("movie.2025.mp4"));
+        Assert.Null(SplitArchiveNameUtils.ToCanonicalCorrectedSplitFileName("app.zip.sha256"));
+    }
+
+    [Fact]
+    public void SplitArchiveBinaryInspector_DetectsFalseSplit_AndMagicMismatch()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"angitq_splitfix_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            // 1. False split: valid standalone ZIP renamed to pack.zip.001
+            string fakeSplit = Path.Combine(tmp, "pack.zip.001");
+            using (var zip = ZipFile.Open(fakeSplit, ZipArchiveMode.Create))
+            {
+                var entry = zip.CreateEntry("hello.txt");
+                using var sw = new StreamWriter(entry.Open());
+                sw.Write("standalone zip masquerading as .001");
+            }
+
+            // 2. Disguised PNG renamed to .txt
+            string fakeTxt = Path.Combine(tmp, "pic.txt");
+            using (var bmp = new SKBitmap(8, 8))
+            {
+                bmp.Erase(SKColors.DeepSkyBlue);
+                using var img = SKImage.FromBitmap(bmp);
+                using var data = img.Encode(SKEncodedImageFormat.Png, 100);
+                File.WriteAllBytes(fakeTxt, data.ToArray());
+            }
+
+            var plans = SplitArchiveBinaryInspector.PlanBatchCorrections([fakeSplit, fakeTxt]);
+            var splitPlan = plans.First(p => p.FilePath == fakeSplit);
+            Assert.True(splitPlan.NeedsFix);
+            Assert.Equal(BinarySplitVerdict.StandaloneComplete, splitPlan.BinaryVerdict);
+            Assert.Equal("pack.zip", splitPlan.SuggestedName);
+
+            // Reconstruct must treat false split as standalone (IsMultiVolume == false)
+            var recon = SplitArchiveAdvancedEngine.Reconstruct(fakeSplit);
+            Assert.False(recon.IsMultiVolume);
+
+            var pngPlan = plans.First(p => p.FilePath == fakeTxt);
+            Assert.True(pngPlan.NeedsFix);
+            Assert.Equal("pic.png", pngPlan.SuggestedName);
+
+            // Execute two-phase batch renames
+            var jobs = plans.Where(x => x.NeedsFix && x.SuggestedName != null).Select(x => (x.FilePath, x.SuggestedName!)).ToList();
+            var results = SplitArchiveBinaryInspector.ExecutePlannedBatchRenames(jobs);
+            Assert.Equal(2, results.Count);
+            Assert.True(File.Exists(Path.Combine(tmp, "pack.zip")));
+            Assert.True(File.Exists(Path.Combine(tmp, "pic.png")));
+        }
+        finally
+        {
+            Directory.Delete(tmp, true);
+        }
+    }
+
+    [Fact]
+    public async Task ArchiveEngine_CompoundTarGz_ExtractsWithoutDotTar_AndUnpacksNestedZip()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"angitq_nested_{Guid.NewGuid():N}");
+        string stage = Path.Combine(tmp, "stage");
+        string outRoot = Path.Combine(tmp, "out");
+        Directory.CreateDirectory(stage);
+        Directory.CreateDirectory(outRoot);
+        try
+        {
+            // Create inner.zip inside stage directory
+            string innerZip = Path.Combine(stage, "inner.zip");
+            using (var zip = ZipFile.Open(innerZip, ZipArchiveMode.Create))
+            {
+                var entry = zip.CreateEntry("secret.txt");
+                using var sw = new StreamWriter(entry.Open());
+                sw.Write("NESTED-OK");
+            }
+            File.WriteAllText(Path.Combine(stage, "readme.txt"), "OUTER-OK");
+
+            // Pack stage into bundle.tar.gz
+            string tarGzPath = Path.Combine(tmp, "bundle.tar.gz");
+            using (var outFs = File.Create(tarGzPath))
+            using (var gz = new GZipStream(outFs, CompressionLevel.Optimal))
+            {
+                TarFile.CreateFromDirectory(stage, gz, includeBaseDirectory: false);
+            }
+
+            // Extract with ExtractToSubfolder=true and NestedExtract=true
+            var res = await ArchiveEngine.ExtractAsync(
+                tarGzPath,
+                outRoot,
+                new ExtractOptions(ExtractToSubfolder: true, NestedExtract: true, MaxNestedDepth: 3));
+
+            Assert.True(res.Success, res.Message);
+            string expectedFolder = Path.Combine(outRoot, "bundle");
+            Assert.Equal(expectedFolder, res.OutputPath);
+            Assert.True(Directory.Exists(expectedFolder));
+            Assert.False(Directory.Exists(Path.Combine(outRoot, "bundle.tar")));
+            Assert.Empty(Directory.GetFiles(expectedFolder, "*.tar"));
+            Assert.True(File.Exists(Path.Combine(expectedFolder, "readme.txt")));
+
+            // Nested inner.zip must be unpacked into expectedFolder/inner/secret.txt and deleted!
+            Assert.False(File.Exists(Path.Combine(expectedFolder, "inner.zip")));
+            string nestedSecret = Path.Combine(expectedFolder, "inner", "secret.txt");
+            Assert.True(File.Exists(nestedSecret));
+            Assert.Equal("NESTED-OK", File.ReadAllText(nestedSecret));
         }
         finally
         {

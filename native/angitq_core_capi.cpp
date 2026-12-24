@@ -198,6 +198,7 @@ struct CoreCallbackState {
     uint64_t processedSize = 0;
     uint64_t expectedItems = 0;
     uint64_t processedItems = 0;
+    bool hasAuthoritativeTotal = false;
     float lastProgress = 0.0f;
     std::string currentFile;
     std::chrono::steady_clock::time_point lastEmit = std::chrono::steady_clock::now() - std::chrono::milliseconds(500);
@@ -209,13 +210,20 @@ struct CoreCallbackState {
             return !cancelled.load();
         }
         lastEmit = now;
-        float byteP = (totalSize > 0) ? (std::min)(0.99f, static_cast<float>(static_cast<double>(processedSize) / static_cast<double>(totalSize))) : 0.0f;
-        float itemP = (expectedItems > 0) ? (std::min)(0.99f, static_cast<float>(static_cast<double>(processedItems) / static_cast<double>(expectedItems))) : 0.0f;
-        float blended = (byteP > 0.001f && itemP > 0.001f) ? (0.80f * byteP + 0.20f * itemP) : (std::max)(byteP, itemP * 0.95f);
-        if (blended < lastProgress) blended = lastProgress;
-        if (blended > 0.99f) blended = 0.99f;
-        lastProgress = blended;
-        int rc = cb(blended, currentFile.c_str(), userData);
+        // Strictly byte-driven progress whenever totalSize > 0 so single large files or
+        // single-folder compressions NEVER jump to 94% on file-start and freeze.
+        float p = 0.0f;
+        if (totalSize > 0) {
+            p = static_cast<float>(static_cast<double>(processedSize) / static_cast<double>(totalSize));
+        } else if (expectedItems > 0) {
+            // setFileCallback fires at file START; use (processedItems - 1) completed items
+            uint64_t completed = (processedItems > 0) ? (processedItems - 1) : 0;
+            p = static_cast<float>(static_cast<double>(completed) / static_cast<double>(expectedItems));
+        }
+        if (p < lastProgress) p = lastProgress;
+        if (p > 0.99f) p = 0.99f;
+        lastProgress = p;
+        int rc = cb(p, currentFile.c_str(), userData);
         if (rc != 0) {
             cancelled.store(true);
             return false;
@@ -223,6 +231,34 @@ struct CoreCallbackState {
         return true;
     }
 };
+
+static void computeRecursiveInputStats(const std::vector<std::string>& inputs, uint64_t& outBytes, uint64_t& outFiles) {
+    outBytes = 0;
+    outFiles = 0;
+    std::error_code ec;
+    for (const auto& pStr : inputs) {
+#ifdef _WIN32
+        std::filesystem::path p(utf8ToWinWidePath(pStr));
+#else
+        std::filesystem::path p(pStr);
+#endif
+        if (std::filesystem::is_regular_file(p, ec)) {
+            auto sz = std::filesystem::file_size(p, ec);
+            if (!ec) outBytes += static_cast<uint64_t>(sz);
+            outFiles++;
+        } else if (std::filesystem::is_directory(p, ec)) {
+            auto it = std::filesystem::recursive_directory_iterator(
+                p, std::filesystem::directory_options::skip_permission_denied, ec);
+            for (; !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+                if (it->is_regular_file(ec)) {
+                    auto sz = it->file_size(ec);
+                    if (!ec) outBytes += static_cast<uint64_t>(sz);
+                    outFiles++;
+                }
+            }
+        }
+    }
+}
 
 // Zero-copy 64-bit multi-volume seekable std::streambuf with 1MB heap buffer & Win32 FILE_FLAG_SEQUENTIAL_SCAN
 class CoreMultiVolumeStreamBuf final : public std::streambuf {
@@ -485,13 +521,12 @@ static int CALLBACK coreUnrarCallback(UINT msg, LPARAM userData, LPARAM p1, LPAR
             auto now = std::chrono::steady_clock::now();
             if (std::chrono::duration_cast<std::chrono::milliseconds>(now - ud->lastEmit).count() >= 60) {
                 ud->lastEmit = now;
-                float bp = ud->totalExpectedBytes > 0
-                    ? (std::min)(0.99f, static_cast<float>(static_cast<double>(ud->extractedBytes) / static_cast<double>(ud->totalExpectedBytes)))
-                    : 0.0f;
-                float fp = ud->totalExpectedFiles > 0
-                    ? (std::min)(0.99f, static_cast<float>(static_cast<double>(ud->processedFiles) / static_cast<double>(ud->totalExpectedFiles)))
-                    : 0.0f;
-                float p = (bp > 0.001f && fp > 0.001f) ? (0.75f * bp + 0.25f * fp) : (std::max)(bp, fp * 0.96f);
+                float p = 0.0f;
+                if (ud->totalExpectedBytes > 0) {
+                    p = static_cast<float>(static_cast<double>(ud->extractedBytes) / static_cast<double>(ud->totalExpectedBytes));
+                } else if (ud->totalExpectedFiles > 0) {
+                    p = static_cast<float>(static_cast<double>(ud->processedFiles) / static_cast<double>(ud->totalExpectedFiles));
+                }
                 if (p < ud->lastProgress) p = ud->lastProgress;
                 if (p > 0.99f) p = 0.99f;
                 ud->lastProgress = p;
@@ -643,7 +678,10 @@ ANGITQ_API int ANGITQ_CALL angitq_decompress(
         extractor.setOverwriteMode(bit7z::OverwriteMode::Overwrite);
         if (!pwd.empty()) extractor.setPassword(pwd);
         extractor.setTotalCallback([&](uint64_t total) {
-            if (total > st.totalSize) st.totalSize = total;
+            if (total > 0) {
+                st.totalSize = total;
+                st.hasAuthoritativeTotal = true;
+            }
         });
         extractor.setProgressCallback([&](uint64_t processed) -> bool {
             st.processedSize = processed;
@@ -777,9 +815,13 @@ ANGITQ_API int ANGITQ_CALL angitq_compress(
         CoreCallbackState st{};
         st.cb = progress_cb;
         st.userData = user_data;
-        st.expectedItems = inputs.size();
+        computeRecursiveInputStats(inputs, st.totalSize, st.expectedItems);
+        if (st.expectedItems == 0) st.expectedItems = inputs.size();
         compressor.setTotalCallback([&](uint64_t total) {
-            if (total > st.totalSize) st.totalSize = total;
+            if (total > 0) {
+                st.totalSize = total;
+                st.hasAuthoritativeTotal = true;
+            }
         });
         compressor.setProgressCallback([&](uint64_t processed) -> bool {
             st.processedSize = processed;
@@ -974,7 +1016,10 @@ ANGITQ_API int ANGITQ_CALL angitq_decompress_multivolume(
         extractor.setOverwriteMode(bit7z::OverwriteMode::Overwrite);
         if (!pwd.empty()) extractor.setPassword(pwd);
         extractor.setTotalCallback([&](uint64_t total) {
-            if (total > st.totalSize) st.totalSize = total;
+            if (total > 0) {
+                st.totalSize = total;
+                st.hasAuthoritativeTotal = true;
+            }
         });
         extractor.setProgressCallback([&](uint64_t processed) -> bool {
             st.processedSize = processed;
@@ -1170,7 +1215,6 @@ ANGITQ_API int ANGITQ_CALL angitq_rar_extract(
     int res = 0;
     int procRes = 0;
     while ((res = RARReadHeaderEx(h, &hdr)) == 0) {
-        ud.processedFiles++;
         ud.currentFileUtf8 = wstringToUtf8(hdr.FileNameW);
         procRes = RARProcessFileW(h, RAR_EXTRACT, const_cast<wchar_t*>(wDest.c_str()), nullptr);
         if (ud.cancelled.load()) {
@@ -1178,6 +1222,28 @@ ANGITQ_API int ANGITQ_CALL angitq_rar_extract(
             return -999;
         }
         if (procRes != 0) break;
+        if ((hdr.Flags & RHDF_DIRECTORY) == 0) {
+            ud.processedFiles++;
+            if (ud.cb) {
+                auto now = std::chrono::steady_clock::now();
+                if (std::chrono::duration_cast<std::chrono::milliseconds>(now - ud.lastEmit).count() >= 60) {
+                    ud.lastEmit = now;
+                    float p = 0.0f;
+                    if (ud.totalExpectedBytes > 0)
+                        p = static_cast<float>(static_cast<double>(ud.extractedBytes) / static_cast<double>(ud.totalExpectedBytes));
+                    else if (ud.totalExpectedFiles > 0)
+                        p = static_cast<float>(static_cast<double>(ud.processedFiles) / static_cast<double>(ud.totalExpectedFiles));
+                    if (p < ud.lastProgress) p = ud.lastProgress;
+                    if (p > 0.99f) p = 0.99f;
+                    ud.lastProgress = p;
+                    if (ud.cb(p, ud.currentFileUtf8.c_str(), ud.userData) != 0) {
+                        ud.cancelled.store(true);
+                        RARCloseArchive(h);
+                        return -999;
+                    }
+                }
+            }
+        }
     }
     RARCloseArchive(h);
     if (procRes != 0) return procRes;
