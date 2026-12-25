@@ -2,7 +2,7 @@
 setlocal enabledelayedexpansion
 chcp 65001 >nul
 echo ========================================================
-echo   AngiTQ工具箱 v3.0.2 Windows 原生构建脚本 (.NET 9 NativeAOT)
+echo   AngiTQ工具箱 v3.0.2 Windows 原生构建脚本 (.NET 11 NativeAOT)
 echo ========================================================
 
 set ARCH=x64
@@ -19,7 +19,7 @@ if errorlevel 1 (
 )
 where dotnet >nul 2>nul
 if errorlevel 1 (
-    echo [错误] 未检测到 .NET 9 SDK，请安装 .NET 9 SDK 并加入 PATH。
+    echo [错误] 未检测到 .NET 11 SDK，请安装 .NET 11 SDK 并加入 PATH。
     exit /b 1
 )
 
@@ -29,11 +29,11 @@ if errorlevel 1 exit /b 1
 cmake --build native\build-v3 --config Release --parallel --target angitq-core AngiTQSetup AngiTQPacker
 if errorlevel 1 exit /b 1
 
-echo [2/4] 运行 .NET 9 核心单元测试...
+echo [2/4] 运行 .NET 11 核心单元测试...
 dotnet test windows-native\AngiTQToolbox.sln -c Release
 if errorlevel 1 exit /b 1
 
-echo [3/4] 发布 .NET 9 NativeAOT 桌面应用 (%RID%)...
+echo [3/4] 发布 .NET 11 NativeAOT 桌面应用 (%RID%)...
 set OUT_DIR=dist-v3-%RID%
 dotnet publish windows-native\src\AngiTQToolbox.Desktop\AngiTQToolbox.Desktop.csproj -c Release -r %RID% /p:PublishAot=true -o %OUT_DIR%
 if errorlevel 1 exit /b 1
