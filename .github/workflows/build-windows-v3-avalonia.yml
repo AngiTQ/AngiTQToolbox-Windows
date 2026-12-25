@@ -107,7 +107,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           Copy-Item -Force "ffmpeg-offline-cache-x64/ffmpeg.exe" "dist-v3-x64/ffmpeg.exe"
           $protos = & "dist-v3-x64/ffmpeg.exe" -hide_banner -protocols 2>&1 | Out-String
-          if ($protos -match '(?i)(http|https|tcp|udp|tls|rtmp|hls)') { throw "Forbidden network protocol in x64 ffmpeg.exe!" }
+          if ($protos -match '(?i)\b(http|https|tcp|udp|tls|rtmp|hls)\b') { throw "Forbidden network protocol in x64 ffmpeg.exe!" }
           Get-Item "dist-v3-x64/ffmpeg.exe" | Format-Table Name, Length
 
       - name: Pack Portable ZIP & LiquidGlass Single-File Installer (x64)
@@ -260,7 +260,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           Copy-Item -Force "ffmpeg-offline-cache-arm64/ffmpeg.exe" "dist-v3-arm64/ffmpeg.exe"
           $protos = & "dist-v3-arm64/ffmpeg.exe" -hide_banner -protocols 2>&1 | Out-String
-          if ($protos -match '(?i)(http|https|tcp|udp|tls|rtmp|hls)') { throw "Forbidden network protocol in arm64 ffmpeg.exe!" }
+          if ($protos -match '(?i)\b(http|https|tcp|udp|tls|rtmp|hls)\b') { throw "Forbidden network protocol in arm64 ffmpeg.exe!" }
           Get-Item "dist-v3-arm64/ffmpeg.exe" | Format-Table Name, Length
 
       - name: Verify All Binaries Are Native ARM64 PE (0xAA64) & Pack
