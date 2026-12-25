@@ -107,6 +107,33 @@ ANGITQ_API int ANGITQ_CALL angitq_list_entries_multivolume(
     char* err_buf,
     size_t err_buf_len);
 
+ANGITQ_API int ANGITQ_CALL angitq_extract_selected(
+    const char* archive_path_utf8,
+    const char* dest_dir_utf8,
+    const char* format_name_utf8,
+    const char* password_utf8,
+    uint32_t codepage,
+    const char* const* selected_names_utf8,
+    int selected_count,
+    angitq_progress_cb progress_cb,
+    void* user_data,
+    char* err_buf,
+    size_t err_buf_len);
+
+ANGITQ_API int ANGITQ_CALL angitq_extract_selected_multivolume(
+    const char* const* volume_paths_utf8,
+    int volume_count,
+    const char* dest_dir_utf8,
+    const char* format_name_utf8,
+    const char* password_utf8,
+    uint32_t codepage,
+    const char* const* selected_names_utf8,
+    int selected_count,
+    angitq_progress_cb progress_cb,
+    void* user_data,
+    char* err_buf,
+    size_t err_buf_len);
+
 // UnRAR 7.30 APIs (supports 64-bit disguised start offset)
 ANGITQ_API int ANGITQ_CALL angitq_rar_is_encrypted(const char* archive_path_utf8, int64_t start_offset);
 
@@ -125,6 +152,27 @@ ANGITQ_API int ANGITQ_CALL angitq_rar_extract(
     const char* dest_dir_utf8,
     const char* password_utf8,
     int64_t start_offset,
+    angitq_progress_cb progress_cb,
+    void* user_data);
+
+ANGITQ_API int ANGITQ_CALL angitq_rar_list_entries_multivolume(
+    const char* const* volume_paths_utf8,
+    int volume_count,
+    const char* password_utf8,
+    int64_t start_offset,
+    angitq_entry_cb entry_cb,
+    void* user_data,
+    char* err_buf,
+    size_t err_buf_len);
+
+ANGITQ_API int ANGITQ_CALL angitq_rar_extract_multivolume(
+    const char* const* volume_paths_utf8,
+    int volume_count,
+    const char* dest_dir_utf8,
+    const char* password_utf8,
+    int64_t start_offset,
+    const char* const* selected_names_utf8,
+    int selected_count,
     angitq_progress_cb progress_cb,
     void* user_data);
 

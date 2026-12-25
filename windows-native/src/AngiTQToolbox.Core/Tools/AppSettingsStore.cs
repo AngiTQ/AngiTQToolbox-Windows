@@ -33,6 +33,8 @@ public sealed class AppSettingsData
     public string SavedDecompressPasswordEnc { get; set; } = string.Empty;
     public List<string> CommonPasswordsEnc { get; set; } = [];
     public bool AutoNestedExtract { get; set; } = true;
+    public bool SmartUnwrapSingleFolder { get; set; } = true;
+    public bool AutoTryPasswordBook { get; set; } = true;
     public bool DeleteSourceAfterExtract { get; set; }
 
     // FFmpeg & Advanced Tools Preferences

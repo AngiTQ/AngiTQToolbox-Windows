@@ -174,6 +174,29 @@ public static unsafe partial class NativeCoreBridge
         byte* errBuf,
         nuint errBufLen);
 
+    [LibraryImport(LibName, EntryPoint = "angitq_extract_selected", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int ExtractSelectedRaw(
+        string archivePath, string destDir, string formatName, string password, uint codepage,
+        byte** selectedNames, int selectedCount,
+        delegate* unmanaged[Cdecl]<float, byte*, nint, int> progressCb, nint userData, byte* errBuf, nuint errBufLen);
+
+    [LibraryImport(LibName, EntryPoint = "angitq_extract_selected_multivolume", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int ExtractSelectedMultiVolumeRaw(
+        byte** volumePaths, int volumeCount, string destDir, string formatName, string password, uint codepage,
+        byte** selectedNames, int selectedCount,
+        delegate* unmanaged[Cdecl]<float, byte*, nint, int> progressCb, nint userData, byte* errBuf, nuint errBufLen);
+
+    [LibraryImport(LibName, EntryPoint = "angitq_rar_list_entries_multivolume", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int RarListEntriesMultiVolumeRaw(
+        byte** volumePaths, int volumeCount, string password, long startOffset,
+        delegate* unmanaged[Cdecl]<byte*, ulong, int, nint, int> entryCb, nint userData, byte* errBuf, nuint errBufLen);
+
+    [LibraryImport(LibName, EntryPoint = "angitq_rar_extract_multivolume", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int RarExtractMultiVolumeRaw(
+        byte** volumePaths, int volumeCount, string destDir, string password, long startOffset,
+        byte** selectedNames, int selectedCount,
+        delegate* unmanaged[Cdecl]<float, byte*, nint, int> progressCb, nint userData);
+
     [LibraryImport(LibName, EntryPoint = "angitq_rar_is_encrypted", StringMarshalling = StringMarshalling.Utf8)]
     private static partial int RarIsEncryptedRaw(string archivePath, long startOffset);
 
@@ -469,6 +492,79 @@ public static unsafe partial class NativeCoreBridge
         finally
         {
             handle.Free();
+        }
+    }
+
+    public static (int Code, string Error) ExtractSelected(
+        string archivePath, string destDir, string formatName, string password, uint codepage,
+        IReadOnlyList<string> selectedNames, Action<float, string>? onProgress, CancellationToken ct)
+    {
+        if (!IsLoaded) return (-1, "angitq-core.dll 未加载");
+        byte* errBuf = stackalloc byte[1024]; errBuf[0] = 0;
+        byte** selArr = AllocUtf8StringArray(selectedNames, out var selAllocated);
+        var ctx = new ProgressContext(onProgress, ct);
+        var handle = GCHandle.Alloc(ctx);
+        try
+        {
+            int rc = ExtractSelectedRaw(archivePath, destDir, formatName, password, codepage, selArr, selectedNames.Count, &OnProgressUnmanaged, GCHandle.ToIntPtr(handle), errBuf, 1024);
+            return (rc, Marshal.PtrToStringUTF8((nint)errBuf) ?? string.Empty);
+        }
+        finally { handle.Free(); FreeUtf8StringArray(selArr, selAllocated); }
+    }
+
+    public static (int Code, string Error) ExtractSelectedMultiVolume(
+        IReadOnlyList<string> volumePaths, string destDir, string formatName, string password, uint codepage,
+        IReadOnlyList<string> selectedNames, Action<float, string>? onProgress, CancellationToken ct)
+    {
+        if (!IsLoaded) return (-1, "angitq-core.dll 未加载");
+        byte* errBuf = stackalloc byte[1024]; errBuf[0] = 0;
+        byte** volArr = AllocUtf8StringArray(volumePaths, out var volAllocated);
+        byte** selArr = AllocUtf8StringArray(selectedNames, out var selAllocated);
+        var ctx = new ProgressContext(onProgress, ct);
+        var handle = GCHandle.Alloc(ctx);
+        try
+        {
+            int rc = ExtractSelectedMultiVolumeRaw(volArr, volumePaths.Count, destDir, formatName, password, codepage, selArr, selectedNames.Count, &OnProgressUnmanaged, GCHandle.ToIntPtr(handle), errBuf, 1024);
+            return (rc, Marshal.PtrToStringUTF8((nint)errBuf) ?? string.Empty);
+        }
+        finally { handle.Free(); FreeUtf8StringArray(selArr, selAllocated); FreeUtf8StringArray(volArr, volAllocated); }
+    }
+
+    public static (List<ArchiveEntryInfo> Entries, string Error) ListRarEntriesMultiVolume(
+        IReadOnlyList<string> volumePaths, string password, long startOffset = 0)
+    {
+        var list = new List<ArchiveEntryInfo>();
+        if (!IsLoaded || volumePaths.Count == 0) return (list, "angitq-core.dll 未加载");
+        byte* errBuf = stackalloc byte[1024]; errBuf[0] = 0;
+        byte** volArr = AllocUtf8StringArray(volumePaths, out var volAllocated);
+        var handle = GCHandle.Alloc(list);
+        try
+        {
+            int rc = RarListEntriesMultiVolumeRaw(volArr, volumePaths.Count, password, startOffset, &OnEntryUnmanaged, GCHandle.ToIntPtr(handle), errBuf, 1024);
+            return (list, rc == 0 ? string.Empty : (Marshal.PtrToStringUTF8((nint)errBuf) ?? $"RAR 错误码 {rc}"));
+        }
+        finally { handle.Free(); FreeUtf8StringArray(volArr, volAllocated); }
+    }
+
+    public static int ExtractRarMultiVolume(
+        IReadOnlyList<string> volumePaths, string destDir, string password, long startOffset,
+        IReadOnlyList<string>? selectedNames, Action<float, string>? onProgress, CancellationToken ct)
+    {
+        if (!IsLoaded || volumePaths.Count == 0) return -1;
+        byte** volArr = AllocUtf8StringArray(volumePaths, out var volAllocated);
+        List<nint>? selAllocated = null;
+        byte** selArr = selectedNames is { Count: > 0 } ? AllocUtf8StringArray(selectedNames, out selAllocated) : null;
+        var ctx = new ProgressContext(onProgress, ct);
+        var handle = GCHandle.Alloc(ctx);
+        try
+        {
+            return RarExtractMultiVolumeRaw(volArr, volumePaths.Count, destDir, password, startOffset, selArr, selectedNames?.Count ?? 0, &OnProgressUnmanaged, GCHandle.ToIntPtr(handle));
+        }
+        finally
+        {
+            handle.Free();
+            if (selArr != null) FreeUtf8StringArray(selArr, selAllocated!);
+            FreeUtf8StringArray(volArr, volAllocated);
         }
     }
 

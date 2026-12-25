@@ -10,7 +10,7 @@ using AngiTQToolbox.Core.Tools;
 
 namespace AngiTQToolbox.Desktop.ViewModels;
 
-public sealed record ToolCardInfo(string Id, string Title, string Subtitle, string Badge, string AccentHex, string IconPath)
+public sealed record ToolCardInfo(string Id, string Title, string Subtitle, string Badge, string AccentHex, string IconPath, string Category = "archive")
 {
     public IBrush AccentBrush { get; } = CreateBrush(AccentHex, 255);
     public IBrush AccentTintBrush { get; } = CreateBrush(AccentHex, 34);
@@ -274,8 +274,46 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
     private readonly MainWindowViewModel _host;
     private readonly string _confusionTempDir;
     private string? _activeToolId;
+    private string _selectedCategory = "all";
     private string _lastOutputPath = string.Empty;
     private string _lastOutputSummary = string.Empty;
+
+    // EXIF Undo backup (targetPath -> backupFilePath)
+    private (string TargetPath, string BackupPath)? _lastExifBackup;
+
+    // 9. Smart File Organizer
+    private string _organizerSourceDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+    private int _organizerModeIndex;
+    private bool _organizerIncludeSubfolders;
+    private List<FileOrganizeMoveRecord> _lastOrganizerUndo = [];
+    private string _organizerSummary = "请选择需要整理的文件夹，先预览归类方案再一键执行（支持一键撤销）";
+
+    // 10. Image Batch Processing
+    private string _imgBatchOutputDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "AngiTQ_ImageBatch");
+    private string _imgBatchFormat = "jpg";
+    private int _imgBatchQuality = 88;
+    private string _imgBatchMaxDimText = "0";
+    private int _imgBatchScalePercent = 100;
+    private string _imgBatchPrefix = string.Empty;
+    private string _imgBatchSuffix = string.Empty;
+    private bool _imgBatchSeqNumbering;
+
+    // 11. Video to Animated GIF / AVIF
+    private string _animInputPath = string.Empty;
+    private string _animOutputDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+    private string _animFormat = "gif";
+    private string _animStartTime = "00:00:00";
+    private string _animDurationText = "5";
+    private int _animFps = 15;
+    private int _animWidth = 480;
+    private int _animLoopCount;
+    private int _animAvifCrf = 32;
+    private bool _animEnableChromaKey;
+    private string _animChromaColor = "0x00FF00";
+
+    // 12. Physical Secure Shredder
+    private int _shredPassModeIndex = 1; // 0 = 1-Pass Random, 1 = 3-Pass DoD
+    private bool _shredConfirmArmed;
 
     // 1. Batch Compress
     private string _batchFormat = "zip";
@@ -389,29 +427,39 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
 
         Tools =
         [
-            new ToolCardInfo("batch_compress", "批量压缩", "多文件/目录合并或逐个独立打包，支持密码记忆", "ZIP / 7Z / TAR", "#2E6BE6",
-                "M14,17H12V15H10V13H12V15H14M14,9H12V11H14V13H12V11H10V9H12V7H10V5H12V7H14M19,3H5C3.89,3 3,3.89 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5C21,3.89 20.1,3 19,3Z"),
-            new ToolCardInfo("media_convert", "音视频转换", "视频转码、提取音频、无损裁剪与动图 GIF 制作", "FFmpeg 引擎", "#7C3AED",
-                "M18,4L20,8H17L15,4H13L15,8H12L10,4H8L10,8H7L5,4H4A2,2 0 0,0 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V4H18Z"),
-            new ToolCardInfo("bili_merge", "B站缓存合并", "自动扫描 PC/Android m4s 缓存目录，去混淆直出 MP4", "M4S → MP4", "#EC4899",
-                "M4,6H20V16H4M20,18A2,2 0 0,0 22,16V6C22,4.89 21.1,4 20,4H4C2.89,4 2,4.89 2,6V16A2,2 0 0,0 4,18H0V20H24V18H20Z"),
+            new ToolCardInfo("batch_compress", "批量压缩", "多文件/目录合并或逐个独立打包，支持 10 种格式与密码记忆", "ZIP / 7Z / TAR", "#2E6BE6",
+                "M14,17H12V15H10V13H12V15H14M14,9H12V11H14V13H12V11H10V9H12V7H10V5H12V7H14M19,3H5C3.89,3 3,3.89 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5C21,3.89 20.1,3 19,3Z", "archive"),
             new ToolCardInfo("disguise", "图种 / 视频种伪装", "三步零重压隐藏压缩包到图片/视频，并支持智能还原", "隐写封装", "#0EA5E9",
-                "M12,1L3,5V11C3,16.55 6.84,21.74 12,23C17.16,21.74 21,16.55 21,11V5L12,1M12,7A3,3 0 0,1 15,10A3,3 0 0,1 12,13A3,3 0 0,1 9,10A3,3 0 0,1 12,7Z"),
+                "M12,1L3,5V11C3,16.55 6.84,21.74 12,23C17.16,21.74 21,16.55 21,11V5L12,1M12,7A3,3 0 0,1 15,10A3,3 0 0,1 12,13A3,3 0 0,1 9,10A3,3 0 0,1 12,7Z", "archive"),
+            new ToolCardInfo("magic_detect", "真伪分卷与后缀纠错", "深度解析 7Z/ZIP/RAR 底层结构，识别伪分卷、跨前缀 RAR 链与混淆后缀", "真伪分卷", "#F97316",
+                "M15.5,14H14.71L14.43,13.73C15.41,12.59 16,11.11 16,9.5A6.5,6.5 0 0,0 9.5,3A6.5,6.5 0 0,0 3,9.5A6.5,6.5 0 0,0 9.5,16C11.11,16 12.59,15.41 13.73,14.43L14,14.71V15.5L19,20.49L20.49,19L15.5,14M9.5,14A4.5,4.5 0 0,1 5,9.5A4.5,4.5 0 0,1 9.5,5A4.5,4.5 0 0,1 14,9.5A4.5,4.5 0 0,1 9.5,14Z", "archive"),
+            new ToolCardInfo("media_convert", "音视频转换", "视频转码、提取音频、无损裁剪与动图 GIF 制作", "FFmpeg 引擎", "#7C3AED",
+                "M18,4L20,8H17L15,4H13L15,8H12L10,4H8L10,8H7L5,4H4A2,2 0 0,0 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V4H18Z", "media"),
+            new ToolCardInfo("bili_merge", "B站缓存合并", "自动扫描 PC/Android m4s 缓存目录，去混淆直出 MP4", "M4S → MP4", "#EC4899",
+                "M4,6H20V16H4M20,18A2,2 0 0,0 22,16V6C22,4.89 21.1,4 20,4H4C2.89,4 2,4.89 2,6V16A2,2 0 0,0 4,18H0V20H24V18H20Z", "media"),
             new ToolCardInfo("image_confusion", "图片空间密钥加解密混淆", "番茄曲线 / 方块 / 像素 / 行像素 / 兼容 PE1 & PE2 批量加解密", "6 种算法", "#F59E0B",
-                "M8.5,13.5L11,16.5L14.5,12L19,18H5M21,19V5C21,3.89 20.1,3 19,3H5A2,2 0 0,0 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19Z"),
-            new ToolCardInfo("exif_editor", "照片 EXIF 与隐私", "无损读写 EXIF 字段、批量抹除 GPS、克隆与时间同步", "无损写入", "#10B981",
-                "M4,4H7L9,2H15L17,4H20A2,2 0 0,1 22,6V18A2,2 0 0,1 20,20H4A2,2 0 0,1 2,18V6A2,2 0 0,1 4,4M12,7A5,5 0 0,0 7,12A5,5 0 0,0 12,17A5,5 0 0,0 17,12A5,5 0 0,0 12,7Z"),
-            new ToolCardInfo("batch_rename", "批量重命名", "占位符模板、正则替换、大小写转换、冲突检测与一键撤销", "智能预览", "#6366F1",
-                "M15,16L11,20H21V16H15M12.06,7.19L3,16.25V20H6.75L15.81,10.94L12.06,7.19M18.71,8.04C19.1,7.65 19.1,7 18.71,6.63L16.37,4.29C16,3.9 15.35,3.9 14.96,4.29L13.13,6.12L16.88,9.87L18.71,8.04Z"),
-            new ToolCardInfo("magic_detect", "真伪分卷与后缀纠错", "深度解析 7Z/ZIP/RAR 底层结构，识别伪分卷、混淆后缀与错乱扩展名并两阶段安全修复", "真伪分卷", "#F97316",
-                "M15.5,14H14.71L14.43,13.73C15.41,12.59 16,11.11 16,9.5A6.5,6.5 0 0,0 9.5,3A6.5,6.5 0 0,0 3,9.5A6.5,6.5 0 0,0 9.5,16C11.11,16 12.59,15.41 13.73,14.43L14,14.71V15.5L19,20.49L20.49,19L15.5,14M9.5,14A4.5,4.5 0 0,1 5,9.5A4.5,4.5 0 0,1 9.5,5A4.5,4.5 0 0,1 14,9.5A4.5,4.5 0 0,1 9.5,14Z")
+                "M8.5,13.5L11,16.5L14.5,12L19,18H5M21,19V5C21,3.89 20.1,3 19,3H5A2,2 0 0,0 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19Z", "media"),
+            new ToolCardInfo("image_batch", "图片批量处理", "批量转码 JPG / PNG / WEBP / BMP、等比缩放、质量压缩与序列命名", "SkiaSharp 原生", "#14B8A6",
+                "M22,16V4A2,2 0 0,0 20,2H8A2,2 0 0,0 6,4V16A2,2 0 0,0 8,18H20A2,2 0 0,0 22,16M11,12L13.03,14.71L16,11L20,16H8M2,6V20A2,2 0 0,0 4,22H18V20H4V6", "media"),
+            new ToolCardInfo("video_to_anim", "视频转动图 (GIF / AVIF)", "双遍调色板高清 GIF 与高压缩率动态 AVIF，支持截取时段与绿幕透明抠图", "GIF / AVIF", "#8B5CF6",
+                "M11.5,9H13V15H11.5V9M9,9H6C5.4,9 5,9.5 5,10V14C5,14.5 5.4,15 6,15H9C9.6,15 10,14.5 10,14V12H8.5V13.5H6.5V10.5H10V10C10,9.5 9.6,9 9,9M19,10.5V9H14.5V15H16V13H18V11.5H16V10.5H19Z", "media"),
+            new ToolCardInfo("exif_editor", "照片 EXIF 与隐私", "无损读写 EXIF 字段、批量抹除 GPS、克隆、时间同步与一键撤销", "无损写入", "#10B981",
+                "M4,4H7L9,2H15L17,4H20A2,2 0 0,1 22,6V18A2,2 0 0,1 20,20H4A2,2 0 0,1 2,18V6A2,2 0 0,1 4,4M12,7A5,5 0 0,0 7,12A5,5 0 0,0 12,17A5,5 0 0,0 17,12A5,5 0 0,0 12,7Z", "organize"),
+            new ToolCardInfo("batch_rename", "批量重命名", "占位符模板（含 EXIF 拍摄日/相机）、正则替换、冲突检测与一键撤销", "智能预览", "#6366F1",
+                "M15,16L11,20H21V16H15M12.06,7.19L3,16.25V20H6.75L15.81,10.94L12.06,7.19M18.71,8.04C19.1,7.65 19.1,7 18.71,6.63L16.37,4.29C16,3.9 15.35,3.9 14.96,4.29L13.13,6.12L16.88,9.87L18.71,8.04Z", "organize"),
+            new ToolCardInfo("file_organizer", "智能文件归类整理", "按文件格式、EXIF 拍摄年月或相机机型自动归档整理，支持预演与一键撤销", "3 种归档", "#0284C7",
+                "M10,4H4C2.89,4 2,4.89 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8C22,6.89 21.1,6 20,6H12L10,4M14,10H18V12H14V10M14,14H18V16H14V14Z", "organize"),
+            new ToolCardInfo("secure_shredder", "物理安全粉碎", "DoD 3 次覆写（0x00 / 0xFF / 随机）+ 落盘刷写 + 文件名混淆后永久销毁", "DoD 覆写", "#DC2626",
+                "M19,4H15.5L14.5,3H9.5L8.5,4H5V6H19M6,19A2,2 0 0,0 8,21H16A2,2 0 0,0 18,19V7H6V19M8,9H10V17H8V9M14,9H16V17H14V9Z", "organize")
         ];
+        FilteredTools = new ObservableCollection<ToolCardInfo>(Tools);
 
         SuggestedBiliDirs = new ObservableCollection<string>(BiliMergeEngine.GetSuggestedCacheDirs());
 
         // Hub & navigation
         OpenToolCommand = new RelayCommand(p => { if (p is string id) OpenTool(id); });
         ReturnToHubCommand = new RelayCommand(() => ActiveToolId = null);
+        SelectCategoryCommand = new RelayCommand(p => { if (p is string cat) SelectedCategory = cat; });
         JumpToLastOutputCommand = new RelayCommand(() =>
         {
             if (!string.IsNullOrWhiteSpace(LastOutputPath))
@@ -620,6 +668,7 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
         ExifCloneFromRefCommand = new RelayCommand(async () => await CloneExifFromRefAsync());
         ExifSyncFileDateFromExifCommand = new RelayCommand(SyncFileDateFromExif);
         ExifWriteFileDateToExifCommand = new RelayCommand(WriteFileDateToExif);
+        ExifUndoCommand = new RelayCommand(UndoLastExifEdit);
 
         // Tool 7: Batch Rename
         RenameAddFilesCommand = new RelayCommand(async () =>
@@ -679,10 +728,86 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
                 _host.JumpToPathInFileManager(row.FilePath);
         });
 
+        // Tool 9: File Organizer
+        OrganizerPickDirCommand = new RelayCommand(async () =>
+        {
+            string? dir = await _host.FilePicker.PickDirectoryAsync("选择需要智能整理的目标文件夹", OrganizerSourceDir);
+            if (!string.IsNullOrEmpty(dir)) { OrganizerSourceDir = dir; PreviewOrganizerPlan(); }
+        });
+        OrganizerSetModeCommand = new RelayCommand(p => { if (int.TryParse(p?.ToString(), out int m)) OrganizerModeIndex = m; });
+        OrganizerPreviewCommand = new RelayCommand(PreviewOrganizerPlan);
+        OrganizerExecuteCommand = new AsyncRelayCommand(ExecuteOrganizerPlanAsync);
+        OrganizerUndoCommand = new RelayCommand(UndoOrganizerMoves);
+
+        // Tool 10: Image Batch Processing
+        ImgBatchAddFilesCommand = new RelayCommand(async () =>
+        {
+            var files = await _host.FilePicker.PickMultipleFilesAsync("选择要批量处理的图片（可多选）", null, ["jpg", "jpeg", "png", "webp", "bmp", "gif"]);
+            foreach (string f in files)
+                if (!ImgBatchFiles.Any(x => string.Equals(x.FullPath, f, StringComparison.OrdinalIgnoreCase)))
+                    ImgBatchFiles.Add(new SelectableFileItem(f));
+            RaisePropertyChanged(nameof(ImgBatchRunButtonText));
+        });
+        ImgBatchClearCommand = new RelayCommand(() => { ImgBatchFiles.Clear(); RaisePropertyChanged(nameof(ImgBatchRunButtonText)); });
+        ImgBatchRemoveItemCommand = new RelayCommand(p => { if (p is SelectableFileItem item) { ImgBatchFiles.Remove(item); RaisePropertyChanged(nameof(ImgBatchRunButtonText)); } });
+        ImgBatchPickOutputDirCommand = new RelayCommand(async () =>
+        {
+            string? dir = await _host.FilePicker.PickDirectoryAsync("选择图片批量输出目录", ImgBatchOutputDir);
+            if (!string.IsNullOrEmpty(dir)) ImgBatchOutputDir = dir;
+        });
+        ImgBatchSetFormatCommand = new RelayCommand(p => { if (p is string fmt) ImgBatchFormat = fmt; });
+        RunImgBatchCommand = new AsyncRelayCommand(RunImageBatchAsync);
+
+        // Tool 11: Video to Animated GIF / AVIF
+        AnimPickInputCommand = new RelayCommand(async () =>
+        {
+            string? file = await _host.FilePicker.PickSingleFileAsync("选择源视频文件", null, ["mp4", "mkv", "mov", "webm", "avi", "flv", "ts"]);
+            if (!string.IsNullOrEmpty(file))
+            {
+                AnimInputPath = file;
+                AnimOutputDir = Path.GetDirectoryName(file) ?? AnimOutputDir;
+            }
+        });
+        AnimPickOutputDirCommand = new RelayCommand(async () =>
+        {
+            string? dir = await _host.FilePicker.PickDirectoryAsync("选择动图输出目录", AnimOutputDir);
+            if (!string.IsNullOrEmpty(dir)) AnimOutputDir = dir;
+        });
+        AnimSetFormatCommand = new RelayCommand(p => { if (p is string fmt) AnimFormat = fmt; });
+        RunVideoToAnimCommand = new AsyncRelayCommand(RunVideoToAnimAsync);
+
+        // Tool 12: Physical Secure Shredder
+        ShredAddFilesCommand = new RelayCommand(async () =>
+        {
+            var files = await _host.FilePicker.PickMultipleFilesAsync("选择要物理粉碎的文件（不可恢复！）");
+            foreach (string f in files)
+                if (!ShredTargets.Any(x => string.Equals(x.FullPath, f, StringComparison.OrdinalIgnoreCase)))
+                    ShredTargets.Add(new SelectableFileItem(f));
+            ShredConfirmArmed = false;
+            RaisePropertyChanged(nameof(ShredRunButtonText));
+        });
+        ShredAddFolderCommand = new RelayCommand(async () =>
+        {
+            string? dir = await _host.FilePicker.PickDirectoryAsync("选择要整目录物理粉碎的文件夹（不可恢复！）");
+            if (!string.IsNullOrEmpty(dir) && !ShredTargets.Any(x => string.Equals(x.FullPath, dir, StringComparison.OrdinalIgnoreCase)))
+                ShredTargets.Add(new SelectableFileItem(dir));
+            ShredConfirmArmed = false;
+            RaisePropertyChanged(nameof(ShredRunButtonText));
+        });
+        ShredClearCommand = new RelayCommand(() => { ShredTargets.Clear(); ShredConfirmArmed = false; RaisePropertyChanged(nameof(ShredRunButtonText)); });
+        ShredRemoveItemCommand = new RelayCommand(p => { if (p is SelectableFileItem item) { ShredTargets.Remove(item); ShredConfirmArmed = false; RaisePropertyChanged(nameof(ShredRunButtonText)); } });
+        ShredSetPassModeCommand = new RelayCommand(p => { if (int.TryParse(p?.ToString(), out int m)) ShredPassModeIndex = m; });
+        ShredCancelConfirmCommand = new RelayCommand(() => ShredConfirmArmed = false);
+        RunSecureShredCommand = new AsyncRelayCommand(RunSecureShredAsync);
+
         RefreshFfmpegStatus();
     }
 
     public IReadOnlyList<ToolCardInfo> Tools { get; }
+    public ObservableCollection<ToolCardInfo> FilteredTools { get; }
+    public ObservableCollection<FileOrganizePlanItem> OrganizerPlanItems { get; } = [];
+    public ObservableCollection<SelectableFileItem> ImgBatchFiles { get; } = [];
+    public ObservableCollection<SelectableFileItem> ShredTargets { get; } = [];
     public ObservableCollection<SelectableFileItem> BatchFiles { get; } = [];
     public ObservableCollection<SelectableFileItem> EzMediaFiles { get; } = [];
     public ObservableCollection<string> SuggestedBiliDirs { get; }
@@ -714,9 +839,35 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
                 RaisePropertyChanged(nameof(IsExifEditorActive));
                 RaisePropertyChanged(nameof(IsBatchRenameActive));
                 RaisePropertyChanged(nameof(IsMagicDetectActive));
+                RaisePropertyChanged(nameof(IsFileOrganizerActive));
+                RaisePropertyChanged(nameof(IsImageBatchActive));
+                RaisePropertyChanged(nameof(IsVideoToAnimActive));
+                RaisePropertyChanged(nameof(IsSecureShredderActive));
             }
         }
     }
+
+    public string SelectedCategory
+    {
+        get => _selectedCategory;
+        set
+        {
+            if (SetProperty(ref _selectedCategory, value))
+            {
+                FilteredTools.Clear();
+                foreach (var t in Tools)
+                    if (value == "all" || t.Category == value) FilteredTools.Add(t);
+                RaisePropertyChanged(nameof(IsCategoryAll));
+                RaisePropertyChanged(nameof(IsCategoryArchive));
+                RaisePropertyChanged(nameof(IsCategoryMedia));
+                RaisePropertyChanged(nameof(IsCategoryOrganize));
+            }
+        }
+    }
+    public bool IsCategoryAll => _selectedCategory == "all";
+    public bool IsCategoryArchive => _selectedCategory == "archive";
+    public bool IsCategoryMedia => _selectedCategory == "media";
+    public bool IsCategoryOrganize => _selectedCategory == "organize";
 
     public bool IsHubVisible => string.IsNullOrEmpty(_activeToolId);
     public bool IsToolWorkspaceVisible => !IsHubVisible;
@@ -728,10 +879,15 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
     public bool IsExifEditorActive => _activeToolId == "exif_editor";
     public bool IsBatchRenameActive => _activeToolId == "batch_rename";
     public bool IsMagicDetectActive => _activeToolId == "magic_detect";
+    public bool IsFileOrganizerActive => _activeToolId == "file_organizer";
+    public bool IsImageBatchActive => _activeToolId == "image_batch";
+    public bool IsVideoToAnimActive => _activeToolId == "video_to_anim";
+    public bool IsSecureShredderActive => _activeToolId == "secure_shredder";
 
     // Commands
     public ICommand OpenToolCommand { get; }
     public ICommand ReturnToHubCommand { get; }
+    public ICommand SelectCategoryCommand { get; }
 
     // Tool 1 Properties & Commands
     public string BatchFormat
@@ -1068,6 +1224,145 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
     public ICommand ExifCloneFromRefCommand { get; }
     public ICommand ExifSyncFileDateFromExifCommand { get; }
     public ICommand ExifWriteFileDateToExifCommand { get; }
+    public ICommand ExifUndoCommand { get; }
+    public bool CanUndoExif => _lastExifBackup != null && File.Exists(_lastExifBackup.Value.BackupPath);
+
+    // Tool 9: Smart File Organizer properties & commands
+    public string OrganizerSourceDir { get => _organizerSourceDir; set => SetProperty(ref _organizerSourceDir, value); }
+    public int OrganizerModeIndex
+    {
+        get => _organizerModeIndex;
+        set
+        {
+            if (SetProperty(ref _organizerModeIndex, value))
+            {
+                RaisePropertyChanged(nameof(IsOrganizerByFormat));
+                RaisePropertyChanged(nameof(IsOrganizerByPhotoDate));
+                RaisePropertyChanged(nameof(IsOrganizerByCamera));
+                if (Directory.Exists(_organizerSourceDir)) PreviewOrganizerPlan();
+            }
+        }
+    }
+    public bool IsOrganizerByFormat => _organizerModeIndex == 0;
+    public bool IsOrganizerByPhotoDate => _organizerModeIndex == 1;
+    public bool IsOrganizerByCamera => _organizerModeIndex == 2;
+    public bool OrganizerIncludeSubfolders
+    {
+        get => _organizerIncludeSubfolders;
+        set { if (SetProperty(ref _organizerIncludeSubfolders, value) && Directory.Exists(_organizerSourceDir)) PreviewOrganizerPlan(); }
+    }
+    public string OrganizerSummary { get => _organizerSummary; private set => SetProperty(ref _organizerSummary, value); }
+    public bool CanUndoOrganizer => _lastOrganizerUndo.Count > 0;
+    public string OrganizerUndoText => _lastOrganizerUndo.Count > 0 ? $"撤销上次整理 ({_lastOrganizerUndo.Count})" : "撤销上次整理";
+    public ICommand OrganizerPickDirCommand { get; }
+    public ICommand OrganizerSetModeCommand { get; }
+    public ICommand OrganizerPreviewCommand { get; }
+    public ICommand OrganizerExecuteCommand { get; }
+    public ICommand OrganizerUndoCommand { get; }
+
+    // Tool 10: Image Batch Processing properties & commands
+    public string ImgBatchOutputDir { get => _imgBatchOutputDir; set => SetProperty(ref _imgBatchOutputDir, value); }
+    public string ImgBatchFormat
+    {
+        get => _imgBatchFormat;
+        set
+        {
+            if (SetProperty(ref _imgBatchFormat, value))
+            {
+                RaisePropertyChanged(nameof(IsImgFmtJpg));
+                RaisePropertyChanged(nameof(IsImgFmtPng));
+                RaisePropertyChanged(nameof(IsImgFmtWebp));
+                RaisePropertyChanged(nameof(IsImgFmtBmp));
+            }
+        }
+    }
+    public bool IsImgFmtJpg => _imgBatchFormat == "jpg";
+    public bool IsImgFmtPng => _imgBatchFormat == "png";
+    public bool IsImgFmtWebp => _imgBatchFormat == "webp";
+    public bool IsImgFmtBmp => _imgBatchFormat == "bmp";
+    public int ImgBatchQuality { get => _imgBatchQuality; set { if (SetProperty(ref _imgBatchQuality, value)) RaisePropertyChanged(nameof(ImgBatchQualityText)); } }
+    public string ImgBatchQualityText => $"{_imgBatchQuality}%";
+    public string ImgBatchMaxDimText { get => _imgBatchMaxDimText; set => SetProperty(ref _imgBatchMaxDimText, value); }
+    public int ImgBatchScalePercent { get => _imgBatchScalePercent; set { if (SetProperty(ref _imgBatchScalePercent, value)) RaisePropertyChanged(nameof(ImgBatchScaleText)); } }
+    public string ImgBatchScaleText => $"{_imgBatchScalePercent}%";
+    public string ImgBatchPrefix { get => _imgBatchPrefix; set => SetProperty(ref _imgBatchPrefix, value); }
+    public string ImgBatchSuffix { get => _imgBatchSuffix; set => SetProperty(ref _imgBatchSuffix, value); }
+    public bool ImgBatchSeqNumbering { get => _imgBatchSeqNumbering; set => SetProperty(ref _imgBatchSeqNumbering, value); }
+    public string ImgBatchRunButtonText => $"开始批量处理 ({ImgBatchFiles.Count})";
+    public ICommand ImgBatchAddFilesCommand { get; }
+    public ICommand ImgBatchClearCommand { get; }
+    public ICommand ImgBatchRemoveItemCommand { get; }
+    public ICommand ImgBatchPickOutputDirCommand { get; }
+    public ICommand ImgBatchSetFormatCommand { get; }
+    public ICommand RunImgBatchCommand { get; }
+
+    // Tool 11: Video to Animated GIF / AVIF properties & commands
+    public string AnimInputPath { get => _animInputPath; set => SetProperty(ref _animInputPath, value); }
+    public string AnimOutputDir { get => _animOutputDir; set => SetProperty(ref _animOutputDir, value); }
+    public string AnimFormat
+    {
+        get => _animFormat;
+        set
+        {
+            if (SetProperty(ref _animFormat, value))
+            {
+                RaisePropertyChanged(nameof(IsAnimGif));
+                RaisePropertyChanged(nameof(IsAnimAvif));
+            }
+        }
+    }
+    public bool IsAnimGif => _animFormat == "gif";
+    public bool IsAnimAvif => _animFormat == "avif";
+    public string AnimStartTime { get => _animStartTime; set => SetProperty(ref _animStartTime, value); }
+    public string AnimDurationText { get => _animDurationText; set => SetProperty(ref _animDurationText, value); }
+    public int AnimFps { get => _animFps; set { if (SetProperty(ref _animFps, value)) RaisePropertyChanged(nameof(AnimFpsText)); } }
+    public string AnimFpsText => $"{_animFps} fps";
+    public int AnimWidth { get => _animWidth; set { if (SetProperty(ref _animWidth, value)) RaisePropertyChanged(nameof(AnimWidthText)); } }
+    public string AnimWidthText => $"{_animWidth} px";
+    public int AnimLoopCount { get => _animLoopCount; set => SetProperty(ref _animLoopCount, value); }
+    public int AnimAvifCrf { get => _animAvifCrf; set { if (SetProperty(ref _animAvifCrf, value)) RaisePropertyChanged(nameof(AnimAvifCrfText)); } }
+    public string AnimAvifCrfText => $"CRF {_animAvifCrf}";
+    public bool AnimEnableChromaKey { get => _animEnableChromaKey; set => SetProperty(ref _animEnableChromaKey, value); }
+    public string AnimChromaColor { get => _animChromaColor; set => SetProperty(ref _animChromaColor, value); }
+    public ICommand AnimPickInputCommand { get; }
+    public ICommand AnimPickOutputDirCommand { get; }
+    public ICommand AnimSetFormatCommand { get; }
+    public ICommand RunVideoToAnimCommand { get; }
+
+    // Tool 12: Physical Secure Shredder properties & commands
+    public int ShredPassModeIndex
+    {
+        get => _shredPassModeIndex;
+        set
+        {
+            if (SetProperty(ref _shredPassModeIndex, value))
+            {
+                RaisePropertyChanged(nameof(IsShred1Pass));
+                RaisePropertyChanged(nameof(IsShred3Pass));
+            }
+        }
+    }
+    public bool IsShred1Pass => _shredPassModeIndex == 0;
+    public bool IsShred3Pass => _shredPassModeIndex == 1;
+    public bool ShredConfirmArmed
+    {
+        get => _shredConfirmArmed;
+        private set
+        {
+            if (SetProperty(ref _shredConfirmArmed, value))
+                RaisePropertyChanged(nameof(ShredRunButtonText));
+        }
+    }
+    public string ShredRunButtonText => _shredConfirmArmed
+        ? $"再次点击确认永久粉碎 ({ShredTargets.Count} 项，不可恢复！)"
+        : $"物理安全粉碎 ({ShredTargets.Count} 项)";
+    public ICommand ShredAddFilesCommand { get; }
+    public ICommand ShredAddFolderCommand { get; }
+    public ICommand ShredClearCommand { get; }
+    public ICommand ShredRemoveItemCommand { get; }
+    public ICommand ShredSetPassModeCommand { get; }
+    public ICommand ShredCancelConfirmCommand { get; }
+    public ICommand RunSecureShredCommand { get; }
 
     // Tool 7 Properties & Commands
     public string RenameTemplate { get => _renameTemplate; set { if (SetProperty(ref _renameTemplate, value)) RebuildRenamePreview(); } }
@@ -1763,12 +2058,51 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
         old?.Dispose();
     }
 
+    private void CreateExifUndoBackup(string targetPath)
+    {
+        try
+        {
+            if (!File.Exists(targetPath)) return;
+            if (_lastExifBackup != null && File.Exists(_lastExifBackup.Value.BackupPath))
+                try { File.Delete(_lastExifBackup.Value.BackupPath); } catch { }
+            string bak = Path.Combine(_confusionTempDir, $"exif_bak_{Guid.NewGuid():N}.jpg");
+            File.Copy(targetPath, bak, overwrite: true);
+            _lastExifBackup = (targetPath, bak);
+            Dispatcher.UIThread.Post(() => RaisePropertyChanged(nameof(CanUndoExif)));
+        }
+        catch { }
+    }
+
+    private void UndoLastExifEdit()
+    {
+        if (_lastExifBackup == null || !File.Exists(_lastExifBackup.Value.BackupPath))
+        {
+            _host.ShowToast("没有可撤销的 EXIF 修改记录", isError: true);
+            return;
+        }
+        var (target, bak) = _lastExifBackup.Value;
+        try
+        {
+            File.Copy(bak, target, overwrite: true);
+            try { File.Delete(bak); } catch { }
+            _lastExifBackup = null;
+            RaisePropertyChanged(nameof(CanUndoExif));
+            InspectCurrentExif();
+            RecordOutputAndToast($"已无损恢复原照片 EXIF：{Path.GetFileName(target)}", target, isSuccess: true);
+        }
+        catch (Exception ex)
+        {
+            _host.ShowToast($"撤销失败: {ex.Message}", isError: true);
+        }
+    }
+
     private async Task SaveExifLosslessAsync()
     {
         if (CurrentExifItem == null) { _host.ShowToast("请先选择照片", isError: true); return; }
         string path = CurrentExifItem.FilePath;
         await Task.Run(() =>
         {
+            CreateExifUndoBackup(path);
             var res = ExifToolEngine.EditJpegExifLossless(path, path, ExifDateTimeOriginal, ExifMake, ExifModel, ExifSoftware);
             Dispatcher.UIThread.Post(() =>
             {
@@ -1816,6 +2150,7 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
         if (CurrentExifItem == null) { _host.ShowToast("请先在队列中选中目标照片", isError: true); return; }
         string? refFile = await _host.FilePicker.PickSingleFileAsync("选择参考照片（复制其 EXIF 到当前照片）", null, ["jpg", "jpeg"]);
         if (string.IsNullOrEmpty(refFile)) return;
+        CreateExifUndoBackup(CurrentExifItem.FilePath);
         var res = ExifToolEngine.CloneExifFromReference(refFile, CurrentExifItem.FilePath);
         RecordOutputAndToast(res.Message, CurrentExifItem.FilePath, isError: !res.Success, isSuccess: res.Success);
         if (res.Success) InspectCurrentExif();
@@ -1832,6 +2167,7 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
     private void WriteFileDateToExif()
     {
         if (CurrentExifItem == null) { _host.ShowToast("请先选择照片", isError: true); return; }
+        CreateExifUndoBackup(CurrentExifItem.FilePath);
         var res = ExifToolEngine.WriteFileDateToExif(CurrentExifItem.FilePath);
         RecordOutputAndToast(res.Message, CurrentExifItem.FilePath, isError: !res.Success, isSuccess: res.Success);
         if (res.Success) InspectCurrentExif();
@@ -1999,6 +2335,146 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
             firstFixedPath,
             isError: ok == 0,
             isSuccess: ok > 0);
+    }
+
+    // ===================== TOOL 9: SMART FILE ORGANIZER =====================
+
+    private void PreviewOrganizerPlan()
+    {
+        OrganizerPlanItems.Clear();
+        if (string.IsNullOrWhiteSpace(OrganizerSourceDir) || !Directory.Exists(OrganizerSourceDir))
+        {
+            OrganizerSummary = "目标文件夹不存在，请重新选择";
+            return;
+        }
+        var plan = FileOrganizerEngine.BuildPlan(OrganizerSourceDir, (FileOrganizerMode)_organizerModeIndex, OrganizerIncludeSubfolders);
+        foreach (var item in plan.Take(500)) OrganizerPlanItems.Add(item);
+        int cats = plan.Select(p => p.CategoryLabel).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        OrganizerSummary = plan.Count == 0
+            ? "未发现需要归类移动的文件（可能已整理完成或目录为空）"
+            : $"预演就绪：共 {plan.Count} 个文件将归入 {cats} 个分类子目录（列表中最多预览前 500 项）";
+    }
+
+    private async Task ExecuteOrganizerPlanAsync()
+    {
+        if (string.IsNullOrWhiteSpace(OrganizerSourceDir) || !Directory.Exists(OrganizerSourceDir))
+        {
+            _host.ShowToast("请先选择有效的目标文件夹", isError: true);
+            return;
+        }
+        var plan = FileOrganizerEngine.BuildPlan(OrganizerSourceDir, (FileOrganizerMode)_organizerModeIndex, OrganizerIncludeSubfolders);
+        if (plan.Count == 0) { _host.ShowToast("当前没有待整理的文件", isError: true); return; }
+
+        List<FileOrganizeMoveRecord> undo = [];
+        OperationResult res = new(false, "未执行");
+        await _host.RunGlobalTaskAsync("正在智能归类整理文件", async (report, ct) =>
+        {
+            await Task.Run(() =>
+            {
+                (undo, res) = FileOrganizerEngine.ExecutePlan(plan, report, ct);
+            }, ct);
+        });
+        if (undo.Count > 0)
+        {
+            _lastOrganizerUndo = undo;
+            RaisePropertyChanged(nameof(CanUndoOrganizer));
+            RaisePropertyChanged(nameof(OrganizerUndoText));
+        }
+        PreviewOrganizerPlan();
+        RecordOutputAndToast(res.Message, OrganizerSourceDir, isError: !res.Success, isSuccess: res.Success);
+    }
+
+    private void UndoOrganizerMoves()
+    {
+        if (_lastOrganizerUndo.Count == 0) return;
+        var res = FileOrganizerEngine.UndoMoves(_lastOrganizerUndo);
+        _lastOrganizerUndo = [];
+        RaisePropertyChanged(nameof(CanUndoOrganizer));
+        RaisePropertyChanged(nameof(OrganizerUndoText));
+        PreviewOrganizerPlan();
+        RecordOutputAndToast(res.Message, OrganizerSourceDir, isError: !res.Success, isSuccess: res.Success);
+    }
+
+    // ===================== TOOL 10: IMAGE BATCH PROCESSING =====================
+
+    private async Task RunImageBatchAsync()
+    {
+        var files = ImgBatchFiles.Select(f => f.FullPath).Where(File.Exists).ToList();
+        if (files.Count == 0) { _host.ShowToast("请先添加至少一张待处理图片", isError: true); return; }
+        int maxDim = int.TryParse(ImgBatchMaxDimText, out int md) && md > 0 ? md : 0;
+        var opts = new ImageBatchOptions(
+            OutputFormat: ImgBatchFormat,
+            Quality: ImgBatchQuality,
+            MaxDimensionPx: maxDim,
+            ScalePercent: ImgBatchScalePercent,
+            NamePrefix: ImgBatchPrefix,
+            NameSuffix: ImgBatchSuffix,
+            SequentialNumbering: ImgBatchSeqNumbering);
+
+        OperationResult res = new(false, "未执行");
+        await _host.RunGlobalTaskAsync($"图片批量处理 ({files.Count} 张)", async (report, ct) =>
+        {
+            res = await ImageBatchEngine.ProcessBatchAsync(files, ImgBatchOutputDir, opts, report, ct);
+        });
+        RecordOutputAndToast(res.Message, res.OutputPath ?? ImgBatchOutputDir, isError: !res.Success, isSuccess: res.Success);
+    }
+
+    // ===================== TOOL 11: VIDEO TO ANIMATED GIF / AVIF =====================
+
+    private async Task RunVideoToAnimAsync()
+    {
+        if (string.IsNullOrWhiteSpace(AnimInputPath) || !File.Exists(AnimInputPath))
+        {
+            _host.ShowToast("请先选择源视频文件", isError: true);
+            return;
+        }
+        double duration = double.TryParse(AnimDurationText, out double d) && d > 0 ? d : 5.0;
+        string stem = SanitizeFileName(Path.GetFileNameWithoutExtension(AnimInputPath));
+        string outDir = string.IsNullOrWhiteSpace(AnimOutputDir) ? (Path.GetDirectoryName(AnimInputPath) ?? ".") : AnimOutputDir;
+        Directory.CreateDirectory(outDir);
+        string outPath = FileOperationsEngine.DeduplicatePath(Path.Combine(outDir, $"{stem}_{AnimFormat}.{AnimFormat}"));
+        var opts = new VideoToAnimOptions(
+            OutputFormat: AnimFormat,
+            StartTime: AnimStartTime,
+            DurationSeconds: duration,
+            Fps: AnimFps,
+            Width: AnimWidth,
+            LoopCount: AnimLoopCount,
+            AvifCrf: AnimAvifCrf,
+            EnableChromaKey: AnimEnableChromaKey,
+            ChromaKeyColor: AnimChromaColor);
+
+        OperationResult res = new(false, "未执行");
+        await _host.RunGlobalTaskAsync($"生成动态 {AnimFormat.ToUpperInvariant()}", async (report, ct) =>
+        {
+            res = await VideoToAnimEngine.ConvertAsync(AnimInputPath, outPath, opts, AppSettingsStore.Current.CustomFfmpegPath, report, ct);
+        });
+        RecordOutputAndToast(res.Message, res.OutputPath ?? outPath, isError: !res.Success, isSuccess: res.Success);
+    }
+
+    // ===================== TOOL 12: PHYSICAL SECURE SHREDDER =====================
+
+    private async Task RunSecureShredAsync()
+    {
+        var paths = ShredTargets.Select(x => x.FullPath).Where(p => File.Exists(p) || Directory.Exists(p)).ToList();
+        if (paths.Count == 0) { _host.ShowToast("请先添加要物理粉碎的文件或文件夹", isError: true); return; }
+        if (!ShredConfirmArmed)
+        {
+            ShredConfirmArmed = true;
+            _host.ShowToast("危险操作警告：物理粉碎后无法通过任何数据恢复软件还原！请再次点击红色按钮确认执行", isError: true, durationMs: 5500);
+            return;
+        }
+
+        ShredConfirmArmed = false;
+        var mode = ShredPassModeIndex == 0 ? ShredPassMode.SinglePassRandom : ShredPassMode.ThreePassDoD;
+        OperationResult res = new(false, "未执行");
+        await _host.RunGlobalTaskAsync($"物理安全粉碎 ({paths.Count} 项)", async (report, ct) =>
+        {
+            res = await SecureShredderEngine.ShredPathsAsync(paths, mode, report, ct);
+        });
+        ShredTargets.Clear();
+        RaisePropertyChanged(nameof(ShredRunButtonText));
+        _host.ShowToast(res.Message, isError: !res.Success, isSuccess: res.Success);
     }
 
     private static string SanitizeFileName(string name)

@@ -52,19 +52,34 @@ public static class BatchRenameEngine
 
             string tpl = string.IsNullOrWhiteSpace(options.Template) ? "{name}" : options.Template;
             string numStr = idx.ToString($"D{Math.Max(1, options.PaddingDigits)}");
-            string fileDate = File.Exists(path) ? File.GetLastWriteTime(path).ToString("yyyyMMdd") : today;
-
+            string seq3Str = idx.ToString("D3");
+            DateTime fileDt = File.Exists(path) ? File.GetLastWriteTime(path) : DateTime.Now;
+            string fileDate = fileDt.ToString("yyyyMMdd"), fileTime = fileDt.ToString("HHmmss");
+            string exifDate = fileDate, camera = "Unknown";
+            bool needExifDate = tpl.Contains("{exif_date}", StringComparison.OrdinalIgnoreCase);
+            bool needCamera = tpl.Contains("{camera}", StringComparison.OrdinalIgnoreCase);
+            if ((needExifDate || needCamera) && File.Exists(path) && extNoDot is "jpg" or "jpeg" or "JPG" or "JPEG")
+            {
+                if (needExifDate) { var edt = ExifToolEngine.TryGetExifDateTime(path); if (edt.HasValue) exifDate = edt.Value.ToString("yyyyMMdd_HHmmss"); }
+                if (needCamera) { string? cam = ExifToolEngine.TryGetCameraLabel(path); if (!string.IsNullOrWhiteSpace(cam)) { foreach (char c in Path.GetInvalidFileNameChars()) cam = cam.Replace(c, '_'); camera = cam.Replace(' ', '_'); } }
+            }
             string newStem = tpl
                 .Replace("{name}", stem, StringComparison.OrdinalIgnoreCase)
+                .Replace("{ext}", extNoDot, StringComparison.OrdinalIgnoreCase)
                 .Replace("{num}", numStr, StringComparison.OrdinalIgnoreCase)
+                .Replace("{seq}", idx.ToString(), StringComparison.OrdinalIgnoreCase)
+                .Replace("{seq3}", seq3Str, StringComparison.OrdinalIgnoreCase)
                 .Replace("{date}", fileDate, StringComparison.OrdinalIgnoreCase)
+                .Replace("{time}", fileTime, StringComparison.OrdinalIgnoreCase)
+                .Replace("{year}", fileDt.ToString("yyyy"), StringComparison.OrdinalIgnoreCase)
+                .Replace("{month}", fileDt.ToString("MM"), StringComparison.OrdinalIgnoreCase)
+                .Replace("{day}", fileDt.ToString("dd"), StringComparison.OrdinalIgnoreCase)
+                .Replace("{exif_date}", exifDate, StringComparison.OrdinalIgnoreCase)
+                .Replace("{camera}", camera, StringComparison.OrdinalIgnoreCase)
                 .Replace("{parent}", parentName, StringComparison.OrdinalIgnoreCase);
-
-            if (!string.IsNullOrEmpty(options.Prefix) || !string.IsNullOrEmpty(options.Suffix))
-                newStem = $"{options.Prefix}{newStem}{options.Suffix}";
-
-            if (options.AddNumbering && !tpl.Contains("{num}", StringComparison.OrdinalIgnoreCase))
-                newStem = $"{newStem}_{numStr}";
+            if (!string.IsNullOrEmpty(options.Prefix) || !string.IsNullOrEmpty(options.Suffix)) newStem = $"{options.Prefix}{newStem}{options.Suffix}";
+            bool hasSeqToken = tpl.Contains("{num}", StringComparison.OrdinalIgnoreCase) || tpl.Contains("{seq}", StringComparison.OrdinalIgnoreCase) || tpl.Contains("{seq3}", StringComparison.OrdinalIgnoreCase);
+            if (options.AddNumbering && !hasSeqToken) newStem = $"{newStem}_{numStr}";
 
             string newExt = string.IsNullOrWhiteSpace(options.NewExtension)
                 ? ext

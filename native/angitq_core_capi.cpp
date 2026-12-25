@@ -18,6 +18,7 @@
 #include <streambuf>
 #include <string>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 #ifdef _WIN32
@@ -275,6 +276,48 @@ public:
     uint64_t totalSize() const { return mTotalSize; }
 
 protected:
+    std::streamsize xsgetn(char* s, std::streamsize count) override {
+        if (count <= 0) return 0;
+        std::streamsize copied = 0;
+        if (gptr() < egptr()) {
+            std::streamsize avail = egptr() - gptr();
+            std::streamsize take = (std::min)(avail, count);
+            std::memcpy(s, gptr(), static_cast<size_t>(take));
+            gbump(static_cast<int>(take));
+            copied += take;
+            if (copied == count) return copied;
+        }
+        std::streamsize remaining = count - copied;
+        if (static_cast<size_t>(remaining) >= BUF_SIZE) {
+            setg(mBuffer.data(), mBuffer.data(), mBuffer.data());
+            while (remaining > 0 && mCurrentPos < mTotalSize) {
+                size_t volIdx = findVolumeIndex(mCurrentPos);
+                if (volIdx >= mVolumes.size()) break;
+                Volume& vol = mVolumes[volIdx];
+                uint64_t volOffset = mCurrentPos - vol.startOffset;
+                uint64_t volAvail = vol.size - volOffset;
+                constexpr uint64_t MAX_CHUNK = 64ULL * 1024ULL * 1024ULL;
+                size_t toRead = static_cast<size_t>((std::min)((std::min)(static_cast<uint64_t>(remaining), volAvail), MAX_CHUNK));
+                if (!ensureVolumeOpen(volIdx)) break;
+                size_t got = readFromVolume(vol, volOffset, s + copied, toRead);
+                if (got == 0) break;
+                copied += static_cast<std::streamsize>(got);
+                remaining -= static_cast<std::streamsize>(got);
+                mCurrentPos += got;
+            }
+            return copied;
+        }
+        while (copied < count) {
+            if (underflow() == traits_type::eof()) break;
+            std::streamsize avail = egptr() - gptr();
+            std::streamsize take = (std::min)(avail, count - copied);
+            std::memcpy(s + copied, gptr(), static_cast<size_t>(take));
+            gbump(static_cast<int>(take));
+            copied += take;
+        }
+        return copied;
+    }
+
     int_type underflow() override {
         if (gptr() < egptr()) return traits_type::to_int_type(*gptr());
         if (mCurrentPos >= mTotalSize) return traits_type::eof();
@@ -482,8 +525,42 @@ struct ScopedRarStartOffset {
     ~ScopedRarStartOffset() { g_unrarForcedStartOffset = prev; }
 };
 
+static std::string normalizeEntryPath(const std::string& raw) {
+    std::string out;
+    out.reserve(raw.size());
+    for (char c : raw) out.push_back(c == '\\' ? '/' : c);
+    while (!out.empty() && out.front() == '/') out.erase(out.begin());
+    while (!out.empty() && out.back() == '/') out.pop_back();
+    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return out;
+}
+
+static bool matchesSelectedEntries(const std::string& entryPath, const std::unordered_set<std::string>& selectedNormalized) {
+    if (selectedNormalized.empty()) return true;
+    std::string norm = normalizeEntryPath(entryPath);
+    if (selectedNormalized.find(norm) != selectedNormalized.end()) return true;
+    size_t slash = norm.find('/');
+    while (slash != std::string::npos) {
+        if (selectedNormalized.find(norm.substr(0, slash)) != selectedNormalized.end()) return true;
+        slash = norm.find('/', slash + 1);
+    }
+    return false;
+}
+
+static bool equalsIgnoreCaseW(const std::wstring& a, const std::wstring& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        wchar_t ca = a[i] == L'/' ? L'\\' : static_cast<wchar_t>(std::towlower(a[i]));
+        wchar_t cb = b[i] == L'/' ? L'\\' : static_cast<wchar_t>(std::towlower(b[i]));
+        if (ca != cb) return false;
+    }
+    return true;
+}
+
 struct CoreUnrarUserData {
     std::wstring password;
+    std::vector<std::wstring> orderedVolumes;
+    size_t nextVolumeIndex = 1;
     angitq_progress_cb cb = nullptr;
     void* userData = nullptr;
     uint64_t totalExpectedBytes = 0;
@@ -510,8 +587,35 @@ static int CALLBACK coreUnrarCallback(UINT msg, LPARAM userData, LPARAM p1, LPAR
         return 0;
     }
     if (msg == UCM_CHANGEVOLUMEW && p1 != 0) {
-        if (ud && ++ud->volumeChangeAttempts > 30) return -1;
-        if (p2 == RAR_VOL_ASK) return -1;
+        int maxAttempts = ud ? static_cast<int>((std::max)(static_cast<size_t>(64), ud->orderedVolumes.size() * 4)) : 64;
+        if (ud && ++ud->volumeChangeAttempts > maxAttempts) return -1;
+        wchar_t* volBuf = reinterpret_cast<wchar_t*>(p1);
+        if (p2 == RAR_VOL_NOTIFY) {
+            if (ud && !ud->orderedVolumes.empty() && ud->nextVolumeIndex < ud->orderedVolumes.size()) {
+                std::wstring notified(volBuf);
+                if (equalsIgnoreCaseW(notified, ud->orderedVolumes[ud->nextVolumeIndex])) {
+                    ud->nextVolumeIndex++;
+                } else {
+                    for (size_t idx = ud->nextVolumeIndex; idx < ud->orderedVolumes.size(); ++idx) {
+                        if (equalsIgnoreCaseW(notified, ud->orderedVolumes[idx])) {
+                            ud->nextVolumeIndex = idx + 1;
+                            break;
+                        }
+                    }
+                }
+            }
+            return 1;
+        }
+        if (p2 == RAR_VOL_ASK) {
+            if (ud && !ud->orderedVolumes.empty() && ud->nextVolumeIndex < ud->orderedVolumes.size()) {
+                const std::wstring& nextVol = ud->orderedVolumes[ud->nextVolumeIndex++];
+                constexpr size_t kMaxVolBuf = 2047;
+                std::wcsncpy(volBuf, nextVol.c_str(), kMaxVolBuf);
+                volBuf[kMaxVolBuf] = L'\0';
+                return 1;
+            }
+            return -1;
+        }
         return 1;
     }
     if (msg == UCM_PROCESSDATA && ud != nullptr && p2 > 0) {
@@ -1188,6 +1292,157 @@ ANGITQ_API int ANGITQ_CALL angitq_list_entries_multivolume(
     }
 }
 
+ANGITQ_API int ANGITQ_CALL angitq_extract_selected(
+    const char* archive_path_utf8,
+    const char* dest_dir_utf8,
+    const char* format_name_utf8,
+    const char* password_utf8,
+    uint32_t codepage,
+    const char* const* selected_names_utf8,
+    int selected_count,
+    angitq_progress_cb progress_cb,
+    void* user_data,
+    char* err_buf,
+    size_t err_buf_len) {
+    if (!selected_names_utf8 || selected_count <= 0) {
+        return angitq_decompress(archive_path_utf8, dest_dir_utf8, format_name_utf8, password_utf8, codepage, progress_cb, user_data, err_buf, err_buf_len);
+    }
+    LegacyEncoding::ScopedCodePage scopedCp(codepage);
+    try {
+        std::unordered_set<std::string> selectedSet;
+        selectedSet.reserve(static_cast<size_t>(selected_count));
+        for (int i = 0; i < selected_count; ++i) {
+            if (selected_names_utf8[i]) {
+                std::string norm = normalizeEntryPath(selected_names_utf8[i]);
+                if (!norm.empty()) selectedSet.insert(std::move(norm));
+            }
+        }
+        auto lib = getSelfBit7zLibrary();
+        const bit7z::BitInFormat* fmt = resolveBitInFormat(safeCStr(format_name_utf8));
+        std::string archivePath = safeCStr(archive_path_utf8);
+        std::string destDir = safeCStr(dest_dir_utf8);
+        std::string pwd = safeCStr(password_utf8);
+
+        std::unique_ptr<bit7z::BitArchiveReader> reader;
+        if (!pwd.empty()) reader = std::make_unique<bit7z::BitArchiveReader>(*lib, archivePath, *fmt, pwd);
+        else reader = std::make_unique<bit7z::BitArchiveReader>(*lib, archivePath, *fmt);
+
+        std::vector<uint32_t> indices;
+        CoreCallbackState st{};
+        st.cb = progress_cb;
+        st.userData = user_data;
+        for (const auto& item : reader->items()) {
+            if (matchesSelectedEntries(item.path(), selectedSet)) {
+                indices.push_back(item.index());
+                if (!item.isDir()) { st.expectedItems++; st.totalSize += item.size(); }
+            }
+        }
+        if (indices.empty()) {
+            writeErrorBuf(err_buf, err_buf_len, "No matching entries found in archive");
+            return -1;
+        }
+        if (supportsMultiThreadDecode(fmt)) {
+            uint32_t decThreads = getArchOptimalThreads(fmt != &bit7z::BitFormat::BZip2);
+            try { reader->useFormatProperty(L"mt", decThreads); } catch (...) {}
+        }
+        reader->setOverwriteMode(bit7z::OverwriteMode::Overwrite);
+        reader->setTotalCallback([&](uint64_t total) { if (total > 0) { st.totalSize = total; st.hasAuthoritativeTotal = true; } });
+        reader->setProgressCallback([&](uint64_t processed) -> bool { st.processedSize = processed; return st.emit(false); });
+        reader->setFileCallback([&](const std::string& file) { st.processedItems++; st.currentFile = file; st.emit(false); });
+        reader->extractTo(destDir, indices);
+        if (st.cancelled.load()) return 1;
+        if (progress_cb) progress_cb(1.0f, "", user_data);
+        return 0;
+    } catch (const bit7z::BitException& ex) {
+        if (ex.code().value() == static_cast<int>(E_ABORT)) return 1;
+        writeErrorBuf(err_buf, err_buf_len, ex.what());
+        return -1;
+    } catch (const std::exception& ex) {
+        writeErrorBuf(err_buf, err_buf_len, ex.what());
+        return -1;
+    } catch (...) {
+        writeErrorBuf(err_buf, err_buf_len, "Unknown selective extraction error");
+        return -1;
+    }
+}
+
+ANGITQ_API int ANGITQ_CALL angitq_extract_selected_multivolume(
+    const char* const* volume_paths_utf8,
+    int volume_count,
+    const char* dest_dir_utf8,
+    const char* format_name_utf8,
+    const char* password_utf8,
+    uint32_t codepage,
+    const char* const* selected_names_utf8,
+    int selected_count,
+    angitq_progress_cb progress_cb,
+    void* user_data,
+    char* err_buf,
+    size_t err_buf_len) {
+    if (!selected_names_utf8 || selected_count <= 0) {
+        return angitq_decompress_multivolume(volume_paths_utf8, volume_count, dest_dir_utf8, format_name_utf8, password_utf8, codepage, progress_cb, user_data, err_buf, err_buf_len);
+    }
+    LegacyEncoding::ScopedCodePage scopedCp(codepage);
+    try {
+        if (!volume_paths_utf8 || volume_count <= 0) { writeErrorBuf(err_buf, err_buf_len, "No volume paths provided"); return -1; }
+        std::vector<std::string> parts;
+        parts.reserve(static_cast<size_t>(volume_count));
+        for (int i = 0; i < volume_count; ++i) if (volume_paths_utf8[i]) parts.emplace_back(volume_paths_utf8[i]);
+        std::unordered_set<std::string> selectedSet;
+        selectedSet.reserve(static_cast<size_t>(selected_count));
+        for (int i = 0; i < selected_count; ++i) {
+            if (selected_names_utf8[i]) {
+                std::string norm = normalizeEntryPath(selected_names_utf8[i]);
+                if (!norm.empty()) selectedSet.insert(std::move(norm));
+            }
+        }
+        CoreMultiVolumeStreamBuf mvBuf(parts);
+        if (!mvBuf.isOpen()) { writeErrorBuf(err_buf, err_buf_len, "Failed to open multi-volume files"); return -1; }
+        std::istream mvStream(&mvBuf);
+        auto lib = getSelfBit7zLibrary();
+        const bit7z::BitInFormat* fmt = resolveBitInFormat(safeCStr(format_name_utf8));
+        std::string pwd = safeCStr(password_utf8);
+
+        std::unique_ptr<bit7z::BitArchiveReader> reader;
+        if (!pwd.empty()) reader = std::make_unique<bit7z::BitArchiveReader>(*lib, mvStream, *fmt, pwd);
+        else reader = std::make_unique<bit7z::BitArchiveReader>(*lib, mvStream, *fmt);
+
+        std::vector<uint32_t> indices;
+        CoreCallbackState st{};
+        st.cb = progress_cb;
+        st.userData = user_data;
+        for (const auto& item : reader->items()) {
+            if (matchesSelectedEntries(item.path(), selectedSet)) {
+                indices.push_back(item.index());
+                if (!item.isDir()) { st.expectedItems++; st.totalSize += item.size(); }
+            }
+        }
+        if (indices.empty()) { writeErrorBuf(err_buf, err_buf_len, "No matching entries found in multi-volume archive"); return -1; }
+        if (supportsMultiThreadDecode(fmt)) {
+            uint32_t decThreads = getArchOptimalThreads(fmt != &bit7z::BitFormat::BZip2);
+            try { reader->useFormatProperty(L"mt", decThreads); } catch (...) {}
+        }
+        reader->setOverwriteMode(bit7z::OverwriteMode::Overwrite);
+        reader->setTotalCallback([&](uint64_t total) { if (total > 0) { st.totalSize = total; st.hasAuthoritativeTotal = true; } });
+        reader->setProgressCallback([&](uint64_t processed) -> bool { st.processedSize = processed; return st.emit(false); });
+        reader->setFileCallback([&](const std::string& file) { st.processedItems++; st.currentFile = file; st.emit(false); });
+        reader->extractTo(safeCStr(dest_dir_utf8), indices);
+        if (st.cancelled.load()) return 1;
+        if (progress_cb) progress_cb(1.0f, "", user_data);
+        return 0;
+    } catch (const bit7z::BitException& ex) {
+        if (ex.code().value() == static_cast<int>(E_ABORT)) return 1;
+        writeErrorBuf(err_buf, err_buf_len, ex.what());
+        return -1;
+    } catch (const std::exception& ex) {
+        writeErrorBuf(err_buf, err_buf_len, ex.what());
+        return -1;
+    } catch (...) {
+        writeErrorBuf(err_buf, err_buf_len, "Unknown multi-volume selective extraction error");
+        return -1;
+    }
+}
+
 ANGITQ_API int ANGITQ_CALL angitq_rar_is_encrypted(const char* archive_path_utf8, int64_t start_offset) {
 #ifdef _WIN32
     ScopedRarStartOffset guard(start_offset);
@@ -1348,6 +1603,152 @@ ANGITQ_API int ANGITQ_CALL angitq_rar_extract(
     return 0;
 #else
     (void)archive_path_utf8; (void)dest_dir_utf8; (void)password_utf8; (void)start_offset; (void)progress_cb; (void)user_data;
+    return -1;
+#endif
+}
+
+ANGITQ_API int ANGITQ_CALL angitq_rar_list_entries_multivolume(
+    const char* const* volume_paths_utf8,
+    int volume_count,
+    const char* password_utf8,
+    int64_t start_offset,
+    angitq_entry_cb entry_cb,
+    void* user_data,
+    char* err_buf,
+    size_t err_buf_len) {
+#ifdef _WIN32
+    if (!volume_paths_utf8 || volume_count <= 0 || !volume_paths_utf8[0]) { writeErrorBuf(err_buf, err_buf_len, "No RAR volume paths provided"); return -1; }
+    ScopedRarStartOffset guard(start_offset);
+    CoreUnrarUserData ud{};
+    ud.password = utf8ToWstring(safeCStr(password_utf8));
+    ud.orderedVolumes.reserve(static_cast<size_t>(volume_count));
+    for (int i = 0; i < volume_count; ++i) if (volume_paths_utf8[i]) ud.orderedVolumes.push_back(utf8ToWstring(volume_paths_utf8[i]));
+    if (ud.orderedVolumes.empty()) return -1;
+    ud.nextVolumeIndex = 1;
+
+    RAROpenArchiveDataEx od{};
+    od.ArcNameW = const_cast<wchar_t*>(ud.orderedVolumes[0].c_str());
+    od.OpenMode = RAR_OM_LIST;
+    od.Callback = coreUnrarCallback;
+    od.UserData = reinterpret_cast<LPARAM>(&ud);
+    HANDLE h = RAROpenArchiveEx(&od);
+    if (!h) { writeErrorBuf(err_buf, err_buf_len, "RAROpenArchiveEx failed code=" + std::to_string(od.OpenResult)); return od.OpenResult; }
+    RARHeaderDataEx hdr{};
+    int res;
+    while ((res = RARReadHeaderEx(h, &hdr)) == 0) {
+        uint64_t sz = (static_cast<uint64_t>(hdr.UnpSizeHigh) << 32) | static_cast<uint64_t>(hdr.UnpSize);
+        int isDir = ((hdr.Flags & RHDF_DIRECTORY) != 0) ? 1 : 0;
+        std::string nameUtf8 = wstringToUtf8(hdr.FileNameW);
+        if (entry_cb && entry_cb(nameUtf8.c_str(), sz, isDir, user_data) != 0) break;
+        RARProcessFile(h, RAR_SKIP, nullptr, nullptr);
+    }
+    RARCloseArchive(h);
+    return (res == ERAR_END_ARCHIVE || res == 0) ? 0 : res;
+#else
+    (void)volume_paths_utf8; (void)volume_count; (void)password_utf8; (void)start_offset; (void)entry_cb; (void)user_data; (void)err_buf; (void)err_buf_len;
+    return -1;
+#endif
+}
+
+ANGITQ_API int ANGITQ_CALL angitq_rar_extract_multivolume(
+    const char* const* volume_paths_utf8,
+    int volume_count,
+    const char* dest_dir_utf8,
+    const char* password_utf8,
+    int64_t start_offset,
+    const char* const* selected_names_utf8,
+    int selected_count,
+    angitq_progress_cb progress_cb,
+    void* user_data) {
+#ifdef _WIN32
+    if (!volume_paths_utf8 || volume_count <= 0 || !volume_paths_utf8[0]) return -1;
+    ScopedRarStartOffset guard(start_offset);
+    std::wstring wDest = utf8ToWstring(safeCStr(dest_dir_utf8));
+    CoreUnrarUserData ud{};
+    ud.password = utf8ToWstring(safeCStr(password_utf8));
+    ud.cb = progress_cb;
+    ud.userData = user_data;
+    ud.orderedVolumes.reserve(static_cast<size_t>(volume_count));
+    for (int i = 0; i < volume_count; ++i) if (volume_paths_utf8[i]) ud.orderedVolumes.push_back(utf8ToWstring(volume_paths_utf8[i]));
+    if (ud.orderedVolumes.empty()) return -1;
+
+    std::unordered_set<std::string> selectedSet;
+    if (selected_names_utf8 && selected_count > 0) {
+        selectedSet.reserve(static_cast<size_t>(selected_count));
+        for (int i = 0; i < selected_count; ++i) {
+            if (selected_names_utf8[i]) {
+                std::string norm = normalizeEntryPath(selected_names_utf8[i]);
+                if (!norm.empty()) selectedSet.insert(std::move(norm));
+            }
+        }
+    }
+
+    {
+        ud.nextVolumeIndex = 1;
+        ud.volumeChangeAttempts = 0;
+        RAROpenArchiveDataEx scanOd{};
+        scanOd.ArcNameW = const_cast<wchar_t*>(ud.orderedVolumes[0].c_str());
+        scanOd.OpenMode = RAR_OM_LIST;
+        scanOd.Callback = coreUnrarCallback;
+        scanOd.UserData = reinterpret_cast<LPARAM>(&ud);
+        if (HANDLE sh = RAROpenArchiveEx(&scanOd)) {
+            RARHeaderDataEx shdr{};
+            while (RARReadHeaderEx(sh, &shdr) == 0) {
+                std::string nameUtf8 = wstringToUtf8(shdr.FileNameW);
+                if ((shdr.Flags & RHDF_DIRECTORY) == 0 && matchesSelectedEntries(nameUtf8, selectedSet)) {
+                    ud.totalExpectedFiles++;
+                    ud.totalExpectedBytes += (static_cast<uint64_t>(shdr.UnpSizeHigh) << 32) | static_cast<uint64_t>(shdr.UnpSize);
+                }
+                RARProcessFile(sh, RAR_SKIP, nullptr, nullptr);
+            }
+            RARCloseArchive(sh);
+        }
+    }
+
+    ud.nextVolumeIndex = 1;
+    ud.volumeChangeAttempts = 0;
+    RAROpenArchiveDataEx od{};
+    od.ArcNameW = const_cast<wchar_t*>(ud.orderedVolumes[0].c_str());
+    od.OpenMode = RAR_OM_EXTRACT;
+    od.Callback = coreUnrarCallback;
+    od.UserData = reinterpret_cast<LPARAM>(&ud);
+    HANDLE h = RAROpenArchiveEx(&od);
+    if (!h) return od.OpenResult;
+
+    RARHeaderDataEx hdr{};
+    int res = 0, procRes = 0;
+    while ((res = RARReadHeaderEx(h, &hdr)) == 0) {
+        ud.currentFileUtf8 = wstringToUtf8(hdr.FileNameW);
+        bool want = matchesSelectedEntries(ud.currentFileUtf8, selectedSet);
+        procRes = want
+            ? RARProcessFileW(h, RAR_EXTRACT, const_cast<wchar_t*>(wDest.c_str()), nullptr)
+            : RARProcessFile(h, RAR_SKIP, nullptr, nullptr);
+        if (ud.cancelled.load()) { RARCloseArchive(h); return -999; }
+        if (procRes != 0) break;
+        if (want && (hdr.Flags & RHDF_DIRECTORY) == 0) {
+            ud.processedFiles++;
+            if (ud.cb) {
+                auto now = std::chrono::steady_clock::now();
+                if (std::chrono::duration_cast<std::chrono::milliseconds>(now - ud.lastEmit).count() >= 60) {
+                    ud.lastEmit = now;
+                    float p = 0.0f;
+                    if (ud.totalExpectedBytes > 0) p = static_cast<float>(static_cast<double>(ud.extractedBytes) / static_cast<double>(ud.totalExpectedBytes));
+                    else if (ud.totalExpectedFiles > 0) p = static_cast<float>(static_cast<double>(ud.processedFiles) / static_cast<double>(ud.totalExpectedFiles));
+                    if (p < ud.lastProgress) p = ud.lastProgress;
+                    if (p > 0.99f) p = 0.99f;
+                    ud.lastProgress = p;
+                    if (ud.cb(p, ud.currentFileUtf8.c_str(), ud.userData) != 0) { ud.cancelled.store(true); RARCloseArchive(h); return -999; }
+                }
+            }
+        }
+    }
+    RARCloseArchive(h);
+    if (procRes != 0) return procRes;
+    if (res != 0 && res != ERAR_END_ARCHIVE) return res;
+    if (progress_cb) progress_cb(1.0f, "", user_data);
+    return 0;
+#else
+    (void)volume_paths_utf8; (void)volume_count; (void)dest_dir_utf8; (void)password_utf8; (void)start_offset; (void)selected_names_utf8; (void)selected_count; (void)progress_cb; (void)user_data;
     return -1;
 #endif
 }

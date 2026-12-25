@@ -40,3 +40,7 @@ EXPORTS
     angitq_free_buffer
     angitq_win_shell_execute_open
     angitq_win_is_dark_mode
+    angitq_extract_selected
+    angitq_extract_selected_multivolume
+    angitq_rar_list_entries_multivolume
+    angitq_rar_extract_multivolume

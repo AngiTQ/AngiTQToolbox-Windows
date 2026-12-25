@@ -22,12 +22,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "AngiTQ"
             VALUE "FileDescription",  "AngiTQ工具箱 液态玻璃安装与卸载程序"
-            VALUE "FileVersion",      "3.0.1.0"
+            VALUE "FileVersion",      "3.0.2.0"
             VALUE "InternalName",     "AngiTQSetup"
             VALUE "LegalCopyright",   "Copyright (c) 2026 AngiTQ"
-            VALUE "OriginalFilename", "AngiTQToolbox-3.0.1.exe"
+            VALUE "OriginalFilename", "AngiTQToolbox-3.0.2.exe"
             VALUE "ProductName",      "AngiTQ工具箱"
-            VALUE "ProductVersion",   "3.0.1"
+            VALUE "ProductVersion",   "3.0.2"
         END
     END
     BLOCK "VarFileInfo"

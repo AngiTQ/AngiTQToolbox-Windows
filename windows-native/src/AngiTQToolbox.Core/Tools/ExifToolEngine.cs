@@ -87,6 +87,32 @@ public static class ExifToolEngine
             ushort type = ReadU16(tiff, pos + 2, le);
             uint count = ReadU32(tiff, pos + 4, le);
             if (tag == 0x8825) { hasGps = true; tags["GPS 定位信息"] = "存在敏感经纬度标签 (GPS IFD)"; continue; }
+            if (tag == 0x8769)
+            {
+                int subOff = (int)ReadU32(tiff, pos + 8, le);
+                if (subOff >= 8 && subOff + 2 <= tiff.Length)
+                {
+                    ushort subCount = ReadU16(tiff, subOff, le);
+                    for (int j = 0; j < subCount; j++)
+                    {
+                        int sp = subOff + 2 + j * 12;
+                        if (sp + 12 > tiff.Length) break;
+                        ushort sTag = ReadU16(tiff, sp, le);
+                        ushort sType = ReadU16(tiff, sp + 2, le);
+                        uint sCnt = ReadU32(tiff, sp + 4, le);
+                        if (sTag == 0x9003 && sType == 2 && sCnt > 0 && sCnt < 64)
+                        {
+                            int sValOff = sCnt <= 4 ? sp + 8 : (int)ReadU32(tiff, sp + 8, le);
+                            if (sValOff >= 0 && sValOff + sCnt <= tiff.Length)
+                            {
+                                string sVal = Encoding.ASCII.GetString(tiff.Slice(sValOff, (int)sCnt)).TrimEnd('\0', ' ');
+                                if (!string.IsNullOrEmpty(sVal)) tags["拍摄时间 (DateTimeOriginal)"] = sVal;
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
             if (type == 2 && count > 0 && count < 256)
             {
                 int valOff = count <= 4 ? pos + 8 : (int)ReadU32(tiff, pos + 8, le);
@@ -237,23 +263,55 @@ public static class ExifToolEngine
         return new OperationResult(true, $"已无损保存 EXIF 信息：{Path.GetFileName(outputPath)}");
     }
 
+    private static string? PickTag(Dictionary<string, string> tags, params string[] keys)
+    {
+        foreach (string k in keys) if (tags.TryGetValue(k, out string? v) && !string.IsNullOrWhiteSpace(v)) return v.Trim();
+        return null;
+    }
+
+    public static DateTime? TryGetExifDateTime(string jpegPath)
+    {
+        var summary = InspectJpeg(jpegPath);
+        string? raw = PickTag(summary.Tags, "拍摄时间 (DateTimeOriginal)", "DateTimeOriginal", "拍摄/修改时间", "DateTime");
+        return !string.IsNullOrWhiteSpace(raw) && DateTime.TryParseExact(raw.Trim(), "yyyy:MM:dd HH:mm:ss", null, System.Globalization.DateTimeStyles.AssumeLocal, out var parsed) ? parsed : null;
+    }
+
+    public static string? TryGetCameraLabel(string jpegPath)
+    {
+        var summary = InspectJpeg(jpegPath);
+        string? make = PickTag(summary.Tags, "设备品牌 (Make)", "Make"), model = PickTag(summary.Tags, "设备型号 (Model)", "Model");
+        if (string.IsNullOrWhiteSpace(make) && string.IsNullOrWhiteSpace(model)) return null;
+        if (string.IsNullOrWhiteSpace(make)) return model;
+        if (string.IsNullOrWhiteSpace(model)) return make;
+        return model.StartsWith(make, StringComparison.OrdinalIgnoreCase) ? model : $"{make} {model}";
+    }
+
     public static OperationResult CloneExifFromReference(string referenceJpeg, string targetJpeg)
     {
         var refSummary = InspectJpeg(referenceJpeg);
         if (!refSummary.IsJpeg) return new OperationResult(false, "来源参考文件不是有效 JPEG");
-        refSummary.Tags.TryGetValue("DateTimeOriginal", out string? dt);
-        if (string.IsNullOrWhiteSpace(dt)) refSummary.Tags.TryGetValue("DateTime", out dt);
-        refSummary.Tags.TryGetValue("Make", out string? make);
-        refSummary.Tags.TryGetValue("Model", out string? model);
-        refSummary.Tags.TryGetValue("Software", out string? sw);
-        return EditJpegExifLossless(targetJpeg, targetJpeg, dt, make, model, sw);
+        return EditJpegExifLossless(targetJpeg, targetJpeg,
+            PickTag(refSummary.Tags, "拍摄时间 (DateTimeOriginal)", "DateTimeOriginal", "拍摄/修改时间", "DateTime"),
+            PickTag(refSummary.Tags, "设备品牌 (Make)", "Make"),
+            PickTag(refSummary.Tags, "设备型号 (Model)", "Model"),
+            PickTag(refSummary.Tags, "处理软件 (Software)", "Software"));
+    }
+
+    public static OperationResult SyncExifDateFromFileMtime(string jpegPath)
+    {
+        if (!File.Exists(jpegPath)) return new OperationResult(false, "照片文件不存在");
+        var summary = InspectJpeg(jpegPath);
+        if (!summary.IsJpeg) return new OperationResult(false, "仅支持 JPEG 图片同步 EXIF 时间");
+        return EditJpegExifLossless(jpegPath, jpegPath, File.GetLastWriteTime(jpegPath).ToString("yyyy:MM:dd HH:mm:ss"),
+            PickTag(summary.Tags, "设备品牌 (Make)", "Make"),
+            PickTag(summary.Tags, "设备型号 (Model)", "Model"),
+            PickTag(summary.Tags, "处理软件 (Software)", "Software"));
     }
 
     public static OperationResult SyncFileDateFromExif(string jpegPath)
     {
         var summary = InspectJpeg(jpegPath);
-        string? rawDt = summary.Tags.TryGetValue("DateTimeOriginal", out string? v1) ? v1
-            : summary.Tags.TryGetValue("DateTime", out string? v2) ? v2 : null;
+        string? rawDt = PickTag(summary.Tags, "拍摄时间 (DateTimeOriginal)", "DateTimeOriginal", "拍摄/修改时间", "DateTime");
         if (string.IsNullOrWhiteSpace(rawDt))
             return new OperationResult(false, "该照片未包含 EXIF 拍摄时间标签");
 

@@ -68,6 +68,10 @@ public sealed class MainWindowViewModel : ViewModelBase
     private bool _toastIsSuccess;
     private string? _toastActionPath;
     private bool _autoNestedExtract;
+    private bool _smartUnwrapSingleFolder;
+    private bool _autoTryPasswordBook;
+    private bool _isLogDialogOpen;
+    private string _troubleshootLogText = string.Empty;
     private string _engineSummary = "正在加载原生引擎...";
     private string _ffmpegSummary = "检测中...";
     private string _customFfmpegPath;
@@ -82,6 +86,8 @@ public sealed class MainWindowViewModel : ViewModelBase
         _customFfmpegPath = s.CustomFfmpegPath;
         _selectedTabIndex = Math.Clamp(s.LastActiveTab, 0, 2);
         _autoNestedExtract = s.AutoNestedExtract;
+        _smartUnwrapSingleFolder = s.SmartUnwrapSingleFolder;
+        _autoTryPasswordBook = s.AutoTryPasswordBook;
 
         CommonPasswords = new ObservableCollection<string>(AppSettingsStore.GetCommonPasswords());
 
@@ -107,6 +113,11 @@ public sealed class MainWindowViewModel : ViewModelBase
         });
         OpenSettingsCommand = new RelayCommand(() => IsSettingsDialogOpen = true);
         CloseSettingsCommand = new RelayCommand(() => IsSettingsDialogOpen = false);
+        OpenLogsDialogCommand = new RelayCommand(() => { RefreshTroubleshootLogs(); IsLogDialogOpen = true; });
+        CloseLogsDialogCommand = new RelayCommand(() => IsLogDialogOpen = false);
+        RefreshLogsCommand = new RelayCommand(RefreshTroubleshootLogs);
+        ClearLogsCommand = new RelayCommand(() => { TroubleshootLogEngine.Clear(); RefreshTroubleshootLogs(); ShowToast("已清空诊断日志", isSuccess: true); });
+        ExportLogsCommand = new AsyncRelayCommand(ExportTroubleshootLogsAsync);
         CancelTaskCommand = new RelayCommand(CancelActiveTask, () => IsTaskRunning);
         AddCommonPasswordCommand = new RelayCommand(AddCommonPassword);
         RemoveCommonPasswordCommand = new RelayCommand(p => { if (p is string pwd) RemoveCommonPassword(pwd); });
@@ -157,8 +168,8 @@ public sealed class MainWindowViewModel : ViewModelBase
     public AdvancedToolsViewModel AdvancedTools { get; }
     public AppManagerViewModel AppManager { get; }
 
-    public string AppTitle => "AngiTQ工具箱 v3.0.1";
-    public string VersionTag => "v3.0.1";
+    public string AppTitle => "AngiTQ工具箱 v3.0.2";
+    public string VersionTag => "v3.0.2";
     public string ArchBadge => $"Windows {RuntimeInformation.OSArchitecture} · .NET 9 NativeAOT";
 
     public ObservableCollection<string> CommonPasswords { get; }
@@ -169,6 +180,11 @@ public sealed class MainWindowViewModel : ViewModelBase
     public ICommand ToggleQuickThemeCommand { get; }
     public ICommand OpenSettingsCommand { get; }
     public ICommand CloseSettingsCommand { get; }
+    public ICommand OpenLogsDialogCommand { get; }
+    public ICommand CloseLogsDialogCommand { get; }
+    public ICommand RefreshLogsCommand { get; }
+    public ICommand ClearLogsCommand { get; }
+    public ICommand ExportLogsCommand { get; }
     public RelayCommand CancelTaskCommand { get; }
     public ICommand AddCommonPasswordCommand { get; }
     public ICommand RemoveCommonPasswordCommand { get; }
@@ -272,6 +288,53 @@ public sealed class MainWindowViewModel : ViewModelBase
                 AppSettingsStore.Update(st => st.AutoNestedExtract = value);
                 FileManager.SyncAutoNestedExtractSetting(value);
             }
+        }
+    }
+
+    public bool SmartUnwrapSingleFolder
+    {
+        get => _smartUnwrapSingleFolder;
+        set
+        {
+            if (SetProperty(ref _smartUnwrapSingleFolder, value))
+            {
+                AppSettingsStore.Update(st => st.SmartUnwrapSingleFolder = value);
+                FileManager.SyncSmartUnwrapSetting(value);
+            }
+        }
+    }
+
+    public bool AutoTryPasswordBook
+    {
+        get => _autoTryPasswordBook;
+        set
+        {
+            if (SetProperty(ref _autoTryPasswordBook, value))
+            {
+                AppSettingsStore.Update(st => st.AutoTryPasswordBook = value);
+                FileManager.SyncAutoPasswordBookSetting(value);
+            }
+        }
+    }
+
+    public bool IsLogDialogOpen { get => _isLogDialogOpen; set => SetProperty(ref _isLogDialogOpen, value); }
+    public string TroubleshootLogText { get => _troubleshootLogText; private set => SetProperty(ref _troubleshootLogText, value); }
+
+    private void RefreshTroubleshootLogs() => TroubleshootLogText = TroubleshootLogEngine.FormatAllText();
+
+    private async Task ExportTroubleshootLogsAsync()
+    {
+        string? dir = await FilePicker.PickDirectoryAsync("选择排查日志导出目录", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
+        if (string.IsNullOrWhiteSpace(dir)) return;
+        string dest = Path.Combine(dir, $"AngiTQ_Diagnostics_{DateTime.Now:yyyyMMdd_HHmmss}.txt");
+        try
+        {
+            TroubleshootLogEngine.ExportToFile(dest);
+            ShowToast($"诊断日志已导出至 {Path.GetFileName(dest)}", isSuccess: true, actionPath: dest);
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"导出日志失败: {ex.Message}", isError: true);
         }
     }
 

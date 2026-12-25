@@ -169,6 +169,17 @@ public sealed class RecentFileRecord
     public string ViewedTime { get; init; } = DateTime.Now.ToString("HH:mm:ss");
 }
 
+public sealed class ArchivePreviewRow : ViewModelBase
+{
+    private bool _isSelected;
+    public ArchiveEntryInfo Entry { get; }
+    public ArchivePreviewRow(ArchiveEntryInfo entry) => Entry = entry;
+    public string Name => Entry.Name;
+    public ulong Size => Entry.Size;
+    public bool IsDirectory => Entry.IsDirectory;
+    public bool IsSelected { get => _isSelected; set => SetProperty(ref _isSelected, value); }
+}
+
 public sealed class FileManagerViewModel : ViewModelBase
 {
     public static string FormatBytes(long bytes) => FileOperationsEngine.FormatSize(bytes);
@@ -230,6 +241,8 @@ public sealed class FileManagerViewModel : ViewModelBase
     private string _extractPassword = string.Empty;
     private bool _extractToSubfolder = true;
     private bool _extractNestedArchives = AppSettingsStore.Current.AutoNestedExtract;
+    private bool _extractSmartUnwrap = AppSettingsStore.Current.SmartUnwrapSingleFolder;
+    private bool _extractAutoPasswordBook = AppSettingsStore.Current.AutoTryPasswordBook;
     private bool _extractDeleteSource = AppSettingsStore.Current.DeleteSourceAfterExtract;
     private int _extractCodePageIndex;
     private bool _batchExtractNestedArchives = AppSettingsStore.Current.AutoNestedExtract;
@@ -269,7 +282,7 @@ public sealed class FileManagerViewModel : ViewModelBase
     private string _previewArchiveTitle = string.Empty;
     private string _previewStatus = string.Empty;
     private string _previewFilter = string.Empty;
-    private List<ArchiveEntryInfo> _allPreviewEntries = [];
+    private List<ArchivePreviewRow> _allPreviewEntries = [];
 
     // 7. Built-in Image Viewer Dialog (with Prev/Next + Zoom + Exit highlight & scroll!)
     private bool _isImageViewerOpen;
@@ -298,6 +311,14 @@ public sealed class FileManagerViewModel : ViewModelBase
     private string _hexFileTitle = string.Empty;
     private bool _hexIsTextMode = true;
     private string _hexContent = string.Empty;
+    private string _hexEncoding = "UTF-8";
+    private int _hexPageIndex;
+    private int _hexTotalPages = 1;
+    private string _hexPageSummary = "第 1 / 1 页";
+    private string _hexSearchKeyword = string.Empty;
+    private string _hexSearchStatus = string.Empty;
+    private bool _hexIsEditMode;
+    private bool _hexCanEdit;
 
     // 9. Properties & SHA-256 Dialog
     private bool _isPropsModalOpen;
@@ -333,7 +354,7 @@ public sealed class FileManagerViewModel : ViewModelBase
         Favorites = new ObservableCollection<QuickPlaceItem>();
         Breadcrumbs = new ObservableCollection<BreadcrumbItem>();
         VisibleEntries = new ObservableCollection<FileEntryItem>();
-        PreviewEntries = new ObservableCollection<ArchiveEntryInfo>();
+        PreviewEntries = new ObservableCollection<ArchivePreviewRow>();
         CorrectionItems = new ObservableCollection<BinaryCorrectionPlanItem>();
         RecentFiles = new ObservableCollection<RecentFileRecord>();
 
@@ -457,8 +478,16 @@ public sealed class FileManagerViewModel : ViewModelBase
         CloseExtMismatchModalCommand = new RelayCommand(() => IsExtMismatchModalOpen = false);
 
         DetectMagicSelectedCommand = new AsyncRelayCommand(DetectMagicSelectedAsync);
+        PreviewSelectAllCommand = new RelayCommand(ToggleSelectAllPreviewEntries);
+        ExtractSelectedPreviewEntriesCommand = new AsyncRelayCommand(ExtractSelectedPreviewEntriesAsync);
+
         OpenHexViewerCommand = new RelayCommand(OpenHexViewerForSelected);
-        ToggleHexModeCommand = new RelayCommand(() => { HexIsTextMode = !HexIsTextMode; LoadHexOrTextContent(); });
+        ToggleHexModeCommand = new RelayCommand(() => { HexIsTextMode = !HexIsTextMode; _hexPageIndex = 0; HexIsEditMode = false; LoadHexOrTextContent(); });
+        HexPrevPageCommand = new RelayCommand(() => { if (_hexPageIndex > 0) { _hexPageIndex--; LoadHexOrTextContent(); } });
+        HexNextPageCommand = new RelayCommand(() => { if (_hexPageIndex + 1 < _hexTotalPages) { _hexPageIndex++; LoadHexOrTextContent(); } });
+        SearchInHexFileCommand = new AsyncRelayCommand(SearchInHexFileAsync);
+        ToggleHexEditModeCommand = new RelayCommand(ToggleHexEditMode);
+        SaveHexTextCommand = new RelayCommand(SaveHexTextFile);
         CloseHexModalCommand = new RelayCommand(CloseHexViewer);
 
         OpenPropertiesCommand = new AsyncRelayCommand(OpenPropertiesForSelectedAsync);
@@ -522,7 +551,7 @@ public sealed class FileManagerViewModel : ViewModelBase
     public ObservableCollection<QuickPlaceItem> Favorites { get; }
     public ObservableCollection<BreadcrumbItem> Breadcrumbs { get; }
     public ObservableCollection<FileEntryItem> VisibleEntries { get; }
-    public ObservableCollection<ArchiveEntryInfo> PreviewEntries { get; }
+    public ObservableCollection<ArchivePreviewRow> PreviewEntries { get; }
     public ObservableCollection<BinaryCorrectionPlanItem> CorrectionItems { get; }
     public ObservableCollection<RecentFileRecord> RecentFiles { get; }
     public ObservableCollection<string> CommonPasswords => _host.CommonPasswords;
@@ -619,8 +648,15 @@ public sealed class FileManagerViewModel : ViewModelBase
     public ICommand ExtMismatchOpenOriginalCommand { get; }
     public ICommand CloseExtMismatchModalCommand { get; }
     public ICommand DetectMagicSelectedCommand { get; }
+    public ICommand PreviewSelectAllCommand { get; }
+    public ICommand ExtractSelectedPreviewEntriesCommand { get; }
     public ICommand OpenHexViewerCommand { get; }
     public ICommand ToggleHexModeCommand { get; }
+    public ICommand HexPrevPageCommand { get; }
+    public ICommand HexNextPageCommand { get; }
+    public ICommand SearchInHexFileCommand { get; }
+    public ICommand ToggleHexEditModeCommand { get; }
+    public ICommand SaveHexTextCommand { get; }
     public ICommand CloseHexModalCommand { get; }
     public ICommand OpenPropertiesCommand { get; }
     public ICommand ClosePropsModalCommand { get; }
@@ -924,6 +960,24 @@ public sealed class FileManagerViewModel : ViewModelBase
                 AppSettingsStore.Update(s => s.AutoNestedExtract = value);
         }
     }
+    public bool ExtractSmartUnwrap
+    {
+        get => _extractSmartUnwrap;
+        set
+        {
+            if (SetProperty(ref _extractSmartUnwrap, value))
+                AppSettingsStore.Update(s => s.SmartUnwrapSingleFolder = value);
+        }
+    }
+    public bool ExtractAutoPasswordBook
+    {
+        get => _extractAutoPasswordBook;
+        set
+        {
+            if (SetProperty(ref _extractAutoPasswordBook, value))
+                AppSettingsStore.Update(s => s.AutoTryPasswordBook = value);
+        }
+    }
     public bool ExtractDeleteSource
     {
         get => _extractDeleteSource;
@@ -942,6 +996,18 @@ public sealed class FileManagerViewModel : ViewModelBase
         _batchExtractNestedArchives = enabled;
         RaisePropertyChanged(nameof(ExtractNestedArchives));
         RaisePropertyChanged(nameof(BatchExtractNestedArchives));
+    }
+
+    public void SyncSmartUnwrapSetting(bool enabled)
+    {
+        _extractSmartUnwrap = enabled;
+        RaisePropertyChanged(nameof(ExtractSmartUnwrap));
+    }
+
+    public void SyncAutoPasswordBookSetting(bool enabled)
+    {
+        _extractAutoPasswordBook = enabled;
+        RaisePropertyChanged(nameof(ExtractAutoPasswordBook));
     }
     public int ExtractCodePageIndex { get => _extractCodePageIndex; set => SetProperty(ref _extractCodePageIndex, value); }
 
@@ -1011,12 +1077,41 @@ public sealed class FileManagerViewModel : ViewModelBase
     public string ViewerZoomText => $"{(int)Math.Round(_viewerZoom * 100)}%";
     public double ViewerScaledWidth => 740.0 * _viewerZoom;
 
-    // Text/Hex Viewer bindings
+    // Text/Hex Viewer bindings (v3.0.2 chunked multi-encoding + search + edit/save)
+    public string[] TextEncodings => TextViewerEngine.SupportedEncodings;
     public bool IsHexModalOpen { get => _isHexModalOpen; set => SetProperty(ref _isHexModalOpen, value); }
     public string HexFileTitle { get => _hexFileTitle; set => SetProperty(ref _hexFileTitle, value); }
-    public bool HexIsTextMode { get => _hexIsTextMode; set { if (SetProperty(ref _hexIsTextMode, value)) RaisePropertyChanged(nameof(HexModeButtonText)); } }
-    public string HexModeButtonText => _hexIsTextMode ? "切换 Hex 十六进制" : "切换 UTF-8 文本";
+    public bool HexIsTextMode { get => _hexIsTextMode; set { if (SetProperty(ref _hexIsTextMode, value)) { RaisePropertyChanged(nameof(HexModeButtonText)); RaisePropertyChanged(nameof(HexIsReadOnly)); } } }
+    public string HexModeButtonText => _hexIsTextMode ? "切换 Hex 十六进制" : "切换文本模式";
     public string HexContent { get => _hexContent; set => SetProperty(ref _hexContent, value); }
+    public string HexEncoding
+    {
+        get => _hexEncoding;
+        set
+        {
+            if (SetProperty(ref _hexEncoding, value) && _isHexModalOpen && _hexIsTextMode)
+                LoadHexOrTextContent();
+        }
+    }
+    public string HexPageSummary { get => _hexPageSummary; private set => SetProperty(ref _hexPageSummary, value); }
+    public bool HexHasMultiPages => _hexTotalPages > 1;
+    public string HexSearchKeyword { get => _hexSearchKeyword; set => SetProperty(ref _hexSearchKeyword, value); }
+    public string HexSearchStatus { get => _hexSearchStatus; private set => SetProperty(ref _hexSearchStatus, value); }
+    public bool HexIsEditMode
+    {
+        get => _hexIsEditMode;
+        set
+        {
+            if (SetProperty(ref _hexIsEditMode, value))
+            {
+                RaisePropertyChanged(nameof(HexIsReadOnly));
+                RaisePropertyChanged(nameof(HexEditButtonText));
+            }
+        }
+    }
+    public bool HexCanEdit { get => _hexCanEdit; private set => SetProperty(ref _hexCanEdit, value); }
+    public bool HexIsReadOnly => !_hexIsEditMode || !_hexIsTextMode;
+    public string HexEditButtonText => _hexIsEditMode ? "退出编辑" : "编辑文本";
 
     // Properties bindings
     public bool IsPropsModalOpen { get => _isPropsModalOpen; set => SetProperty(ref _isPropsModalOpen, value); }
@@ -2114,6 +2209,8 @@ public sealed class FileManagerViewModel : ViewModelBase
         ExtractPassword = string.Empty;
         ExtractToSubfolder = true;
         ExtractNestedArchives = AppSettingsStore.Current.AutoNestedExtract;
+        ExtractSmartUnwrap = AppSettingsStore.Current.SmartUnwrapSingleFolder;
+        ExtractAutoPasswordBook = AppSettingsStore.Current.AutoTryPasswordBook;
         ExtractDeleteSource = AppSettingsStore.Current.DeleteSourceAfterExtract;
         IsExtractModalOpen = true;
     }
@@ -2135,8 +2232,10 @@ public sealed class FileManagerViewModel : ViewModelBase
                 destDir = FileOperationsEngine.DeduplicatePath(Path.Combine(destDir, SplitArchiveHelper.GetArchiveBaseName(ExtractTargetArchive)));
         }
 
-        var passwordsToTry = BuildPasswordCandidates(ExtractPassword);
-        var pwdBook = AppSettingsStore.GetCommonPasswords();
+        var passwordsToTry = ExtractAutoPasswordBook
+            ? BuildPasswordCandidates(ExtractPassword)
+            : new List<string> { ExtractPassword };
+        var pwdBook = ExtractAutoPasswordBook ? AppSettingsStore.GetCommonPasswords() : null;
         OperationResult res = new(false, "未执行");
         await _host.RunGlobalTaskAsync($"正在解压 {Path.GetFileName(ExtractTargetArchive)}", async (report, ct) =>
         {
@@ -2146,7 +2245,7 @@ public sealed class FileManagerViewModel : ViewModelBase
                 res = await ArchiveEngine.ExtractAsync(
                     ExtractTargetArchive,
                     destDir,
-                    new ExtractOptions(pwd, cp, ExtractToSubfolder, ExtractNestedArchives, 3, ExtractDeleteSource, pwdBook),
+                    new ExtractOptions(pwd, cp, ExtractToSubfolder, ExtractNestedArchives, 3, ExtractDeleteSource, pwdBook, ExtractSmartUnwrap, ExtractAutoPasswordBook),
                     report,
                     ct);
                 if (res.Success || res.IsCancelled || !res.IsPasswordError) break;
@@ -2253,7 +2352,7 @@ public sealed class FileManagerViewModel : ViewModelBase
                     OperationResult lastRes = new(false, "解压失败");
                     foreach (string pwd in candidates)
                     {
-                        lastRes = await ArchiveEngine.ExtractAsync(arc, baseOut, new ExtractOptions(pwd, 0, true, BatchExtractNestedArchives, 3, BatchExtractDeleteSource, AppSettingsStore.GetCommonPasswords()), (p, _) =>
+                        lastRes = await ArchiveEngine.ExtractAsync(arc, baseOut, new ExtractOptions(pwd, 0, true, BatchExtractNestedArchives, 3, BatchExtractDeleteSource, AppSettingsStore.Current.AutoTryPasswordBook ? AppSettingsStore.GetCommonPasswords() : null, AppSettingsStore.Current.SmartUnwrapSingleFolder, AppSettingsStore.Current.AutoTryPasswordBook), (p, _) =>
                         {
                             double overall = (idx + Math.Clamp(p, 0, 1)) / archives.Count * 100.0;
                             string eta = overall > 2 && sw.Elapsed.TotalSeconds > 1
@@ -2281,7 +2380,7 @@ public sealed class FileManagerViewModel : ViewModelBase
                         if (applyAll) { activePwd = newPwd; _host.RememberPasswordIfNeeded(newPwd); }
                         else
                         {
-                            var retry = await ArchiveEngine.ExtractAsync(arc, baseOut, new ExtractOptions(newPwd, 0, true, BatchExtractNestedArchives, 3, BatchExtractDeleteSource, AppSettingsStore.GetCommonPasswords()), null, cts.Token);
+                            var retry = await ArchiveEngine.ExtractAsync(arc, baseOut, new ExtractOptions(newPwd, 0, true, BatchExtractNestedArchives, 3, BatchExtractDeleteSource, AppSettingsStore.Current.AutoTryPasswordBook ? AppSettingsStore.GetCommonPasswords() : null, AppSettingsStore.Current.SmartUnwrapSingleFolder, AppSettingsStore.Current.AutoTryPasswordBook), null, cts.Token);
                             if (retry.Success) { succeeded++; break; }
                         }
                     }
@@ -2348,19 +2447,49 @@ public sealed class FileManagerViewModel : ViewModelBase
         var (entries, err) = await ArchiveEngine.ListEntriesAsync(target, ExtractPassword);
         Dispatcher.UIThread.Post(() =>
         {
-            _allPreviewEntries = entries;
+            _allPreviewEntries = entries.Select(e => new ArchivePreviewRow(e)).ToList();
             FilterPreviewEntries();
-            PreviewStatus = string.IsNullOrEmpty(err) ? $"共 {entries.Count} 个条目" : $"读取提示: {err}";
+            PreviewStatus = string.IsNullOrEmpty(err) ? $"共 {entries.Count} 个条目（勾选条目可定向提取）" : $"读取提示: {err}";
         });
     }
 
     private void FilterPreviewEntries()
     {
         PreviewEntries.Clear();
-        IEnumerable<ArchiveEntryInfo> seq = _allPreviewEntries;
+        IEnumerable<ArchivePreviewRow> seq = _allPreviewEntries;
         if (!string.IsNullOrWhiteSpace(PreviewFilter))
             seq = seq.Where(x => x.Name.Contains(PreviewFilter.Trim(), StringComparison.OrdinalIgnoreCase));
         foreach (var e in seq.Take(1000)) PreviewEntries.Add(e);
+    }
+
+    private void ToggleSelectAllPreviewEntries()
+    {
+        if (PreviewEntries.Count == 0) return;
+        bool targetState = PreviewEntries.Any(r => !r.IsSelected);
+        foreach (var row in PreviewEntries) row.IsSelected = targetState;
+    }
+
+    private async Task ExtractSelectedPreviewEntriesAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_previewArchivePath) || !File.Exists(_previewArchivePath)) return;
+        var selectedNames = _allPreviewEntries.Where(r => r.IsSelected).Select(r => r.Name).ToList();
+        if (selectedNames.Count == 0)
+        {
+            _host.ShowToast("请先勾选至少一个要定向提取的压缩包内文件或目录", isError: true);
+            return;
+        }
+        string? destDir = await _host.FilePicker.PickDirectoryAsync("选择定向提取输出目录", CurrentPath);
+        if (string.IsNullOrWhiteSpace(destDir)) return;
+
+        IsPreviewModalOpen = false;
+        string arcPath = _previewArchivePath;
+        OperationResult res = new(false, "未执行");
+        await _host.RunGlobalTaskAsync($"定向提取 {selectedNames.Count} 项", async (report, ct) =>
+        {
+            res = await ArchiveEngine.ExtractSelectedEntriesAsync(arcPath, destDir, selectedNames, ExtractPassword, 0, report, ct);
+        });
+        LoadDirectoryAsync(CurrentPath);
+        _host.ShowToast(res.Message, isError: !res.Success, isSuccess: res.Success, actionPath: res.Success ? res.OutputPath : null);
     }
 
     private async Task DetectMagicSelectedAsync()
@@ -2396,6 +2525,10 @@ public sealed class FileManagerViewModel : ViewModelBase
         _hexFilePath = filePath;
         HexFileTitle = Path.GetFileName(filePath);
         HexIsTextMode = textMode;
+        _hexPageIndex = 0;
+        HexIsEditMode = false;
+        HexSearchKeyword = string.Empty;
+        HexSearchStatus = string.Empty;
         LoadHexOrTextContent();
         IsHexModalOpen = true;
     }
@@ -2403,6 +2536,7 @@ public sealed class FileManagerViewModel : ViewModelBase
     private void CloseHexViewer()
     {
         string path = _hexFilePath;
+        HexIsEditMode = false;
         IsHexModalOpen = false;
         if (!string.IsNullOrEmpty(path)) MarkRecentlyViewedAndScroll(path);
     }
@@ -2410,9 +2544,69 @@ public sealed class FileManagerViewModel : ViewModelBase
     private void LoadHexOrTextContent()
     {
         if (!File.Exists(_hexFilePath)) return;
-        HexContent = HexIsTextMode
-            ? FileOperationsEngine.ReadTextPreview(_hexFilePath)
-            : FileOperationsEngine.ReadHexDump(_hexFilePath);
+        try
+        {
+            var res = HexIsTextMode
+                ? TextViewerEngine.ReadTextChunk(_hexFilePath, _hexPageIndex, HexEncoding)
+                : TextViewerEngine.ReadHexChunk(_hexFilePath, _hexPageIndex);
+            _hexPageIndex = res.PageIndex;
+            _hexTotalPages = res.TotalPages;
+            HexContent = res.Text;
+            HexCanEdit = HexIsTextMode && !res.IsTruncatedForEdit && res.TotalPages == 1;
+            HexPageSummary = $"第 {res.PageIndex + 1} / {res.TotalPages} 页 · {FormatBytes(res.TotalBytes)} · {res.EncodingName}";
+            RaisePropertyChanged(nameof(HexHasMultiPages));
+        }
+        catch (Exception ex)
+        {
+            HexContent = $"读取失败: {ex.Message}";
+            HexCanEdit = false;
+        }
+    }
+
+    private async Task SearchInHexFileAsync()
+    {
+        if (!File.Exists(_hexFilePath) || string.IsNullOrWhiteSpace(HexSearchKeyword)) return;
+        string path = _hexFilePath, kw = HexSearchKeyword, enc = HexEncoding;
+        var (count, firstPage, snippet) = await Task.Run(() => TextViewerEngine.SearchInFile(path, kw, enc));
+        if (count == 0)
+        {
+            HexSearchStatus = $"未找到 \"{kw}\"";
+            return;
+        }
+        HexSearchStatus = $"全文件共找到 {count} 处匹配（首次出现在第 {firstPage + 1} 页）：{snippet}";
+        if (firstPage >= 0 && firstPage != _hexPageIndex && HexIsTextMode)
+        {
+            _hexPageIndex = firstPage;
+            LoadHexOrTextContent();
+        }
+    }
+
+    private void ToggleHexEditMode()
+    {
+        if (!HexIsTextMode) return;
+        if (!HexCanEdit)
+        {
+            _host.ShowToast("该文件超过 2MB 或分多页加载，为保护原文件已锁定为只读分页浏览", isError: true);
+            return;
+        }
+        HexIsEditMode = !HexIsEditMode;
+    }
+
+    private void SaveHexTextFile()
+    {
+        if (!File.Exists(_hexFilePath) || !HexIsEditMode) return;
+        try
+        {
+            TextViewerEngine.SaveTextFile(_hexFilePath, HexContent, HexEncoding);
+            HexIsEditMode = false;
+            TroubleshootLogEngine.Info("TextEditor", $"已保存文本文件: {Path.GetFileName(_hexFilePath)} ({HexEncoding})");
+            _host.ShowToast($"已按 {HexEncoding} 编码保存 {Path.GetFileName(_hexFilePath)}", isSuccess: true);
+            LoadHexOrTextContent();
+        }
+        catch (Exception ex)
+        {
+            _host.ShowToast($"保存失败: {ex.Message}", isError: true);
+        }
     }
 
     private async Task OpenPropertiesForSelectedAsync()

@@ -439,7 +439,7 @@ public class CoreEnginesTests
         try
         {
             string srcFile = Path.Combine(tmp, "payload_中文.txt");
-            string content = string.Concat(Enumerable.Repeat("AngiTQ-v3.0.1-NativeSpeedTest-0123456789\n", 128));
+            string content = string.Concat(Enumerable.Repeat("AngiTQ-v3.0.2-NativeSpeedTest-0123456789\n", 128));
             File.WriteAllText(srcFile, content);
 
             string[] formats = ["zip", "7z", "tar", "tar.gz", "tar.bz2", "tar.xz", "gz", "bz2", "xz", "wim"];
@@ -481,6 +481,202 @@ public class CoreEnginesTests
                 string extracted = Directory.GetFiles(outDir, "*", SearchOption.AllDirectories).First();
                 Assert.Equal(content, File.ReadAllText(extracted));
             }
+        }
+        finally
+        {
+            Directory.Delete(tmp, true);
+        }
+    }
+
+    [Fact]
+    public async Task ArchiveEngine_SelectiveExtract_And_SmartUnwrap_WorkCorrectly()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), "AngiTQ_V302_Arc_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            string srcRoot = Path.Combine(tmp, "bundle");
+            string subA = Path.Combine(srcRoot, "docs");
+            string subB = Path.Combine(srcRoot, "media");
+            Directory.CreateDirectory(subA);
+            Directory.CreateDirectory(subB);
+            File.WriteAllText(Path.Combine(subA, "readme.txt"), "selective-target-content");
+            File.WriteAllText(Path.Combine(subB, "ignore.bin"), "should-not-extract");
+
+            string zipPath = Path.Combine(tmp, "bundle.zip");
+            System.IO.Compression.ZipFile.CreateFromDirectory(srcRoot, zipPath, System.IO.Compression.CompressionLevel.Fastest, includeBaseDirectory: true);
+
+            // 1. Selective extract only bundle/docs/readme.txt
+            string selOut = Path.Combine(tmp, "sel_out");
+            var selRes = await ArchiveEngine.ExtractSelectedEntriesAsync(zipPath, selOut, ["bundle/docs/readme.txt"]);
+            Assert.True(selRes.Success, selRes.Message);
+            var extracted = Directory.GetFiles(selOut, "*", SearchOption.AllDirectories);
+            Assert.Single(extracted);
+            Assert.Equal("selective-target-content", File.ReadAllText(extracted[0]));
+
+            // 2. Smart unwrap eliminates bundle/bundle double nesting when ExtractToSubfolder = true
+            string unwrapParent = Path.Combine(tmp, "unwrap_out");
+            var extRes = await ArchiveEngine.ExtractAsync(zipPath, unwrapParent, new ExtractOptions(ExtractToSubfolder: true, NestedExtract: false, SmartUnwrapSingleFolder: true));
+            Assert.True(extRes.Success, extRes.Message);
+            Assert.True(File.Exists(Path.Combine(unwrapParent, "bundle", "docs", "readme.txt")));
+            Assert.False(Directory.Exists(Path.Combine(unwrapParent, "bundle", "bundle")));
+        }
+        finally
+        {
+            Directory.Delete(tmp, true);
+        }
+    }
+
+    [Fact]
+    public void ArchiveEngine_ValidateSplitIntegrity_DetectsMissingPart()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), "AngiTQ_V302_Split_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            // Write fake 7z header + part1 & part3 (missing part2!)
+            byte[] header7z = [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C, 0, 4, 0, 0, 0, 0, 0x00, 0x00, 0x10, 0x00, 0, 0, 0, 0, 0x20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+            string p1 = Path.Combine(tmp, "demo.7z.001");
+            string p3 = Path.Combine(tmp, "demo.7z.003");
+            File.WriteAllBytes(p1, header7z);
+            File.WriteAllBytes(p3, new byte[64]);
+
+            var smart = SplitArchiveAdvancedEngine.Reconstruct(p1);
+            var (valid, err) = ArchiveEngine.ValidateSplitIntegrity(smart);
+            Assert.False(valid);
+            Assert.NotNull(err);
+        }
+        finally
+        {
+            Directory.Delete(tmp, true);
+        }
+    }
+
+    [Fact]
+    public void RarCrossPrefixChainMatcher_MatchesCrossPrefixRar5Split()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), "AngiTQ_V302_RarChain_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            // Minimal synthetic RAR5 v1 (vol=0, SPLIT_AFTER=0x02) + v2 (vol=1, SPLIT_BEFORE=0x01) with different prefixes
+            byte[] BuildSyntheticRar5(ulong volNum, bool splitBefore, bool splitAfter, string entryName)
+            {
+                using var ms = new MemoryStream();
+                // RAR5 magic
+                ms.Write([0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00]);
+                // Main archive header (type=1, flags=0, arcFlags=0x01 volume | 0x02 volNumPresent)
+                byte[] mainBody = [0x01, 0x00, 0x03, (byte)volNum];
+                ms.Write([0, 0, 0, 0]); // CRC placeholder
+                ms.WriteByte((byte)mainBody.Length);
+                ms.Write(mainBody);
+                // File header (type=2, hFlags=0x02 dataArea | split flags)
+                byte hFlags = (byte)(0x02 | (splitBefore ? 0x08 : 0) | (splitAfter ? 0x10 : 0));
+                byte[] nameBytes = System.Text.Encoding.UTF8.GetBytes(entryName);
+                using var fh = new MemoryStream();
+                fh.WriteByte(0x02); // type = FILE
+                fh.WriteByte(hFlags);
+                fh.WriteByte(0x04); // dataSize = 4
+                fh.WriteByte(0x00); // fileFlags
+                fh.WriteByte(0x10); // unpackedSize
+                fh.WriteByte(0x00); // attrs
+                fh.WriteByte(0x00); // compInfo
+                fh.WriteByte(0x00); // hostOS
+                fh.WriteByte((byte)nameBytes.Length);
+                fh.Write(nameBytes);
+                byte[] fhBytes = fh.ToArray();
+                ms.Write([0, 0, 0, 0]);
+                ms.WriteByte((byte)fhBytes.Length);
+                ms.Write(fhBytes);
+                ms.Write([1, 2, 3, 4]);
+                return ms.ToArray();
+            }
+
+            string f1 = Path.Combine(tmp, "alpha_001.bin");
+            string f2 = Path.Combine(tmp, "beta_002.bin");
+            File.WriteAllBytes(f1, BuildSyntheticRar5(0, false, true, "video.mkv"));
+            File.WriteAllBytes(f2, BuildSyntheticRar5(1, true, false, "video.mkv"));
+
+            var chain = RarCrossPrefixChainMatcher.AugmentRarSplitVolumes(f1, [f1], [f1, f2]);
+            Assert.Equal(2, chain.Count);
+            Assert.True(RarCrossPrefixChainMatcher.HasCrossPrefixParts(chain));
+            Assert.Equal(f1, chain[0]);
+            Assert.Equal(f2, chain[1]);
+        }
+        finally
+        {
+            Directory.Delete(tmp, true);
+        }
+    }
+
+    [Fact]
+    public async Task NewToolEngines_Organizer_ImageBatch_Shredder_TextViewer_Logs_Work()
+    {
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        string tmp = Path.Combine(Path.GetTempPath(), "AngiTQ_V302_Tools_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            // 1. FileOrganizerEngine + Undo
+            string orgDir = Path.Combine(tmp, "org");
+            Directory.CreateDirectory(orgDir);
+            string docFile = Path.Combine(orgDir, "notes.txt");
+            string imgFile = Path.Combine(orgDir, "pic.png");
+            File.WriteAllText(docFile, "hello");
+            using (var bmp = new SkiaSharp.SKBitmap(32, 24))
+            {
+                bmp.Erase(SkiaSharp.SKColors.CornflowerBlue);
+                using var img = SkiaSharp.SKImage.FromBitmap(bmp);
+                using var data = img.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+                File.WriteAllBytes(imgFile, data.ToArray());
+            }
+
+            var plan = FileOrganizerEngine.BuildPlan(orgDir, FileOrganizerMode.ByFormat);
+            Assert.Equal(2, plan.Count);
+            var (undo, orgRes) = FileOrganizerEngine.ExecutePlan(plan);
+            Assert.True(orgRes.Success);
+            Assert.Equal(2, undo.Count);
+            Assert.False(File.Exists(docFile));
+            var undoRes = FileOrganizerEngine.UndoMoves(undo);
+            Assert.True(undoRes.Success);
+            Assert.True(File.Exists(docFile));
+            Assert.True(File.Exists(imgFile));
+
+            // 2. ImageBatchEngine (PNG -> JPG & BMP + resize)
+            string batchOut = Path.Combine(tmp, "img_out");
+            var jpgRes = await ImageBatchEngine.ProcessBatchAsync([imgFile], batchOut, new ImageBatchOptions("jpg", 85, MaxDimensionPx: 16, NamePrefix: "thumb_"));
+            Assert.True(jpgRes.Success, jpgRes.Message);
+            Assert.True(File.Exists(Path.Combine(batchOut, "thumb_pic.jpg")));
+            var bmpRes = await ImageBatchEngine.ProcessBatchAsync([imgFile], batchOut, new ImageBatchOptions("bmp", 100, SequentialNumbering: true));
+            Assert.True(bmpRes.Success, bmpRes.Message);
+            Assert.True(File.Exists(Path.Combine(batchOut, "001.bmp")));
+
+            // 3. BatchRenameEngine new tokens ({seq3}, {time}, {ext})
+            var renamePlan = BatchRenameEngine.BuildPlan([docFile], new BatchRenameOptions(Template: "item_{seq3}_{ext}"));
+            Assert.Single(renamePlan);
+            Assert.Equal("item_001_txt.txt", renamePlan[0].NewName);
+
+            // 4. TextViewerEngine GBK roundtrip + Search + Save
+            string gbkFile = Path.Combine(tmp, "gbk_sample.txt");
+            TextViewerEngine.SaveTextFile(gbkFile, "你好AngiTQ工具箱v3.0.2\n第二行测试关键词XYZ", "GBK (CP936)");
+            var chunk = TextViewerEngine.ReadTextChunk(gbkFile, 0, "GBK (CP936)");
+            Assert.Contains("你好AngiTQ工具箱v3.0.2", chunk.Text);
+            var (matches, firstPage, _) = TextViewerEngine.SearchInFile(gbkFile, "关键词XYZ", "GBK (CP936)");
+            Assert.Equal(1, matches);
+            Assert.Equal(0, firstPage);
+
+            // 5. SecureShredderEngine 3-pass DoD permanently deletes target
+            string secretFile = Path.Combine(tmp, "secret.dat");
+            File.WriteAllBytes(secretFile, new byte[4096]);
+            var shredRes = await SecureShredderEngine.ShredPathsAsync([secretFile], ShredPassMode.ThreePassDoD);
+            Assert.True(shredRes.Success, shredRes.Message);
+            Assert.False(File.Exists(secretFile));
+
+            // 6. TroubleshootLogEngine
+            TroubleshootLogEngine.Info("UnitTest", "v3.0.2 diagnostics ok");
+            string logExport = Path.Combine(tmp, "diag.txt");
+            TroubleshootLogEngine.ExportToFile(logExport);
+            Assert.Contains("v3.0.2 diagnostics ok", File.ReadAllText(logExport));
         }
         finally
         {

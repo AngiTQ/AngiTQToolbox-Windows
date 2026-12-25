@@ -29,7 +29,8 @@ public sealed record ReconstructedSplitGroup(
     string DetectedFormat,
     bool IsMultiVolume,
     bool UsedCrossPrefixChain,
-    string DiagnosticNote);
+    string DiagnosticNote,
+    SplitStorageMode StorageMode = SplitStorageMode.Unknown);
 
 /// <summary>
 /// Binary-level split archive inspector & topology reconstructor.
@@ -147,62 +148,80 @@ public static partial class SplitArchiveAdvancedEngine
     /// </summary>
     public static ReconstructedSplitGroup Reconstruct(string filePath)
     {
-        // 1. Binary inspector & topology reconstructor (Android 100% parity)
+        string? dir = Path.GetDirectoryName(filePath);
+        List<string> siblings = (!string.IsNullOrEmpty(dir) && Directory.Exists(dir)) ? Directory.EnumerateFiles(dir).ToList() : [];
+
         var resolved = SplitArchiveBinaryInspector.ResolveSplitGroupForExtraction(filePath);
         if (resolved != null && resolved.OrderedParts.Count > 0)
         {
             string resolvedFmt = SplitArchiveBinaryInspector.CanonicalStandaloneExt(resolved.Format) ?? SplitArchiveHelper.InferFormat(resolved.OrderedParts[0]);
-            bool isMulti = !resolved.IsFalseSplitStandalone && resolved.OrderedParts.Count > 1;
-            string primary = resolved.StorageMode == SplitStorageMode.PkwareZipMultiDisk
-                ? resolved.OrderedParts[^1]
-                : resolved.OrderedParts[0];
+            IReadOnlyList<string> parts = resolved.OrderedParts;
+            bool crossPrefix = false;
+            if (resolved.StorageMode == SplitStorageMode.NativeRarMultiVolume && siblings.Count > 1)
+            {
+                var augmented = RarCrossPrefixChainMatcher.AugmentRarSplitVolumes(parts[0], parts, siblings);
+                if (augmented.Count > parts.Count)
+                {
+                    parts = augmented;
+                    crossPrefix = RarCrossPrefixChainMatcher.HasCrossPrefixParts(parts);
+                }
+            }
+            bool isMulti = !resolved.IsFalseSplitStandalone && parts.Count > 1;
+            string primary = resolved.StorageMode == SplitStorageMode.PkwareZipMultiDisk ? parts[^1] : parts[0];
             return new ReconstructedSplitGroup(
-                PrimaryFile: primary,
-                OrderedVolumes: resolved.OrderedParts,
-                DetectedFormat: resolvedFmt,
-                IsMultiVolume: isMulti,
-                UsedCrossPrefixChain: isMulti,
-                DiagnosticNote: resolved.Summary ?? (resolved.IsFalseSplitStandalone ? "二进制校验为伪分卷（单卷独立完整包）" : $"二进制分卷重构: {resolved.OrderedParts.Count} 卷"));
+                PrimaryFile: primary, OrderedVolumes: parts, DetectedFormat: resolvedFmt, IsMultiVolume: isMulti,
+                UsedCrossPrefixChain: crossPrefix || (isMulti && RarCrossPrefixChainMatcher.HasCrossPrefixParts(parts)),
+                DiagnosticNote: resolved.Summary ?? (resolved.IsFalseSplitStandalone ? "二进制校验为伪分卷（单卷独立完整包）" : $"二进制分卷重构: {parts.Count} 卷 ({resolved.StorageMode})"),
+                StorageMode: resolved.StorageMode);
         }
 
-        // 2. Fallback to standard filename rule
         var standard = SplitArchiveHelper.ResolveVolumes(filePath);
+        if (standard.Format == "rar" && siblings.Count > 1)
+        {
+            var augmented = RarCrossPrefixChainMatcher.AugmentRarSplitVolumes(standard.PrimaryFile, standard.OrderedVolumes, siblings);
+            if (augmented.Count > 1)
+            {
+                bool cross = RarCrossPrefixChainMatcher.HasCrossPrefixParts(augmented);
+                return new ReconstructedSplitGroup(augmented[0], augmented, "rar", true, cross,
+                    cross ? $"RAR 跨前缀分卷链路匹配: {augmented.Count} 卷" : $"标准 RAR 多卷识别: {augmented.Count} 卷",
+                    SplitStorageMode.NativeRarMultiVolume);
+            }
+        }
         if (standard.IsMultiVolume && standard.OrderedVolumes.Count > 1)
         {
-            return new ReconstructedSplitGroup(
-                standard.PrimaryFile, standard.OrderedVolumes, standard.Format, true, false,
-                $"标准多卷识别: {standard.OrderedVolumes.Count} 卷 ({standard.Format.ToUpperInvariant()})");
+            var mode = InferStorageModeFromStandard(standard);
+            return new ReconstructedSplitGroup(standard.PrimaryFile, standard.OrderedVolumes, standard.Format, true, false,
+                $"标准多卷识别: {standard.OrderedVolumes.Count} 卷 ({standard.Format.ToUpperInvariant()})", mode);
         }
 
-        // 3. Fallback binary RAR5 peer scan
         var probe = ProbeFile(filePath);
-        string? dir = Path.GetDirectoryName(filePath);
-        if (probe.Kind == BinarySplitKind.Rar5Volume && probe.HasVolumeFlag && !string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+        if ((probe.Kind is BinarySplitKind.Rar5Volume or BinarySplitKind.Rar4Volume) && probe.HasVolumeFlag && siblings.Count > 1)
         {
-            var rar5Peers = new List<BinaryVolumeProbe>();
-            foreach (string candidate in Directory.EnumerateFiles(dir))
+            var augmented = RarCrossPrefixChainMatcher.AugmentRarSplitVolumes(filePath, [filePath], siblings);
+            if (augmented.Count > 1)
             {
-                var p = ProbeFile(candidate);
-                if (p.Kind == BinarySplitKind.Rar5Volume && p.HasVolumeFlag)
-                    rar5Peers.Add(p);
-            }
-            if (rar5Peers.Count > 1)
-            {
-                var ordered = rar5Peers
-                    .OrderBy(p => p.VolumeNumber ?? int.MaxValue)
-                    .ThenBy(p => p.FilePath, StringComparer.OrdinalIgnoreCase)
-                    .Select(p => p.FilePath)
-                    .ToList();
-                return new ReconstructedSplitGroup(
-                    ordered[0], ordered, "rar", true, true,
-                    $"二进制 RAR5 跨前缀分卷重构: {ordered.Count} 卷");
+                return new ReconstructedSplitGroup(augmented[0], augmented, "rar", true, true,
+                    $"二进制 RAR 跨前缀分卷重构: {augmented.Count} 卷", SplitStorageMode.NativeRarMultiVolume);
             }
         }
 
         string fmt = !string.IsNullOrEmpty(probe.DetectedFormat) ? probe.DetectedFormat : standard.Format;
-        return new ReconstructedSplitGroup(
-            standard.PrimaryFile, standard.OrderedVolumes, fmt, standard.IsMultiVolume, false,
-            $"单卷识别 ({fmt.ToUpperInvariant()})");
+        return new ReconstructedSplitGroup(standard.PrimaryFile, standard.OrderedVolumes, fmt, standard.IsMultiVolume, false,
+            $"单卷识别 ({fmt.ToUpperInvariant()})",
+            standard.IsMultiVolume ? InferStorageModeFromStandard(standard) : SplitStorageMode.SingleStandalone);
+    }
+
+    private static SplitStorageMode InferStorageModeFromStandard(SplitVolumeGroup group)
+    {
+        if (!group.IsMultiVolume || group.OrderedVolumes.Count <= 1) return SplitStorageMode.SingleStandalone;
+        if (string.Equals(group.Format, "rar", StringComparison.OrdinalIgnoreCase))
+            return group.OrderedVolumes[0].EndsWith(".001", StringComparison.OrdinalIgnoreCase) ? SplitStorageMode.RawByteSlice : SplitStorageMode.NativeRarMultiVolume;
+        if (string.Equals(group.Format, "zip", StringComparison.OrdinalIgnoreCase))
+        {
+            bool hasZPart = group.OrderedVolumes.Any(p => { string ext = Path.GetExtension(p).TrimStart('.').ToLowerInvariant(); return ext.Length >= 3 && ext[0] == 'z' && ext[1..].All(char.IsDigit); });
+            return hasZPart ? SplitStorageMode.PkwareZipMultiDisk : SplitStorageMode.RawByteSlice;
+        }
+        return SplitStorageMode.RawByteSlice;
     }
 
     /// <summary>

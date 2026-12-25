@@ -746,6 +746,8 @@
           <StackPanel Spacing="6">
             <CheckBox IsChecked="{Binding ExtractToSubfolder}" Content="自动创建同名子文件夹（TAR.GZ/BZ2/XZ 自动去除 .tar 后缀）" FontSize="12" />
             <CheckBox IsChecked="{Binding ExtractNestedArchives}" Content="自动递归嵌套解压内层压缩包（最多 3 层，跳过 APK/Office）" FontSize="12" />
+            <CheckBox IsChecked="{Binding ExtractSmartUnwrap}" Content="单文件夹自动防套娃（合并同名双层外目录）" FontSize="12" />
+            <CheckBox IsChecked="{Binding ExtractAutoPasswordBook}" Content="自动尝试常用密码本（按序匹配已存密码）" FontSize="12" />
             <CheckBox IsChecked="{Binding ExtractDeleteSource}" Content="解压成功后自动删除原压缩包（含分卷）" FontSize="12" />
           </StackPanel>
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
@@ -875,9 +877,9 @@
       </Border>
     </Border>
 
-    <!-- 7. ARCHIVE PREVIEW MODAL -->
+    <!-- 7. ARCHIVE PREVIEW MODAL (Zero-extract + Selective Multi-Entry Extraction) -->
     <Border IsVisible="{Binding IsPreviewModalOpen}" Background="{DynamicResource OverlayBackdropBrush}" Padding="24">
-      <Border Classes="glass-capsule" Width="680" MaxHeight="560" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="22">
+      <Border Classes="glass-capsule" Width="700" MaxHeight="580" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="22">
         <Grid RowDefinitions="Auto,Auto,*,Auto">
           <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
             <StackPanel>
@@ -886,36 +888,58 @@
             </StackPanel>
             <Button Grid.Column="1" Classes="glass-btn" Command="{Binding ClosePreviewModalCommand}" Content="关闭" />
           </Grid>
-          <TextBox Grid.Row="1" Margin="0,10" Text="{Binding PreviewFilter}" Watermark="搜索压缩包内部路径或文件名..." VerticalContentAlignment="Center" />
+          <Grid Grid.Row="1" ColumnDefinitions="*,Auto" Margin="0,10">
+            <TextBox Grid.Column="0" Text="{Binding PreviewFilter}" Watermark="搜索压缩包内部路径或文件名..." VerticalContentAlignment="Center" />
+            <Button Grid.Column="1" Margin="8,0,0,0" Classes="glass-btn" Command="{Binding PreviewSelectAllCommand}" Content="全选/取消" />
+          </Grid>
           <ListBox Grid.Row="2" ItemsSource="{Binding PreviewEntries}" Background="Transparent" BorderThickness="0">
             <ListBox.ItemTemplate>
-              <DataTemplate x:DataType="native:ArchiveEntryInfo">
-                <Grid ColumnDefinitions="Auto,*,Auto" Margin="2">
-                  <Border CornerRadius="5" Padding="6,2" Background="{DynamicResource PrimaryContainerBrush}" IsVisible="{Binding IsDirectory}">
+              <DataTemplate x:DataType="vm:ArchivePreviewRow">
+                <Grid ColumnDefinitions="Auto,Auto,*,Auto" Margin="2">
+                  <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}" MinWidth="0" Padding="0" Margin="0,0,6,0" VerticalAlignment="Center" />
+                  <Border Grid.Column="1" CornerRadius="5" Padding="6,2" Background="{DynamicResource PrimaryContainerBrush}" IsVisible="{Binding IsDirectory}" VerticalAlignment="Center">
                     <TextBlock Text="DIR" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" />
                   </Border>
-                  <TextBlock Grid.Column="1" Margin="8,0" Text="{Binding Name}" FontSize="12.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                  <TextBlock Grid.Column="2" Text="{Binding Size, StringFormat='{}{0:N0} B'}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" IsVisible="{Binding !IsDirectory}" />
+                  <TextBlock Grid.Column="2" Margin="8,0" Text="{Binding Name}" FontSize="12.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="3" Text="{Binding Size, StringFormat='{}{0:N0} B'}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" IsVisible="{Binding !IsDirectory}" VerticalAlignment="Center" />
                 </Grid>
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>
-          <TextBlock Grid.Row="3" Text="零解压直读归档目录" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
+          <Grid Grid.Row="3" ColumnDefinitions="*,Auto" Margin="0,10,0,0">
+            <TextBlock Text="零解压直读归档目录 · 勾选任意文件或目录即可定向提取" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+            <Button Grid.Column="1" Classes="primary" Command="{Binding ExtractSelectedPreviewEntriesCommand}" Content="提取所选文件..." />
+          </Grid>
         </Grid>
       </Border>
     </Border>
 
-    <!-- 8. LARGE TEXT / HEX 16-进制 VIEWER -->
+    <!-- 8. LARGE TEXT / HEX 16-进制 VIEWER & EDITOR (Chunked Multi-Encoding + Search + Save) -->
     <Border IsVisible="{Binding IsHexModalOpen}" Background="{DynamicResource OverlayBackdropBrush}" Padding="24">
-      <Border Classes="glass-capsule" Width="780" Height="580" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="22">
-        <Grid RowDefinitions="Auto,*">
-          <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto">
-            <TextBlock Text="{Binding HexFileTitle}" FontSize="16" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-            <Button Grid.Column="1" Margin="8,0,0,0" Classes="primary" Command="{Binding ToggleHexModeCommand}" Content="{Binding HexModeButtonText}" />
-            <Button Grid.Column="2" Margin="8,0,0,0" Classes="glass-btn" Command="{Binding CloseHexModalCommand}" Content="退出查看" />
+      <Border Classes="glass-capsule" Width="840" Height="620" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="22">
+        <Grid RowDefinitions="Auto,Auto,*,Auto">
+          <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto,Auto">
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock Text="{Binding HexFileTitle}" FontSize="16" FontWeight="Bold" TextTrimming="CharacterEllipsis" />
+              <TextBlock Text="{Binding HexPageSummary}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+            </StackPanel>
+            <ComboBox Grid.Column="1" Margin="8,0,0,0" Width="136" ItemsSource="{Binding TextEncodings}" SelectedItem="{Binding HexEncoding}" IsVisible="{Binding HexIsTextMode}" />
+            <Button Grid.Column="2" Margin="8,0,0,0" Classes="glass-btn" Command="{Binding ToggleHexEditModeCommand}" Content="{Binding HexEditButtonText}" IsVisible="{Binding HexIsTextMode}" />
+            <Button Grid.Column="3" Margin="8,0,0,0" Classes="primary" Command="{Binding ToggleHexModeCommand}" Content="{Binding HexModeButtonText}" />
+            <Button Grid.Column="4" Margin="8,0,0,0" Classes="glass-btn" Command="{Binding CloseHexModalCommand}" Content="退出查看" />
           </Grid>
-          <TextBox Grid.Row="1" Margin="0,12,0,0" Text="{Binding HexContent}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
+          <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" Margin="0,10,0,0" IsVisible="{Binding HexIsTextMode}">
+            <TextBox Grid.Column="0" Text="{Binding HexSearchKeyword}" Watermark="全文跨页搜索关键词..." VerticalContentAlignment="Center" />
+            <Button Grid.Column="1" Margin="8,0,0,0" Classes="glass-btn" Command="{Binding SearchInHexFileCommand}" Content="查找" />
+            <Button Grid.Column="2" Margin="8,0,0,0" Classes="primary" Command="{Binding SaveHexTextCommand}" Content="保存更改" IsVisible="{Binding HexIsEditMode}" />
+          </Grid>
+          <TextBox Grid.Row="2" Margin="0,10,0,0" Text="{Binding HexContent}" IsReadOnly="{Binding HexIsReadOnly}" AcceptsReturn="True" TextWrapping="NoWrap"
                    FontFamily="Cascadia Mono, Consolas, Courier New, monospace" FontSize="12" />
+          <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" Margin="0,10,0,0">
+            <TextBlock Text="{Binding HexSearchStatus}" FontSize="11.5" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            <Button Grid.Column="1" Margin="8,0,0,0" Classes="glass-btn" Command="{Binding HexPrevPageCommand}" Content="上一页 (256KB)" IsVisible="{Binding HexHasMultiPages}" />
+            <Button Grid.Column="2" Margin="8,0,0,0" Classes="glass-btn" Command="{Binding HexNextPageCommand}" Content="下一页 (256KB)" IsVisible="{Binding HexHasMultiPages}" />
+          </Grid>
         </Grid>
       </Border>
     </Border>
