@@ -810,4 +810,12 @@ public class CoreEnginesTests
             Directory.Delete(tmp, true);
         }
     }
+
+    [Fact]
+    public void FfmpegLocator_ApplyOfflineProtocolArgs_EnforcesLocalOnlyProtocols()
+    {
+        var args = new List<string>();
+        FfmpegLocator.ApplyOfflineProtocolArgs(args);
+        Assert.Equal(["-protocol_whitelist", "file,pipe"], args);
+    }
 }

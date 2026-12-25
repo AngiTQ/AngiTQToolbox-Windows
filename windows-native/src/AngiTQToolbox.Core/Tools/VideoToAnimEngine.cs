@@ -71,6 +71,7 @@ public static class VideoToAnimEngine
     {
         var psi = new ProcessStartInfo(ffmpeg) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true };
         psi.ArgumentList.Add("-y");
+        FfmpegLocator.ApplyOfflineProtocolArgs(psi.ArgumentList);
         if (!string.IsNullOrWhiteSpace(options.StartTime)) { psi.ArgumentList.Add("-ss"); psi.ArgumentList.Add(options.StartTime.Trim()); }
         psi.ArgumentList.Add("-i"); psi.ArgumentList.Add(inputPath);
         if (options.DurationSeconds > 0.1) { psi.ArgumentList.Add("-t"); psi.ArgumentList.Add(options.DurationSeconds.ToString("F2", CultureInfo.InvariantCulture)); }

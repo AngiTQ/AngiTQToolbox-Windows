@@ -11,6 +11,16 @@ public static class FfmpegLocator
 
     public static void InvalidateCache() => _cached = null;
 
+    /// <summary>
+    /// Enforces local-only protocols (file &amp; pipe) before FFmpeg opens any input,
+    /// blocking outbound network/SSRF requests even if a user configures an external full FFmpeg binary.
+    /// </summary>
+    public static void ApplyOfflineProtocolArgs(IList<string> args)
+    {
+        args.Add("-protocol_whitelist");
+        args.Add("file,pipe");
+    }
+
     public static FfmpegStatus Detect(string? customPath = null, bool forceRefresh = false)
     {
         if (!forceRefresh && _cached != null && string.IsNullOrWhiteSpace(customPath))

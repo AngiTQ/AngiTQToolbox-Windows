@@ -225,6 +225,7 @@ public static class ThumbnailEngine
             psi.ArgumentList.Add("-hide_banner");
             psi.ArgumentList.Add("-loglevel");
             psi.ArgumentList.Add("error");
+            FfmpegLocator.ApplyOfflineProtocolArgs(psi.ArgumentList);
             psi.ArgumentList.Add("-ss");
             psi.ArgumentList.Add("00:00:01");
             psi.ArgumentList.Add("-i");

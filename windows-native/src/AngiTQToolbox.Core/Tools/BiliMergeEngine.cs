@@ -159,7 +159,9 @@ public static class BiliMergeEngine
                 RedirectStandardOutput = true
             };
             psi.ArgumentList.Add("-y");
+            FfmpegLocator.ApplyOfflineProtocolArgs(psi.ArgumentList);
             psi.ArgumentList.Add("-i"); psi.ArgumentList.Add(cleanVideo);
+            FfmpegLocator.ApplyOfflineProtocolArgs(psi.ArgumentList);
             psi.ArgumentList.Add("-i"); psi.ArgumentList.Add(cleanAudio);
             psi.ArgumentList.Add("-c"); psi.ArgumentList.Add("copy");
             psi.ArgumentList.Add("-movflags"); psi.ArgumentList.Add("+faststart");

@@ -49,6 +49,7 @@ public static class EzConvertEngine
         };
 
         psi.ArgumentList.Add("-y");
+        FfmpegLocator.ApplyOfflineProtocolArgs(psi.ArgumentList);
 
         if (!string.IsNullOrWhiteSpace(options.StartTime))
         {
