@@ -240,6 +240,62 @@ public static partial class ArchiveEngine
         catch { return false; }
     }
 
+    private static string CreateExtractionStagingDirectory(string finalDest, string fallbackParent, string prefix)
+    {
+        string? parent = Path.GetDirectoryName(finalDest);
+        if (string.IsNullOrWhiteSpace(parent) || !Directory.Exists(parent))
+            parent = Directory.Exists(fallbackParent) ? fallbackParent : Path.GetTempPath();
+        try
+        {
+            string stage = Path.Combine(parent, $"{prefix}{Guid.NewGuid():N}");
+            Directory.CreateDirectory(stage);
+            try { File.SetAttributes(stage, File.GetAttributes(stage) | FileAttributes.Hidden); } catch { }
+            return stage;
+        }
+        catch
+        {
+            string stage = Path.Combine(Path.GetTempPath(), $"{prefix}{Guid.NewGuid():N}");
+            Directory.CreateDirectory(stage);
+            return stage;
+        }
+    }
+
+    private static void ResetStagingDirectory(string stageDir)
+    {
+        bool wasHidden = false;
+        try
+        {
+            if (Directory.Exists(stageDir))
+            {
+                wasHidden = (File.GetAttributes(stageDir) & FileAttributes.Hidden) != 0;
+                Directory.Delete(stageDir, recursive: true);
+            }
+        }
+        catch { }
+        Directory.CreateDirectory(stageDir);
+        if (wasHidden)
+        {
+            try { File.SetAttributes(stageDir, File.GetAttributes(stageDir) | FileAttributes.Hidden); } catch { }
+        }
+    }
+
+    private static void CommitStagingToFinalDestination(string stageDir, string finalDest, Tools.ConflictStrategy strategy)
+    {
+        if (!Directory.Exists(finalDest))
+        {
+            string? parent = Path.GetDirectoryName(finalDest);
+            if (!string.IsNullOrWhiteSpace(parent)) Directory.CreateDirectory(parent);
+            try
+            {
+                Directory.Move(stageDir, finalDest);
+                try { File.SetAttributes(finalDest, File.GetAttributes(finalDest) & ~FileAttributes.Hidden); } catch { }
+                return;
+            }
+            catch { }
+        }
+        Tools.FileOperationsEngine.MergeDirectoryWithConflictStrategy(stageDir, finalDest, strategy);
+    }
+
     public static Task<OperationResult> ExtractAsync(
         string archivePath, string destDir, ExtractOptions options,
         Action<float, string>? onProgress = null, CancellationToken ct = default) => Task.Run(() =>
@@ -259,12 +315,10 @@ public static partial class ArchiveEngine
 
             string finalDest = destDir;
             if (options.ExtractToSubfolder) finalDest = Path.Combine(destDir, SplitArchiveHelper.GetArchiveBaseName(group.PrimaryFile));
-            bool destHasExisting = Directory.Exists(finalDest) && Directory.EnumerateFileSystemEntries(finalDest).Any();
-            bool useStaging = options.ConflictStrategy != Tools.ConflictStrategy.Overwrite && destHasExisting;
-            string workDest = useStaging
-                ? Path.Combine(Path.GetDirectoryName(finalDest) ?? destDir, $".angitq_stage_{Guid.NewGuid():N}")
-                : finalDest;
-            Directory.CreateDirectory(workDest);
+
+            // Always extract into an isolated temporary staging folder first so a wrong password,
+            // corrupt archive, or cancellation NEVER creates stray empty folders or 0-byte stubs in finalDest!
+            string workDest = CreateExtractionStagingDirectory(finalDest, destDir, ".angitq_stage_");
 
             int nestedCount = 0;
             bool unwrapped = false;
@@ -281,6 +335,7 @@ public static partial class ArchiveEngine
                     {
                         if (ct.IsCancellationRequested) break;
                         if (string.IsNullOrEmpty(cand) || string.Equals(cand, options.Password, StringComparison.Ordinal)) continue;
+                        ResetStagingDirectory(workDest);
                         onProgress?.Invoke(0.02f, "正在自动尝试常用密码本...");
                         var retry = ExtractSingleArchiveInternal(group, smart.StorageMode, magic, workDest, cand, options.CodePage, outerProg, ct);
                         if (retry.Success) { outerRes = retry; usedPassword = cand; TroubleshootLogEngine.Info("Archive", $"常用密码本自动匹配成功：{Path.GetFileName(archivePath)}"); break; }
@@ -295,15 +350,19 @@ public static partial class ArchiveEngine
                 if (options.ExtractToSubfolder && options.SmartUnwrapSingleFolder && !ct.IsCancellationRequested)
                     unwrapped = TryUnwrapSingleSubfolder(workDest);
 
-                if (useStaging && !ct.IsCancellationRequested)
+                if (!ct.IsCancellationRequested)
                 {
-                    onProgress?.Invoke(0.95f, options.ConflictStrategy == Tools.ConflictStrategy.Skip ? "正在智能跳过同名文件并合并..." : "正在自动重命名冲突副本并合并...");
-                    Tools.FileOperationsEngine.MergeDirectoryWithConflictStrategy(workDest, finalDest, options.ConflictStrategy);
+                    onProgress?.Invoke(0.95f, options.ConflictStrategy == Tools.ConflictStrategy.Skip
+                        ? "正在智能跳过同名文件并合并..."
+                        : options.ConflictStrategy == Tools.ConflictStrategy.Rename
+                            ? "正在自动重命名冲突副本并合并..."
+                            : "正在写入目标目录...");
+                    CommitStagingToFinalDestination(workDest, finalDest, options.ConflictStrategy);
                 }
             }
             finally
             {
-                if (useStaging && Directory.Exists(workDest))
+                if (Directory.Exists(workDest))
                 {
                     try { Directory.Delete(workDest, recursive: true); } catch { }
                 }
@@ -340,12 +399,8 @@ public static partial class ArchiveEngine
             var group = new SplitVolumeGroup(smart.PrimaryFile, smart.OrderedVolumes, smart.DetectedFormat, smart.IsMultiVolume);
             var magic = FileDetector.InspectFile(group.PrimaryFile);
             string fmt = (magic.EmbeddedArchiveFormat ?? group.Format).ToLowerInvariant();
-            bool useStaging = conflictStrategy != Tools.ConflictStrategy.Overwrite && Directory.Exists(destDir) && Directory.EnumerateFileSystemEntries(destDir).Any();
-            string workDest = useStaging
-                ? Path.Combine(Path.GetDirectoryName(destDir) ?? destDir, $".angitq_selstage_{Guid.NewGuid():N}")
-                : destDir;
-            stageDir = useStaging ? workDest : null;
-            Directory.CreateDirectory(workDest);
+            string workDest = CreateExtractionStagingDirectory(destDir, destDir, ".angitq_selstage_");
+            stageDir = workDest;
             TroubleshootLogEngine.Info("Archive", $"选择性提取 {selectedEntryNames.Count} 项：{Path.GetFileName(archivePath)} -> {destDir}");
 
             OperationResult RunOnce(string pwd)
@@ -411,12 +466,13 @@ public static partial class ArchiveEngine
                 foreach (string cand in AppSettingsStore.GetCommonPasswords())
                 {
                     if (string.IsNullOrEmpty(cand) || string.Equals(cand, password, StringComparison.Ordinal)) continue;
+                    ResetStagingDirectory(workDest);
                     var retry = RunOnce(cand);
                     if (retry.Success) { res = retry; break; }
                 }
             }
-            if (res.Success && useStaging && !ct.IsCancellationRequested)
-                Tools.FileOperationsEngine.MergeDirectoryWithConflictStrategy(workDest, destDir, conflictStrategy);
+            if (res.Success && !ct.IsCancellationRequested)
+                CommitStagingToFinalDestination(workDest, destDir, conflictStrategy);
             return res;
         }
         catch (OperationCanceledException) { return new OperationResult(false, "已取消提取", IsCancelled: true); }
@@ -801,6 +857,7 @@ public static partial class ArchiveEngine
                 foreach (string pwd in pwdCandidates)
                 {
                     if (ct.IsCancellationRequested) break;
+                    if (createdSubDir) ResetStagingDirectory(subDest);
                     var res = ExtractSingleArchiveInternal(group, smart.StorageMode, magic, subDest, pwd, codePage, null, ct);
                     if (res.Success)
                     {
@@ -822,11 +879,11 @@ public static partial class ArchiveEngine
                 }
                 else if (createdSubDir)
                 {
-                    // Clean up empty folder if inner archive failed
+                    // Clean up the newly created inner folder completely (including any empty dirs / 0-byte stubs)
                     try
                     {
-                        if (Directory.Exists(subDest) && !Directory.EnumerateFileSystemEntries(subDest).Any())
-                            Directory.Delete(subDest, false);
+                        if (Directory.Exists(subDest))
+                            Directory.Delete(subDest, recursive: true);
                     }
                     catch { }
                 }

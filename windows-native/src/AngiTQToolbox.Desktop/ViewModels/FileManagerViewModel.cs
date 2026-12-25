@@ -2771,7 +2771,7 @@ public sealed class FileManagerViewModel : ViewModelBase
             conflictStrategy = chosen.Value;
         }
 
-        Directory.CreateDirectory(baseOut);
+        // Do NOT pre-create baseOut before extraction succeeds (avoids leaving empty folders when password is wrong)
         string failedDir = Path.Combine(CurrentPath, "批量解压失败存档");
 
         var cts = new CancellationTokenSource();

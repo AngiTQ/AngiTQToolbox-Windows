@@ -780,4 +780,34 @@ public class CoreEnginesTests
             Directory.Delete(tmp, true);
         }
     }
+
+    [Fact]
+    public async Task ExtractAsync_WhenFailedOrCorrupt_LeavesNoExtraFolder()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"angitq-test-nopollute-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            // Fake encrypted/corrupt archive that fails extraction
+            string badZip = Path.Combine(tmp, "locked_secret.zip");
+            File.WriteAllBytes(badZip, [0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x01, 0x00, 0x00, 0x00, 0xFF, 0xFF]);
+            string outRoot = Path.Combine(tmp, "out");
+            Directory.CreateDirectory(outRoot);
+
+            var res = await ArchiveEngine.ExtractAsync(badZip, outRoot, new ExtractOptions(
+                Password: "wrong_password",
+                ExtractToSubfolder: true,
+                NestedExtract: true,
+                SmartUnwrapSingleFolder: true,
+                AutoTryPasswordBook: false));
+
+            Assert.False(res.Success);
+            Assert.False(Directory.Exists(Path.Combine(outRoot, "locked_secret")));
+            Assert.Empty(Directory.EnumerateFileSystemEntries(outRoot));
+        }
+        finally
+        {
+            Directory.Delete(tmp, true);
+        }
+    }
 }

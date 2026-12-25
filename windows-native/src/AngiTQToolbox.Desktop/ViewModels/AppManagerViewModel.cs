@@ -107,7 +107,8 @@ public sealed class AppManagerViewModel : ViewModelBase
     public AppManagerViewModel(MainWindowViewModel host)
     {
         _host = host;
-        _scopeFilterIndex = Math.Clamp(AppSettingsStore.Current.AppManagerScopeFilter, 0, 3);
+        // Always default to "全部" (0) scope when opening App Manager
+        _scopeFilterIndex = 0;
         _sortModeIndex = Math.Clamp(AppSettingsStore.Current.AppManagerSortMode, 0, 2);
 
         SetSubTabCommand = new RelayCommand(p => { if (int.TryParse(p?.ToString(), out int i)) SubTabIndex = i; });

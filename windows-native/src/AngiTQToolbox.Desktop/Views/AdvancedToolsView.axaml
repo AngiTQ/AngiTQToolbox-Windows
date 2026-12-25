@@ -601,6 +601,13 @@
                   <Button Classes="chip" Classes.active="{Binding IsCamoRar}" Content="RAR" Command="{Binding CamoSetFormatCommand}" CommandParameter="rar" />
                   <CheckBox Content="零重压直拼现有压缩包（仅当载荷为单个归档时生效）" IsChecked="{Binding CamoDirectAppend}" Margin="12,0,0,0" />
                 </StackPanel>
+                <Border IsVisible="{Binding IsCamoRar}"
+                        Background="{DynamicResource PrimaryContainerBrush}"
+                        CornerRadius="10" Padding="12,8">
+                  <TextBlock Text="RAR模式：直接零重压拼接由 WinRAR/RAR 官方压缩软件制作好的加密/普通.rar压缩包"
+                             FontSize="12" FontWeight="Medium" TextWrapping="Wrap"
+                             Foreground="{DynamicResource AccentBrush}" />
+                </Border>
                 <Grid ColumnDefinitions="Auto,260,16,Auto,*,Auto">
                   <TextBlock Grid.Column="0" Text="隐藏密码：" VerticalAlignment="Center" Margin="0,0,8,0" />
                   <TextBox Grid.Column="1" PasswordChar="●" PlaceholderText="留空则不加密" Text="{Binding CamoPassword}" />

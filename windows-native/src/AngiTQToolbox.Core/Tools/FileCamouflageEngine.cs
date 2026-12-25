@@ -27,7 +27,19 @@ public static class FileCamouflageEngine
         try
         {
             string archiveToAppend;
-            if (directAppendExistingArchive && payloadPaths.Count == 1 && File.Exists(payloadPaths[0]))
+            if (archiveFormat.Equals("rar", StringComparison.OrdinalIgnoreCase))
+            {
+                if (payloadPaths.Count != 1 || !File.Exists(payloadPaths[0]))
+                    return new OperationResult(false, "RAR模式请添加单个由 WinRAR/RAR 官方压缩软件制作好的 .rar 压缩包");
+                var rarMagic = FileDetector.InspectFile(payloadPaths[0]);
+                bool isRarFile = payloadPaths[0].EndsWith(".rar", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(rarMagic.DetectedExt, "rar", StringComparison.OrdinalIgnoreCase);
+                if (!isRarFile)
+                    return new OperationResult(false, "RAR模式仅支持直接零重压拼接 .rar 压缩包，请选择由 WinRAR/RAR 制作好的加密/普通 .rar 文件");
+                archiveToAppend = payloadPaths[0];
+                onProgress?.Invoke(0.35f, "正在零重压拼接 RAR 压缩包...");
+            }
+            else if (directAppendExistingArchive && payloadPaths.Count == 1 && File.Exists(payloadPaths[0]))
             {
                 archiveToAppend = payloadPaths[0];
                 onProgress?.Invoke(0.35f, "正在零重压拼接归档...");

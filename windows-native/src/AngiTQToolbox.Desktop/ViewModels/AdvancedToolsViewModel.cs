@@ -1097,6 +1097,8 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
         {
             if (SetProperty(ref _camoFormat, value))
             {
+                if (string.Equals(value, "rar", StringComparison.OrdinalIgnoreCase))
+                    CamoDirectAppend = true;
                 RaisePropertyChanged(nameof(IsCamoZip));
                 RaisePropertyChanged(nameof(IsCamo7z));
                 RaisePropertyChanged(nameof(IsCamoRar));
