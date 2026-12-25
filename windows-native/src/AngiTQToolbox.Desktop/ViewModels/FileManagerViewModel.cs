@@ -370,6 +370,7 @@ public sealed class FileManagerViewModel : ViewModelBase
     private Action<string>? _promptOnConfirm;
 
     public event Action<FileEntryItem>? ScrollToItemRequested;
+    public event Action? ScrollToTopRequested;
 
     public FileManagerViewModel(MainWindowViewModel host, string? initialPathArg)
     {
@@ -565,7 +566,13 @@ public sealed class FileManagerViewModel : ViewModelBase
 
         InitializeSidebar();
 
-        string startDir = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        // Always start in Quick Access -> Desktop (桌面) on cold launch (unless launched with a CLI path)
+        string desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+        if (string.IsNullOrWhiteSpace(desktopDir) || !Directory.Exists(desktopDir))
+            desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        string startDir = (!string.IsNullOrWhiteSpace(desktopDir) && Directory.Exists(desktopDir))
+            ? desktopDir
+            : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         string? autoExtractArchive = null;
         if (!string.IsNullOrWhiteSpace(initialPathArg))
         {
@@ -575,10 +582,6 @@ public sealed class FileManagerViewModel : ViewModelBase
                 startDir = Path.GetDirectoryName(initialPathArg) ?? startDir;
                 if (FileDetector.InspectFile(initialPathArg).IsArchive) autoExtractArchive = initialPathArg;
             }
-        }
-        else if (!string.IsNullOrWhiteSpace(AppSettingsStore.Current.LastVisitedDirectory) && Directory.Exists(AppSettingsStore.Current.LastVisitedDirectory))
-        {
-            startDir = AppSettingsStore.Current.LastVisitedDirectory;
         }
 
         NavigateTo(startDir, pushHistory: false);
@@ -1617,7 +1620,7 @@ public sealed class FileManagerViewModel : ViewModelBase
         return false;
     }
 
-    public void NavigateTo(string path, bool pushHistory = true)
+    public void NavigateTo(string path, bool pushHistory = true, bool preservePendingScroll = false)
     {
         if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
         {
@@ -1639,6 +1642,11 @@ public sealed class FileManagerViewModel : ViewModelBase
             _recentViewedPath = exitedChild;
             _pendingScrollPath = exitedChild;
         }
+        else if (!preservePendingScroll)
+        {
+            _pendingScrollPath = null;
+            _pendingHighlightBadge = string.Empty;
+        }
 
         CurrentPath = full;
         PathInput = full;
@@ -1646,7 +1654,7 @@ public sealed class FileManagerViewModel : ViewModelBase
         AppSettingsStore.Update(s => s.LastVisitedDirectory = full);
         UpdateActiveSidebarItems(full);
         RebuildBreadcrumbs(full);
-        LoadDirectoryAsync(full);
+        LoadDirectoryAsync(full, resetScrollToTop: true);
     }
 
     private void NavigateBack()
@@ -1690,7 +1698,7 @@ public sealed class FileManagerViewModel : ViewModelBase
         if (CurrentPath.Equals(parentDir, StringComparison.OrdinalIgnoreCase))
             LoadDirectoryAsync(parentDir);
         else
-            NavigateTo(parentDir, pushHistory: true);
+            NavigateTo(parentDir, pushHistory: true, preservePendingScroll: true);
     }
 
     private static string? GetDirectChildUnderParent(string parentDir, string? childOrDescendant)
@@ -1870,7 +1878,7 @@ public sealed class FileManagerViewModel : ViewModelBase
         catch (Exception ex) { _host.ShowToast($"撤销失败：{ex.Message}", isError: true); }
     }
 
-    private void LoadDirectoryAsync(string path)
+    private void LoadDirectoryAsync(string path, bool resetScrollToTop = false)
     {
         IsLoading = true;
         _thumbCts?.Cancel();
@@ -1936,6 +1944,7 @@ public sealed class FileManagerViewModel : ViewModelBase
                 _allEntries = list;
                 ApplyFilterAndSort();
                 IsLoading = false;
+                bool scrolledToTarget = false;
                 if (!string.IsNullOrEmpty(_pendingScrollPath))
                 {
                     string sp = _pendingScrollPath;
@@ -1947,11 +1956,16 @@ public sealed class FileManagerViewModel : ViewModelBase
                         _pendingHighlightBadge = string.Empty;
                         match.IsRecentViewed = true;
                         ScrollToItemRequested?.Invoke(match);
+                        scrolledToTarget = true;
                     }
                     else
                     {
                         _pendingHighlightBadge = string.Empty;
                     }
+                }
+                if (resetScrollToTop && !scrolledToTarget)
+                {
+                    ScrollToTopRequested?.Invoke();
                 }
                 StartAsyncThumbnailLoading(list, ct);
             });

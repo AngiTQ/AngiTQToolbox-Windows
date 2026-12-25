@@ -276,28 +276,15 @@
               </Grid>
             </Border>
 
-            <!-- Interactive File Area with Marquee Selection & Empty ContextMenu -->
+            <!-- Interactive File Area with Marquee Selection & Unified ContextMenu Dispatch -->
             <Grid Grid.Row="1" x:Name="ViewportRoot" Background="Transparent"
                   PointerPressed="OnViewportPointerPressed"
                   PointerMoved="OnViewportPointerMoved"
-                  PointerReleased="OnViewportPointerReleased">
-
-              <Grid.ContextMenu>
-                <ContextMenu>
-                  <MenuItem Header="新建文件夹 (Ctrl+Shift+N)" Command="{Binding NewFolderCommand}" />
-                  <MenuItem Header="粘贴 (Ctrl+V)" Command="{Binding PasteCommand}" IsEnabled="{Binding HasClipboard}" />
-                  <Separator />
-                  <MenuItem Header="刷新目录 (F5)" Command="{Binding RefreshCommand}" />
-                  <MenuItem Header="全选所有项 (Ctrl+A)" Command="{Binding SelectAllCommand}" />
-                  <MenuItem Header="切换列表 / 网格视图" Command="{Binding ToggleViewModeCommand}" />
-                  <MenuItem Header="显示 / 隐藏系统隐藏文件" Command="{Binding ToggleShowHiddenCommand}" />
-                  <Separator />
-                  <MenuItem Header="在系统资源管理器中打开" Command="{Binding OpenCurrentInExplorerCommand}" />
-                </ContextMenu>
-              </Grid.ContextMenu>
+                  PointerReleased="OnViewportPointerReleased"
+                  ContextRequested="OnViewportContextRequested">
 
               <!-- ==================== EXACT v2.0.11 LIST VIEW (2-Line Rich Cards + Checkbox + MoreVert) ==================== -->
-              <ScrollViewer IsVisible="{Binding IsListView}" x:Name="ListScrollViewer" VerticalScrollBarVisibility="Auto" IsScrollInertiaEnabled="True">
+              <ScrollViewer IsVisible="{Binding IsListView}" x:Name="ListScrollViewer" VerticalScrollBarVisibility="Auto" IsScrollInertiaEnabled="True" BringIntoViewOnFocusChange="False">
                 <Grid ColumnDefinitions="3*,*">
                 <ItemsControl Grid.Column="0" x:Name="ListItemsControl" ItemsSource="{Binding VisibleEntries}" Margin="10,8,6,78">
                   <ItemsControl.ItemTemplate>
@@ -390,7 +377,7 @@
               </ScrollViewer>
 
               <!-- ==================== EXACT v2.0.11 GRID VIEW (Checkbox + 刚查看 Badge + 56px Icon) ==================== -->
-              <ScrollViewer IsVisible="{Binding IsGridView}" x:Name="GridScrollViewer" VerticalScrollBarVisibility="Auto" IsScrollInertiaEnabled="True">
+              <ScrollViewer IsVisible="{Binding IsGridView}" x:Name="GridScrollViewer" VerticalScrollBarVisibility="Auto" IsScrollInertiaEnabled="True" BringIntoViewOnFocusChange="False">
                 <Grid ColumnDefinitions="3*,*">
                 <ItemsControl Grid.Column="0" x:Name="GridItemsControl" ItemsSource="{Binding VisibleEntries}" Margin="12,10,6,78">
                   <ItemsControl.ItemsPanel>

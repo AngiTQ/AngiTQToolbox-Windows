@@ -81,14 +81,14 @@ public sealed class MainWindowViewModel : ViewModelBase
         var s = AppSettingsStore.Current;
         _themeModeIndex = s.ThemeMode;
         _customFfmpegPath = s.CustomFfmpegPath;
-        _selectedTabIndex = Math.Clamp(s.LastActiveTab, 0, 2);
+        // Always open File Manager (Tab 0) as the home screen on cold launch
+        _selectedTabIndex = 0;
 
         CommonPasswords = new ObservableCollection<string>(AppSettingsStore.GetCommonPasswords());
 
         FileManager = new FileManagerViewModel(this, initialPathArg);
         AdvancedTools = new AdvancedToolsViewModel(this);
         AppManager = new AppManagerViewModel(this);
-        if (_selectedTabIndex == 2) AppManager.RefreshAppsCommand.Execute(null);
 
         SelectTabCommand = new RelayCommand(p =>
         {

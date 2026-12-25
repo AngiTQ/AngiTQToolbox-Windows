@@ -156,7 +156,7 @@
                     PointerPressed="OnViewportPressed"
                     PointerMoved="OnViewportMoved"
                     PointerReleased="OnViewportReleased">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" IsScrollInertiaEnabled="True" Padding="6">
+                <ScrollViewer x:Name="PickerScrollViewer" VerticalScrollBarVisibility="Auto" IsScrollInertiaEnabled="True" BringIntoViewOnFocusChange="False" Padding="6">
                   <Grid ColumnDefinitions="3*,*">
                     <ItemsControl Grid.Column="0" x:Name="PickerItemsControl" ItemsSource="{Binding VisibleEntries}">
                       <ItemsControl.ItemTemplate>

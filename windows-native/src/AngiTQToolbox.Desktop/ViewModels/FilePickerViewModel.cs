@@ -56,6 +56,7 @@ public sealed class FilePickerViewModel : ViewModelBase
     private TaskCompletionSource<IReadOnlyList<string>?>? _pendingTcs;
 
     public event Action<PickerEntryItem>? ScrollToEntryRequested;
+    public event Action? ScrollToTopRequested;
 
     public FilePickerViewModel()
     {
@@ -419,10 +420,19 @@ public sealed class FilePickerViewModel : ViewModelBase
 
         _allEntries = list;
         ApplyFilter();
+        bool scrolledToExited = false;
         if (!string.IsNullOrEmpty(_lastExitedPath))
         {
             var match = VisibleEntries.FirstOrDefault(e => e.IsRecentExited);
-            if (match != null) ScrollToEntryRequested?.Invoke(match);
+            if (match != null)
+            {
+                ScrollToEntryRequested?.Invoke(match);
+                scrolledToExited = true;
+            }
+        }
+        if (!scrolledToExited)
+        {
+            ScrollToTopRequested?.Invoke();
         }
     }
 

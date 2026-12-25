@@ -34,9 +34,25 @@ public partial class LiquidGlassFilePickerOverlay : UserControl
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
-        if (_subscribedVm != null) _subscribedVm.ScrollToEntryRequested -= OnScrollToEntry;
+        if (_subscribedVm != null)
+        {
+            _subscribedVm.ScrollToEntryRequested -= OnScrollToEntry;
+            _subscribedVm.ScrollToTopRequested -= OnScrollToTop;
+        }
         _subscribedVm = Vm;
-        if (_subscribedVm != null) _subscribedVm.ScrollToEntryRequested += OnScrollToEntry;
+        if (_subscribedVm != null)
+        {
+            _subscribedVm.ScrollToEntryRequested += OnScrollToEntry;
+            _subscribedVm.ScrollToTopRequested += OnScrollToTop;
+        }
+    }
+
+    private void OnScrollToTop()
+    {
+        void Reset() => PickerScrollViewer.Offset = Vector.Zero;
+        Reset();
+        Dispatcher.UIThread.Post(Reset, DispatcherPriority.Loaded);
+        Dispatcher.UIThread.Post(Reset, DispatcherPriority.Background);
     }
 
     private void OnScrollToEntry(PickerEntryItem target)

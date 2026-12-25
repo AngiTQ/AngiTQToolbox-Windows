@@ -36,8 +36,8 @@ public partial class FileManagerView : UserControl
     private bool _checkSwipeTargetState;
     private readonly HashSet<FileEntryItem> _checkSwipeVisited = new();
 
-    // Shared MenuFlyout to eliminate Avalonia cross-control ContextMenu deadlock/crash (Issue 1)
-    private MenuFlyout? _activeItemFlyout;
+    // Single shared MenuFlyout for BOTH item & empty-space context menus (guarantees zero overlap & zero deadlock)
+    private MenuFlyout? _activeFlyout;
 
     // Image viewer swipe gesture state
     private Point? _viewerSwipeStart;
@@ -52,15 +52,37 @@ public partial class FileManagerView : UserControl
         AddHandler(PointerReleasedEvent, OnCheckboxZoneTunnelReleased, RoutingStrategies.Tunnel);
         AddHandler(PointerCaptureLostEvent, OnCheckboxZoneCaptureLost, RoutingStrategies.Bubble);
         DataContextChanged += OnDataContextChanged;
+        Loaded += (_, _) => OnScrollToTopRequested();
     }
 
     private FileManagerViewModel? Vm => DataContext as FileManagerViewModel;
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
-        if (_subscribedVm != null) _subscribedVm.ScrollToItemRequested -= OnScrollToItemRequested;
+        if (_subscribedVm != null)
+        {
+            _subscribedVm.ScrollToItemRequested -= OnScrollToItemRequested;
+            _subscribedVm.ScrollToTopRequested -= OnScrollToTopRequested;
+        }
         _subscribedVm = Vm;
-        if (_subscribedVm != null) _subscribedVm.ScrollToItemRequested += OnScrollToItemRequested;
+        if (_subscribedVm != null)
+        {
+            _subscribedVm.ScrollToItemRequested += OnScrollToItemRequested;
+            _subscribedVm.ScrollToTopRequested += OnScrollToTopRequested;
+            OnScrollToTopRequested();
+        }
+    }
+
+    private void OnScrollToTopRequested()
+    {
+        void ResetOffset()
+        {
+            ListScrollViewer.Offset = Vector.Zero;
+            GridScrollViewer.Offset = Vector.Zero;
+        }
+        ResetOffset();
+        Dispatcher.UIThread.Post(ResetOffset, DispatcherPriority.Loaded);
+        Dispatcher.UIThread.Post(ResetOffset, DispatcherPriority.Background);
     }
 
     private void OnScrollToItemRequested(FileEntryItem target)
@@ -274,7 +296,7 @@ public partial class FileManagerView : UserControl
         var vm = Vm;
         if (vm == null || !anchor.IsEffectivelyVisible) return;
 
-        try { _activeItemFlyout?.Hide(); } catch { }
+        try { _activeFlyout?.Hide(); } catch { }
 
         var flyout = new MenuFlyout
         {
@@ -329,8 +351,65 @@ public partial class FileManagerView : UserControl
         flyout.Items.Add(MakeCmd("在资源管理器中定位", vm.RevealSelectedInExplorerCommand));
         flyout.Items.Add(MakeCmd("属性与 SHA-256 校验...", vm.OpenPropertiesCommand));
 
-        _activeItemFlyout = flyout;
+        _activeFlyout = flyout;
         flyout.ShowAt(anchor, showAtPointer);
+    }
+
+    private void ShowEmptySpaceContextMenu(Control anchor, bool showAtPointer)
+    {
+        var vm = Vm;
+        if (vm == null || !anchor.IsEffectivelyVisible) return;
+
+        try { _activeFlyout?.Hide(); } catch { }
+
+        var flyout = new MenuFlyout
+        {
+            Placement = showAtPointer ? PlacementMode.Pointer : PlacementMode.Center
+        };
+
+        MenuItem MakeCmd(string header, ICommand cmd, bool isEnabled = true)
+        {
+            var mi = new MenuItem { Header = header, IsEnabled = isEnabled };
+            mi.Click += (_, _) => { if (cmd.CanExecute(null)) cmd.Execute(null); };
+            return mi;
+        }
+
+        flyout.Items.Add(MakeCmd("新建文件夹 (Ctrl+Shift+N)", vm.NewFolderCommand));
+        flyout.Items.Add(MakeCmd("粘贴 (Ctrl+V)", vm.PasteCommand, vm.HasClipboard));
+        flyout.Items.Add(new Separator());
+        flyout.Items.Add(MakeCmd("刷新目录 (F5)", vm.RefreshCommand));
+        flyout.Items.Add(MakeCmd("全选所有项 (Ctrl+A)", vm.SelectAllCommand));
+        flyout.Items.Add(MakeCmd("切换列表 / 网格视图", vm.ToggleViewModeCommand));
+        flyout.Items.Add(MakeCmd("显示 / 隐藏系统隐藏文件", vm.ToggleShowHiddenCommand));
+        flyout.Items.Add(new Separator());
+        flyout.Items.Add(MakeCmd("在系统资源管理器中打开", vm.OpenCurrentInExplorerCommand));
+
+        _activeFlyout = flyout;
+        flyout.ShowAt(anchor, showAtPointer);
+    }
+
+    private void OnViewportContextRequested(object? sender, ContextRequestedEventArgs e)
+    {
+        e.Handled = true;
+        var vm = Vm;
+        if (vm == null || vm.HasAnyModalOpen) return;
+
+        Border? itemBorder = e.Source is Visual src ? FindParentItemBorder(src) : null;
+        bool hasPointerPos = e.TryGetPosition(ViewportRoot, out var pointerPos);
+        if (itemBorder == null && hasPointerPos && ViewportRoot.InputHitTest(pointerPos) is Visual hitVisual)
+        {
+            itemBorder = FindParentItemBorder(hitVisual);
+        }
+
+        if (itemBorder is { Tag: FileEntryItem item })
+        {
+            vm.EnsureRightClickedSelected(item);
+            ShowItemContextMenu(itemBorder, item, showAtPointer: hasPointerPos);
+        }
+        else
+        {
+            ShowEmptySpaceContextMenu(ViewportRoot, showAtPointer: hasPointerPos);
+        }
     }
 
     private void OnFileItemPointerPressed(object? sender, PointerPressedEventArgs e)
@@ -338,6 +417,18 @@ public partial class FileManagerView : UserControl
         var vm = Vm;
         if (vm == null || sender is not Border { Tag: FileEntryItem item } border) return;
         if (_isCheckSwipeActive) return;
+
+        // Right-click anywhere on the row (including over a checked CheckBox) selects the row if unselected;
+        // the single MenuFlyout is opened strictly once by OnViewportContextRequested on release (no dual overlap!).
+        var props = e.GetCurrentPoint(this).Properties;
+        if (e.Pointer.Type != PointerType.Touch && props.IsRightButtonPressed)
+        {
+            Focus();
+            vm.EnsureRightClickedSelected(item);
+            e.Handled = true;
+            return;
+        }
+
         if (e.Source is CheckBox || (e.Source is Visual v && v.FindAncestorOfType<CheckBox>() != null)) return;
         if (e.Source is Button || (e.Source is Visual v2 && v2.FindAncestorOfType<Button>() != null)) return;
 
@@ -353,14 +444,6 @@ public partial class FileManagerView : UserControl
             return;
         }
 
-        var props = e.GetCurrentPoint(this).Properties;
-        if (props.IsRightButtonPressed)
-        {
-            vm.EnsureRightClickedSelected(item);
-            e.Handled = true;
-            Dispatcher.UIThread.Post(() => ShowItemContextMenu(border, item, showAtPointer: true), DispatcherPriority.Input);
-            return;
-        }
         if (props.IsLeftButtonPressed)
         {
             bool ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
