@@ -326,47 +326,15 @@
                             <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
                           </Style>
                         </Border.Styles>
-                        <Border.ContextMenu>
-                          <ContextMenu>
-                            <MenuItem Header="打开 / 预览 (Enter)" Click="OnContextOpenClick" />
-                            <MenuItem Header="系统默认程序打开" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenWithSystemDefaultCommand}" />
-                            <Separator />
-                            <MenuItem Header="零解压预览压缩包" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).PreviewSelectedArchiveCommand}" />
-                            <MenuItem Header="解压此压缩包..." Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenExtractModalCommand}" />
-                            <MenuItem Header="智能批量解压..." Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenBatchExtractModalCommand}" />
-                            <MenuItem Header="压缩 / 分卷打包..." Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenCompressModalCommand}" />
-                            <MenuItem Header="批量压缩 (合并/分别)..." Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenBatchCompressModalCommand}" />
-                            <Separator />
-                            <MenuItem Header="复制 (Ctrl+C)" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).CopySelectedCommand}" />
-                            <MenuItem Header="剪切 (Ctrl+X)" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).CutSelectedCommand}" />
-                            <MenuItem Header="重命名 (F2)" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).RenameSelectedCommand}" />
-                            <MenuItem Header="移入回收站 (Del)" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).DeleteSelectedCommand}" />
-                            <MenuItem Header="永久删除 (Shift+Del)" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).PermanentDeleteSelectedCommand}" />
-                            <Separator />
-                            <MenuItem Header="发送到高级工具箱">
-                              <MenuItem Header="批量压缩引擎" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="batch_compress" />
-                              <MenuItem Header="音视频格式转换" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="media_convert" />
-                              <MenuItem Header="图片像素混淆 &amp; 还原" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="image_confusion" />
-                              <MenuItem Header="EXIF 编辑 &amp; 隐私去 GPS" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="exif_editor" />
-                              <MenuItem Header="文件伪装 / 图种加密" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="disguise" />
-                              <MenuItem Header="批量重命名引擎" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="batch_rename" />
-                              <MenuItem Header="魔数检测与后缀修复" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="magic_detect" />
-                              <MenuItem Header="解析 Android APK" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).SendSelectedToToolCommand}" CommandParameter="apk" />
-                            </MenuItem>
-                            <Separator />
-                            <MenuItem Header="文本 / Hex 十六进制查看器" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenHexViewerCommand}" />
-                            <MenuItem Header="二进制魔数格式快检" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).DetectMagicSelectedCommand}" />
-                            <MenuItem Header="复制完整路径" Click="OnCopyPathClick" />
-                            <MenuItem Header="在资源管理器中定位" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).RevealSelectedInExplorerCommand}" />
-                            <MenuItem Header="属性与 SHA-256 校验..." Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenPropertiesCommand}" />
-                          </ContextMenu>
-                        </Border.ContextMenu>
-
                         <Grid ColumnDefinitions="Auto,40,*,Auto">
-                          <!-- Direct Checkbox -->
-                          <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}"
-                                    Tag="{Binding}" Click="OnItemCheckboxClick"
-                                    VerticalAlignment="Center" Margin="2,0,4,0" />
+                          <!-- Touch/Mouse Vertical Slide-to-Multi-Select Checkbox Column -->
+                          <Border x:Name="CheckboxSwipeZone" Grid.Column="0" Background="Transparent"
+                                  Tag="{Binding}" Padding="4,4,6,4" Margin="-2,-4,0,-4"
+                                  VerticalAlignment="Stretch" ToolTip.Tip="点击勾选，或按住上下滑动连续多选">
+                            <CheckBox IsChecked="{Binding IsSelected}"
+                                      Tag="{Binding}" Click="OnItemCheckboxClick"
+                                      VerticalAlignment="Center" HorizontalAlignment="Center" />
+                          </Border>
 
                           <!-- Exact v2.0.11 3D Folder / Archive / Document / Thumbnail Icon -->
                           <ctrl:ModernFileIcon Grid.Column="1" Width="36" Height="36"
@@ -454,26 +422,6 @@
                             <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
                           </Style>
                         </Border.Styles>
-                        <Border.ContextMenu>
-                          <ContextMenu>
-                            <MenuItem Header="打开 / 预览 (Enter)" Click="OnContextOpenClick" />
-                            <MenuItem Header="系统默认程序打开" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenWithSystemDefaultCommand}" />
-                            <Separator />
-                            <MenuItem Header="零解压预览压缩包" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).PreviewSelectedArchiveCommand}" />
-                            <MenuItem Header="解压此压缩包..." Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenExtractModalCommand}" />
-                            <MenuItem Header="压缩 / 分卷打包..." Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenCompressModalCommand}" />
-                            <Separator />
-                            <MenuItem Header="复制 (Ctrl+C)" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).CopySelectedCommand}" />
-                            <MenuItem Header="剪切 (Ctrl+X)" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).CutSelectedCommand}" />
-                            <MenuItem Header="重命名 (F2)" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).RenameSelectedCommand}" />
-                            <MenuItem Header="移入回收站 (Del)" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).DeleteSelectedCommand}" />
-                            <Separator />
-                            <MenuItem Header="文本 / Hex 十六进制查看器" Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenHexViewerCommand}" />
-                            <MenuItem Header="复制完整路径" Click="OnCopyPathClick" />
-                            <MenuItem Header="属性与 SHA-256 校验..." Command="{Binding $parent[UserControl].((vm:FileManagerViewModel)DataContext).OpenPropertiesCommand}" />
-                          </ContextMenu>
-                        </Border.ContextMenu>
-
                         <Grid>
                           <Grid RowDefinitions="66,*,Auto" Margin="0,8,0,0">
                             <ctrl:ModernFileIcon Grid.Row="0" Width="56" Height="56"
@@ -490,9 +438,11 @@
                                        Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
                           </Grid>
 
-                          <!-- Top-Left Direct Checkbox -->
-                          <CheckBox IsChecked="{Binding IsSelected}" Tag="{Binding}" Click="OnItemCheckboxClick"
-                                    HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-2,-4,0,0" />
+                          <!-- Top-Left Touch/Mouse Slide-to-Select Checkbox Zone -->
+                          <Border x:Name="CheckboxSwipeZone" Background="Transparent" Tag="{Binding}"
+                                  HorizontalAlignment="Left" VerticalAlignment="Top" Padding="2" Margin="-4,-6,0,0">
+                            <CheckBox IsChecked="{Binding IsSelected}" Tag="{Binding}" Click="OnItemCheckboxClick" />
+                          </Border>
 
                           <!-- Top-Right 刚查看 Pill -->
                           <Border IsVisible="{Binding IsRecentViewed}" CornerRadius="6" Padding="5,1"
@@ -733,7 +683,7 @@
             <Button Grid.Column="1" Margin="8,0,0,0" Classes="glass-btn" Command="{Binding PickExtractDestDirCommand}" Content="选择目录..." />
           </Grid>
           <ComboBox ItemsSource="{Binding CodePageOptions}" SelectedIndex="{Binding ExtractCodePageIndex}" HorizontalAlignment="Stretch" />
-          <TextBox Text="{Binding ExtractPassword}" PasswordChar="•" Watermark="解压密码（留空自动尝试常用词典）" />
+          <TextBox Text="{Binding ExtractPassword}" PasswordChar="•" Watermark="解压密码（可选，留空表示无密码）" />
           <ItemsControl ItemsSource="{Binding CommonPasswords}">
             <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
@@ -744,9 +694,6 @@
             </ItemsControl.ItemTemplate>
           </ItemsControl>
           <StackPanel Spacing="6">
-            <CheckBox IsChecked="{Binding ExtractToSubfolder}" Content="自动创建同名子文件夹（TAR.GZ/BZ2/XZ 自动去除 .tar 后缀）" FontSize="12" />
-            <CheckBox IsChecked="{Binding ExtractNestedArchives}" Content="自动递归嵌套解压内层压缩包（最多 3 层，跳过 APK/Office）" FontSize="12" />
-            <CheckBox IsChecked="{Binding ExtractSmartUnwrap}" Content="单文件夹自动防套娃（合并同名双层外目录）" FontSize="12" />
             <CheckBox IsChecked="{Binding ExtractAutoPasswordBook}" Content="自动尝试常用密码本（按序匹配已存密码）" FontSize="12" />
             <CheckBox IsChecked="{Binding ExtractDeleteSource}" Content="解压成功后自动删除原压缩包（含分卷）" FontSize="12" />
           </StackPanel>
@@ -760,21 +707,39 @@
 
     <!-- 4. SMART BATCH EXTRACT CONFIG + LIVE PROGRESS + RECOVERY -->
     <Border IsVisible="{Binding IsBatchExtractConfigOpen}" Background="{DynamicResource OverlayBackdropBrush}" Padding="24">
-      <Border Classes="glass-capsule" Width="490" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24">
+      <Border Classes="glass-capsule" Width="510" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24">
         <StackPanel Spacing="12">
           <TextBlock Text="智能批量解压引擎" FontSize="17" FontWeight="Bold" />
           <Border Background="{DynamicResource PrimaryContainerBrush}" CornerRadius="12" Padding="12,9">
             <TextBlock FontSize="12.5" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap">
               <Run Text="已识别 " /><Run Text="{Binding BatchExtractTargetCount}" FontWeight="Bold" />
-              <Run Text=" 组独立压缩包（自动合并多卷 RAR5/7z/ZIP 分卷，遇加密或损坏暂停等待重试或移入失败目录）。" />
+              <Run Text=" 组独立压缩包（自动合并多卷 RAR5/7z/ZIP 分卷，默认开启嵌套解压与防套娃）。" />
             </TextBlock>
           </Border>
-          <StackPanel Spacing="6">
-            <CheckBox IsChecked="{Binding BatchExtractToTodayFolder}" Content="统一输出到当日日期子目录 (yyyyMMdd)" />
-            <CheckBox IsChecked="{Binding BatchExtractNestedArchives}" Content="自动递归嵌套解压内层压缩包（支持多层套娃）" />
-            <CheckBox IsChecked="{Binding BatchExtractDeleteSource}" Content="每组解压成功后删除原压缩包与分卷" />
+          <TextBlock Text="解压路径方式" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
+          <StackPanel Spacing="8">
+            <Border Background="{DynamicResource GlassControlBrush}" BorderBrush="{DynamicResource GlassSubtleBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="10,8">
+              <RadioButton GroupName="BatchExtractDestMode" IsChecked="{Binding BatchExtractToSeparateFolders}">
+                <StackPanel Spacing="2">
+                  <TextBlock Text="解压到各自独立的文件夹下" FontSize="13" FontWeight="SemiBold" />
+                  <TextBlock Text="例如：当前文件夹/{压缩包名}/...（自动去 .tar 后缀并防套娃）" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                </StackPanel>
+              </RadioButton>
+            </Border>
+            <Border Background="{DynamicResource GlassControlBrush}" BorderBrush="{DynamicResource GlassSubtleBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="10,8">
+              <RadioButton GroupName="BatchExtractDestMode" IsChecked="{Binding BatchExtractToSameFolder}">
+                <StackPanel Spacing="2">
+                  <TextBlock Text="解压到同一个文件夹下" FontSize="13" FontWeight="SemiBold" />
+                  <TextBlock Text="{Binding BatchExtractTodayFolderHint}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                </StackPanel>
+              </RadioButton>
+            </Border>
           </StackPanel>
-          <TextBox Text="{Binding BatchExtractPassword}" PasswordChar="•" Watermark="预设密码（可选）" />
+          <StackPanel Spacing="6">
+            <CheckBox IsChecked="{Binding BatchExtractAutoPasswordBook}" Content="自动尝试常用密码本（按序匹配已存密码）" FontSize="12" />
+            <CheckBox IsChecked="{Binding BatchExtractDeleteSource}" Content="每组解压成功后删除原压缩包与分卷" FontSize="12" />
+          </StackPanel>
+          <TextBox Text="{Binding BatchExtractPassword}" PasswordChar="•" Watermark="预设密码（可选，留空表示无密码）" />
           <ItemsControl ItemsSource="{Binding CommonPasswords}">
             <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
@@ -824,18 +789,199 @@
       </Border>
     </Border>
 
-    <!-- 5. CONFLICT MODAL -->
+    <!-- 5A. DECOMPRESS TARGET CONFLICT MODAL (100% Android FileManager.kt parity) -->
     <Border IsVisible="{Binding IsConflictModalOpen}" Background="{DynamicResource OverlayBackdropBrush}" Padding="24">
-      <Border Classes="glass-capsule" Width="460" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24">
+      <Border Classes="glass-capsule" Width="520" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24">
         <StackPanel Spacing="12">
-          <TextBlock Text="{Binding ConflictTitle}" FontSize="17" FontWeight="Bold" />
-          <TextBlock Text="{Binding ConflictSummary}" FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-            <Button Classes="glass-btn" Command="{Binding CancelConflictCommand}" Content="取消" />
-            <Button Classes="glass-btn" Command="{Binding ResolveConflictSkipCommand}" Content="全部跳过" />
-            <Button Classes="primary" Command="{Binding ResolveConflictRenameCommand}" Content="自动重命名" />
-            <Button Classes="danger" Command="{Binding ResolveConflictOverwriteCommand}" IsVisible="{Binding !ConflictHasSamePath}" Content="全部覆盖" />
+          <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+            <Border Width="36" Height="36" CornerRadius="10" Background="#26F59E0B">
+              <TextBlock Text="⚠️" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock Text="{Binding ConflictTitle}" FontSize="17" FontWeight="Bold" />
+              <TextBlock Text="目标目录中已存在同名文件，请选择解压冲突策略" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+            </StackPanel>
           </StackPanel>
+
+          <Border Background="{DynamicResource GlassControlBrush}" BorderBrush="{DynamicResource GlassSubtleBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="12,9">
+            <StackPanel Spacing="2">
+              <TextBlock FontSize="12.5" FontWeight="SemiBold">
+                <Run Text="📁 解压目标目录：" /><Run Text="{Binding ConflictTargetDirName}" Foreground="{DynamicResource AccentBrush}" />
+              </TextBlock>
+              <TextBlock Text="{Binding ConflictTargetDirPath}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+          </Border>
+
+          <Border Background="#18EF4444" BorderBrush="#44EF4444" BorderThickness="1" CornerRadius="12" Padding="12,10">
+            <StackPanel Spacing="8">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="检测到同名冲突项：" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource DangerBrush}" VerticalAlignment="Center" />
+                <Border Grid.Column="1" Background="#2AEF4444" CornerRadius="999" Padding="9,2">
+                  <TextBlock Text="{Binding ConflictTotalCountText}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource DangerBrush}" />
+                </Border>
+              </Grid>
+              <ScrollViewer MaxHeight="144" VerticalScrollBarVisibility="Auto">
+                <StackPanel Spacing="4">
+                  <ItemsControl ItemsSource="{Binding ConflictSampleItems}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="x:String">
+                        <TextBlock FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,1">
+                          <Run Text="• " Foreground="{DynamicResource DangerBrush}" /><Run Text="{Binding}" />
+                        </TextBlock>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <TextBlock IsVisible="{Binding ConflictHasMoreItems}" Text="{Binding ConflictMoreCountText}"
+                             FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" />
+                </StackPanel>
+              </ScrollViewer>
+            </StackPanel>
+          </Border>
+
+          <Border Background="{DynamicResource GlassControlBrush}" CornerRadius="10" Padding="12,9">
+            <StackPanel Spacing="3">
+              <TextBlock FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap">
+                <Run Text="• 自动重命名：" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                <Run Text="保留已有文件，新解压文件存为副本（例如：" />
+                <Run Text="{Binding ConflictExampleCopyName}" FontWeight="SemiBold" />
+                <Run Text="）" />
+              </TextBlock>
+              <TextBlock FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap">
+                <Run Text="• 智能跳过：" FontWeight="SemiBold" />
+                <Run Text="保留目标目录原有文件，仅释放不存在的新文件" />
+              </TextBlock>
+              <TextBlock FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap">
+                <Run Text="• 覆盖已有：" FontWeight="SemiBold" Foreground="{DynamicResource DangerBrush}" />
+                <Run Text="直接用压缩包中的文件替换已有同名文件" />
+              </TextBlock>
+            </StackPanel>
+          </Border>
+
+          <StackPanel Spacing="8" Margin="0,2,0,0">
+            <Button Classes="primary" Command="{Binding ResolveConflictRenameCommand}" HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Center" Padding="14,10" Content="自动重命名冲突文件 (创建副本)" />
+            <Grid ColumnDefinitions="*,8,*,8,*">
+              <Button Grid.Column="0" Classes="glass-btn" Command="{Binding ResolveConflictSkipCommand}"
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="智能跳过" />
+              <Button Grid.Column="2" Classes="danger" Command="{Binding ResolveConflictOverwriteCommand}"
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="覆盖已有" />
+              <Button Grid.Column="4" Classes="glass-btn" Command="{Binding CancelConflictCommand}"
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="取消" />
+            </Grid>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Border>
+
+    <!-- 5B. PASTE / CUT / DRAG-DROP FILE CONFLICT MODAL (100% Android FileManagerConflictDialog.kt parity) -->
+    <Border IsVisible="{Binding IsPasteConflictOpen}" Background="{DynamicResource OverlayBackdropBrush}" Padding="24">
+      <Border Classes="glass-capsule" Width="620" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24">
+        <StackPanel Spacing="12">
+          <!-- Header -->
+          <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+            <Border Width="38" Height="38" CornerRadius="10" Background="#26F59E0B">
+              <TextBlock Text="⚠️" FontSize="19" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock Text="{Binding PasteConflictHeader}" FontSize="17" FontWeight="Bold" />
+              <TextBlock Text="目标目录已存在同名项目，请对比详情后选择处理方式" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+            </StackPanel>
+          </StackPanel>
+
+          <!-- Side-by-side Source vs Target Comparison Cards -->
+          <Grid ColumnDefinitions="*,12,*">
+            <!-- Source Card -->
+            <Border Grid.Column="0" Background="{DynamicResource PrimaryContainerBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" CornerRadius="12" Padding="12">
+              <StackPanel Spacing="8">
+                <Grid ColumnDefinitions="*,Auto">
+                  <Border Background="{DynamicResource AccentBrush}" CornerRadius="999" Padding="8,2" HorizontalAlignment="Left">
+                    <TextBlock Text="{Binding PasteConflictSrcBadge}" FontSize="10.5" FontWeight="Bold" Foreground="White" />
+                  </Border>
+                  <Button Grid.Column="1" Classes="chip" Padding="8,2" FontSize="11" Content="预览"
+                          Command="{Binding PasteConflictPreviewSrcCommand}" />
+                </Grid>
+                <Grid ColumnDefinitions="56,10,*">
+                  <Border Grid.Column="0" Width="52" Height="52" CornerRadius="10" Background="{DynamicResource GlassControlBrush}" ClipToBounds="True">
+                    <Grid>
+                      <TextBlock Text="{Binding PasteConflictSrcIcon}" FontSize="24" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                 IsVisible="{Binding !PasteConflictHasSrcThumb}" />
+                      <Image Source="{Binding PasteConflictSrcThumb}" Stretch="UniformToFill"
+                             IsVisible="{Binding PasteConflictHasSrcThumb}" />
+                    </Grid>
+                  </Border>
+                  <StackPanel Grid.Column="2" Spacing="3" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding PasteConflictSrcName}" FontSize="13" FontWeight="Bold" TextTrimming="CharacterEllipsis"
+                               ToolTip.Tip="{Binding PasteConflictSrcName}" />
+                    <TextBlock Text="{Binding PasteConflictSrcSize}" FontSize="11.5" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding PasteConflictSrcTime}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+                  </StackPanel>
+                </Grid>
+              </StackPanel>
+            </Border>
+
+            <!-- Target Card -->
+            <Border Grid.Column="2" Background="#1AF59E0B" BorderBrush="#66F59E0B" BorderThickness="1" CornerRadius="12" Padding="12">
+              <StackPanel Spacing="8">
+                <Grid ColumnDefinitions="*,Auto">
+                  <Border Background="#FFF59E0B" CornerRadius="999" Padding="8,2" HorizontalAlignment="Left">
+                    <TextBlock Text="目标已有" FontSize="10.5" FontWeight="Bold" Foreground="#0F172A" />
+                  </Border>
+                  <Button Grid.Column="1" Classes="chip" Padding="8,2" FontSize="11" Content="预览"
+                          Command="{Binding PasteConflictPreviewDestCommand}" />
+                </Grid>
+                <Grid ColumnDefinitions="56,10,*">
+                  <Border Grid.Column="0" Width="52" Height="52" CornerRadius="10" Background="{DynamicResource GlassControlBrush}" ClipToBounds="True">
+                    <Grid>
+                      <TextBlock Text="{Binding PasteConflictDestIcon}" FontSize="24" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                 IsVisible="{Binding !PasteConflictHasDestThumb}" />
+                      <Image Source="{Binding PasteConflictDestThumb}" Stretch="UniformToFill"
+                             IsVisible="{Binding PasteConflictHasDestThumb}" />
+                    </Grid>
+                  </Border>
+                  <StackPanel Grid.Column="2" Spacing="3" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding PasteConflictDestName}" FontSize="13" FontWeight="Bold" TextTrimming="CharacterEllipsis"
+                               ToolTip.Tip="{Binding PasteConflictDestName}" />
+                    <TextBlock Text="{Binding PasteConflictDestSize}" FontSize="11.5" Foreground="{DynamicResource WarningBrush}" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding PasteConflictDestTime}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+                  </StackPanel>
+                </Grid>
+              </StackPanel>
+            </Border>
+          </Grid>
+
+          <!-- Comparison Insight Banner -->
+          <Border IsVisible="{Binding PasteConflictHasCompareSummary}" Background="{DynamicResource GlassControlBrush}" CornerRadius="10" Padding="12,8">
+            <TextBlock Text="{Binding PasteConflictCompareSummary}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" />
+          </Border>
+
+          <!-- Custom Rename Input + Reset to Copy Name -->
+          <StackPanel Spacing="6">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Text="重命名保存为（可自定义名称）：" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+              <Button Grid.Column="1" Classes="chip" Padding="8,3" FontSize="11" Content="重置为副本名"
+                      Command="{Binding PasteConflictResetCopyNameCommand}" />
+            </Grid>
+            <TextBox Text="{Binding PasteConflictCustomName}" Watermark="输入新的文件或文件夹名称..." />
+            <TextBlock IsVisible="{Binding PasteConflictHasError}" Text="{Binding PasteConflictErrorText}"
+                       FontSize="11.5" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" />
+          </StackPanel>
+
+          <!-- Apply to All Remaining Conflicts Checkbox -->
+          <CheckBox IsVisible="{Binding PasteConflictHasRemaining}" IsChecked="{Binding PasteConflictApplyAll}"
+                    Content="{Binding PasteConflictApplyAllText}" FontSize="12" />
+
+          <!-- Bottom Action Row (Matches Android FileManagerConflictDialog.kt!) -->
+          <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,4,0,0">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+              <Button Classes="glass-btn" Command="{Binding PasteConflictSkipCommand}" Content="跳过此文件" />
+              <Button Classes="glass-btn" Command="{Binding PasteConflictCancelCommand}" Content="取消" />
+            </StackPanel>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+              <Button Classes="primary" Command="{Binding PasteConflictRenameSaveCommand}" Content="重命名保存" />
+              <Button Classes="danger" Command="{Binding PasteConflictReplaceCommand}"
+                      IsEnabled="{Binding PasteConflictCanReplace}" Content="直接替换" />
+            </StackPanel>
+          </Grid>
         </StackPanel>
       </Border>
     </Border>
@@ -1052,7 +1198,7 @@
             <Button Classes="glass-btn" Command="{Binding CloseExtMismatchModalCommand}" Content="取消" Margin="0,0,8,6" />
             <Button Classes="glass-btn" Command="{Binding ExtMismatchOpenOriginalCommand}" Content="仍按原方式打开" Margin="0,0,8,6" />
             <Button Classes="glass-btn" Command="{Binding ExtMismatchOpenByRealFormatCommand}" Content="按真实格式直接打开" Margin="0,0,8,6" />
-            <Button Classes="primary" IsVisible="{Binding ExtMismatchHasRename}" Command="{Binding ExtMismatchRenameAndOpenCommand}" Content="重命名修正并打开" Margin="0,0,0,6" />
+            <Button Classes="primary" IsVisible="{Binding ExtMismatchHasRename}" Command="{Binding ExtMismatchRenameAndOpenCommand}" Content="重命名" Margin="0,0,0,6" />
           </WrapPanel>
         </StackPanel>
       </Border>

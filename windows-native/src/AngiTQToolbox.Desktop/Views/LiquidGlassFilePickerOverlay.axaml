@@ -77,7 +77,7 @@
           </Border>
 
           <!-- Right Navigation + Entries -->
-          <Grid Grid.Column="2" RowDefinitions="Auto,8,Auto,8,*">
+          <Grid Grid.Column="2" RowDefinitions="Auto,8,Auto,Auto,8,*">
             <!-- Back / Up / Refresh / Breadcrumbs -->
             <Grid Grid.Row="0" ColumnDefinitions="Auto,*">
               <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" Margin="0,0,8,0">
@@ -124,15 +124,34 @@
               </Border>
             </Grid>
 
-            <!-- Search + Select All -->
-            <Grid Grid.Row="2" ColumnDefinitions="*,Auto">
+            <!-- Search + New Folder + Select All -->
+            <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto">
               <TextBox Text="{Binding SearchQuery}" Watermark="按文件名筛选当前目录..." Height="36" VerticalContentAlignment="Center" FontSize="12.5" />
-              <Button Grid.Column="1" Margin="8,0,0,0" Classes="glass-btn" IsVisible="{Binding IsMultiMode}"
+              <Button Grid.Column="1" Margin="8,0,0,0" Classes="glass-btn" IsVisible="{Binding CanCreateNewFolder}"
+                      Command="{Binding ToggleNewFolderCommand}" Content="+ 新建文件夹" FontSize="12" Padding="12,6" />
+              <Button Grid.Column="2" Margin="8,0,0,0" Classes="glass-btn" IsVisible="{Binding IsMultiMode}"
                       Command="{Binding ToggleSelectAllCommand}" Content="全选 / 取消全选" FontSize="12" />
             </Grid>
 
+            <!-- Inline New Folder Bar (for Directory / Save Pickers) -->
+            <Border Grid.Row="3" IsVisible="{Binding IsCreatingNewFolder}" Margin="0,8,0,0"
+                    Background="{DynamicResource PrimaryContainerBrush}"
+                    BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1"
+                    CornerRadius="12" Padding="10,8">
+              <StackPanel Spacing="6">
+                <Grid ColumnDefinitions="*,8,Auto,8,Auto">
+                  <TextBox Grid.Column="0" Text="{Binding NewFolderName}" Watermark="输入新文件夹名称（回车创建并进入）..."
+                           Height="34" VerticalContentAlignment="Center" FontSize="12.5" KeyDown="OnNewFolderKeyDown" />
+                  <Button Grid.Column="2" Classes="primary" Command="{Binding ConfirmNewFolderCommand}" Content="创建并进入" Padding="12,5" FontSize="12" />
+                  <Button Grid.Column="4" Classes="glass-btn" Command="{Binding CancelNewFolderCommand}" Content="取消" Padding="10,5" FontSize="12" />
+                </Grid>
+                <TextBlock IsVisible="{Binding HasNewFolderError}" Text="{Binding NewFolderError}"
+                           FontSize="11.5" Foreground="{DynamicResource DangerBrush}" />
+              </StackPanel>
+            </Border>
+
             <!-- File List (Synced 3/4 Width for Mouse Box Selection & Clean Right Whitespace) -->
-            <Border Grid.Row="4" Background="{DynamicResource GlassControlBrush}" CornerRadius="14" ClipToBounds="True">
+            <Border Grid.Row="5" Background="{DynamicResource GlassControlBrush}" CornerRadius="14" ClipToBounds="True">
               <Grid x:Name="PickerViewport" Background="Transparent"
                     PointerPressed="OnViewportPressed"
                     PointerMoved="OnViewportMoved"

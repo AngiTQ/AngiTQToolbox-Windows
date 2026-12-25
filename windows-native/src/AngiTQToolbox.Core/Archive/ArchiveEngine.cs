@@ -27,7 +27,8 @@ public sealed record ExtractOptions(
     bool DeleteSourceAfterExtract = false,
     IReadOnlyList<string>? PasswordBook = null,
     bool SmartUnwrapSingleFolder = true,
-    bool AutoTryPasswordBook = true);
+    bool AutoTryPasswordBook = false,
+    Tools.ConflictStrategy ConflictStrategy = Tools.ConflictStrategy.Overwrite);
 
 public sealed record OperationResult(
     bool Success,
@@ -258,34 +259,55 @@ public static partial class ArchiveEngine
 
             string finalDest = destDir;
             if (options.ExtractToSubfolder) finalDest = Path.Combine(destDir, SplitArchiveHelper.GetArchiveBaseName(group.PrimaryFile));
-            Directory.CreateDirectory(finalDest);
-
-            Action<float, string>? outerProg = options.NestedExtract ? (p, m) => onProgress?.Invoke(p * 0.85f, m) : onProgress;
-            string usedPassword = options.Password;
-            var outerRes = ExtractSingleArchiveInternal(group, smart.StorageMode, magic, finalDest, usedPassword, options.CodePage, outerProg, ct);
-
-            if (!outerRes.Success && outerRes.IsPasswordError && options.AutoTryPasswordBook && !ct.IsCancellationRequested)
-            {
-                var book = options.PasswordBook ?? AppSettingsStore.GetCommonPasswords();
-                foreach (string cand in book)
-                {
-                    if (ct.IsCancellationRequested) break;
-                    if (string.IsNullOrEmpty(cand) || string.Equals(cand, options.Password, StringComparison.Ordinal)) continue;
-                    onProgress?.Invoke(0.02f, "正在自动尝试常用密码本...");
-                    var retry = ExtractSingleArchiveInternal(group, smart.StorageMode, magic, finalDest, cand, options.CodePage, outerProg, ct);
-                    if (retry.Success) { outerRes = retry; usedPassword = cand; TroubleshootLogEngine.Info("Archive", $"常用密码本自动匹配成功：{Path.GetFileName(archivePath)}"); break; }
-                    if (!retry.IsPasswordError) { outerRes = retry; break; }
-                }
-            }
-            if (!outerRes.Success) { TroubleshootLogEngine.Error("Archive", $"解压失败 ({Path.GetFileName(archivePath)}): {outerRes.Message}"); return outerRes; }
+            bool destHasExisting = Directory.Exists(finalDest) && Directory.EnumerateFileSystemEntries(finalDest).Any();
+            bool useStaging = options.ConflictStrategy != Tools.ConflictStrategy.Overwrite && destHasExisting;
+            string workDest = useStaging
+                ? Path.Combine(Path.GetDirectoryName(finalDest) ?? destDir, $".angitq_stage_{Guid.NewGuid():N}")
+                : finalDest;
+            Directory.CreateDirectory(workDest);
 
             int nestedCount = 0;
-            if (options.NestedExtract && options.MaxNestedDepth > 0 && !ct.IsCancellationRequested)
-                nestedCount = ExtractNestedArchivesRecursive(finalDest, usedPassword, options.PasswordBook ?? AppSettingsStore.GetCommonPasswords(), options.CodePage, options.MaxNestedDepth, onProgress, ct);
-
             bool unwrapped = false;
-            if (options.ExtractToSubfolder && options.SmartUnwrapSingleFolder && !ct.IsCancellationRequested)
-                unwrapped = TryUnwrapSingleSubfolder(finalDest);
+            try
+            {
+                Action<float, string>? outerProg = options.NestedExtract ? (p, m) => onProgress?.Invoke(p * 0.85f, m) : onProgress;
+                string usedPassword = options.Password;
+                var outerRes = ExtractSingleArchiveInternal(group, smart.StorageMode, magic, workDest, usedPassword, options.CodePage, outerProg, ct);
+
+                if (!outerRes.Success && outerRes.IsPasswordError && options.AutoTryPasswordBook && !ct.IsCancellationRequested)
+                {
+                    var book = options.PasswordBook ?? AppSettingsStore.GetCommonPasswords();
+                    foreach (string cand in book)
+                    {
+                        if (ct.IsCancellationRequested) break;
+                        if (string.IsNullOrEmpty(cand) || string.Equals(cand, options.Password, StringComparison.Ordinal)) continue;
+                        onProgress?.Invoke(0.02f, "正在自动尝试常用密码本...");
+                        var retry = ExtractSingleArchiveInternal(group, smart.StorageMode, magic, workDest, cand, options.CodePage, outerProg, ct);
+                        if (retry.Success) { outerRes = retry; usedPassword = cand; TroubleshootLogEngine.Info("Archive", $"常用密码本自动匹配成功：{Path.GetFileName(archivePath)}"); break; }
+                        if (!retry.IsPasswordError) { outerRes = retry; break; }
+                    }
+                }
+                if (!outerRes.Success) { TroubleshootLogEngine.Error("Archive", $"解压失败 ({Path.GetFileName(archivePath)}): {outerRes.Message}"); return outerRes; }
+
+                if (options.NestedExtract && options.MaxNestedDepth > 0 && !ct.IsCancellationRequested)
+                    nestedCount = ExtractNestedArchivesRecursive(workDest, usedPassword, options.PasswordBook ?? AppSettingsStore.GetCommonPasswords(), options.CodePage, options.MaxNestedDepth, onProgress, ct);
+
+                if (options.ExtractToSubfolder && options.SmartUnwrapSingleFolder && !ct.IsCancellationRequested)
+                    unwrapped = TryUnwrapSingleSubfolder(workDest);
+
+                if (useStaging && !ct.IsCancellationRequested)
+                {
+                    onProgress?.Invoke(0.95f, options.ConflictStrategy == Tools.ConflictStrategy.Skip ? "正在智能跳过同名文件并合并..." : "正在自动重命名冲突副本并合并...");
+                    Tools.FileOperationsEngine.MergeDirectoryWithConflictStrategy(workDest, finalDest, options.ConflictStrategy);
+                }
+            }
+            finally
+            {
+                if (useStaging && Directory.Exists(workDest))
+                {
+                    try { Directory.Delete(workDest, recursive: true); } catch { }
+                }
+            }
 
             if (options.DeleteSourceAfterExtract && !ct.IsCancellationRequested)
                 foreach (string vol in group.OrderedVolumes) try { if (File.Exists(vol)) File.Delete(vol); } catch { }
@@ -304,9 +326,12 @@ public static partial class ArchiveEngine
 
     public static Task<OperationResult> ExtractSelectedEntriesAsync(
         string archivePath, string destDir, IReadOnlyList<string> selectedEntryNames,
-        string password = "", uint codePage = 0, Action<float, string>? onProgress = null, CancellationToken ct = default) => Task.Run(() =>
+        string password = "", uint codePage = 0, Action<float, string>? onProgress = null, CancellationToken ct = default,
+        Tools.ConflictStrategy conflictStrategy = Tools.ConflictStrategy.Overwrite,
+        bool autoTryPasswordBook = false) => Task.Run(() =>
     {
         if (selectedEntryNames.Count == 0) return new OperationResult(false, "请先勾选至少一个要提取的文件或目录");
+        string? stageDir = null;
         try
         {
             var smart = SplitArchiveAdvancedEngine.Reconstruct(archivePath);
@@ -315,7 +340,12 @@ public static partial class ArchiveEngine
             var group = new SplitVolumeGroup(smart.PrimaryFile, smart.OrderedVolumes, smart.DetectedFormat, smart.IsMultiVolume);
             var magic = FileDetector.InspectFile(group.PrimaryFile);
             string fmt = (magic.EmbeddedArchiveFormat ?? group.Format).ToLowerInvariant();
-            Directory.CreateDirectory(destDir);
+            bool useStaging = conflictStrategy != Tools.ConflictStrategy.Overwrite && Directory.Exists(destDir) && Directory.EnumerateFileSystemEntries(destDir).Any();
+            string workDest = useStaging
+                ? Path.Combine(Path.GetDirectoryName(destDir) ?? destDir, $".angitq_selstage_{Guid.NewGuid():N}")
+                : destDir;
+            stageDir = useStaging ? workDest : null;
+            Directory.CreateDirectory(workDest);
             TroubleshootLogEngine.Info("Archive", $"选择性提取 {selectedEntryNames.Count} 项：{Path.GetFileName(archivePath)} -> {destDir}");
 
             OperationResult RunOnce(string pwd)
@@ -323,7 +353,7 @@ public static partial class ArchiveEngine
                 if (fmt == "rar")
                 {
                     long offset = magic.EmbeddedArchiveFormat == "rar" ? magic.EmbeddedArchiveOffset : 0L;
-                    int rarCode = NativeCoreBridge.ExtractRarMultiVolume(group.OrderedVolumes, destDir, pwd, offset, selectedEntryNames, onProgress, ct);
+                    int rarCode = NativeCoreBridge.ExtractRarMultiVolume(group.OrderedVolumes, workDest, pwd, offset, selectedEntryNames, onProgress, ct);
                     if (rarCode == 0) return new OperationResult(true, $"已提取 {selectedEntryNames.Count} 项到：{destDir}", OutputPath: destDir);
                     if (rarCode == -999 || ct.IsCancellationRequested) return new OperationResult(false, "已取消提取", IsCancelled: true);
                     if (rarCode is 22 or 24) return new OperationResult(false, "RAR 密码错误或缺失密码", IsPasswordError: true);
@@ -333,7 +363,7 @@ public static partial class ArchiveEngine
                 {
                     return WithCanonicalPkwareStaging(group.OrderedVolumes, stagedMainZip =>
                     {
-                        var (rc, err) = NativeCoreBridge.ExtractSelected(stagedMainZip, destDir, "zip", pwd, codePage, selectedEntryNames, onProgress, ct);
+                        var (rc, err) = NativeCoreBridge.ExtractSelected(stagedMainZip, workDest, "zip", pwd, codePage, selectedEntryNames, onProgress, ct);
                         if (rc == 0) return new OperationResult(true, $"已提取 {selectedEntryNames.Count} 项到：{destDir}", OutputPath: destDir);
                         if (rc == 1 || ct.IsCancellationRequested) return new OperationResult(false, "已取消提取", IsCancelled: true);
                         return new OperationResult(false, string.IsNullOrWhiteSpace(err) ? "选择性提取失败" : err, IsPasswordError: IsPasswordErrorMessage(err));
@@ -341,14 +371,14 @@ public static partial class ArchiveEngine
                 }
                 if (group.IsMultiVolume && NativeCoreBridge.IsLoaded)
                 {
-                    var (rc, err) = NativeCoreBridge.ExtractSelectedMultiVolume(group.OrderedVolumes, destDir, fmt, pwd, codePage, selectedEntryNames, onProgress, ct);
+                    var (rc, err) = NativeCoreBridge.ExtractSelectedMultiVolume(group.OrderedVolumes, workDest, fmt, pwd, codePage, selectedEntryNames, onProgress, ct);
                     if (rc == 0) return new OperationResult(true, $"已提取 {selectedEntryNames.Count} 项到：{destDir}", OutputPath: destDir);
                     if (rc == 1 || ct.IsCancellationRequested) return new OperationResult(false, "已取消提取", IsCancelled: true);
                     return new OperationResult(false, string.IsNullOrWhiteSpace(err) ? "分卷选择性提取失败" : err, IsPasswordError: IsPasswordErrorMessage(err));
                 }
                 if (NativeCoreBridge.IsLoaded)
                 {
-                    var (rc, err) = NativeCoreBridge.ExtractSelected(group.PrimaryFile, destDir, fmt, pwd, codePage, selectedEntryNames, onProgress, ct);
+                    var (rc, err) = NativeCoreBridge.ExtractSelected(group.PrimaryFile, workDest, fmt, pwd, codePage, selectedEntryNames, onProgress, ct);
                     if (rc == 0) return new OperationResult(true, $"已提取 {selectedEntryNames.Count} 项到：{destDir}", OutputPath: destDir);
                     if (rc == 1 || ct.IsCancellationRequested) return new OperationResult(false, "已取消提取", IsCancelled: true);
                     return new OperationResult(false, string.IsNullOrWhiteSpace(err) ? "选择性提取失败" : err, IsPasswordError: IsPasswordErrorMessage(err));
@@ -363,8 +393,8 @@ public static partial class ArchiveEngine
                         string norm = entry.FullName.Replace('\\', '/').Trim('/');
                         bool match = normSel.Contains(norm) || normSel.Any(sel => norm.StartsWith(sel + "/", StringComparison.OrdinalIgnoreCase));
                         if (!match) continue;
-                        string fullOut = Path.GetFullPath(Path.Combine(destDir, norm.Replace('/', Path.DirectorySeparatorChar)));
-                        string rootFull = Path.GetFullPath(destDir);
+                        string fullOut = Path.GetFullPath(Path.Combine(workDest, norm.Replace('/', Path.DirectorySeparatorChar)));
+                        string rootFull = Path.GetFullPath(workDest);
                         if (!fullOut.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase)) continue;
                         if (entry.FullName.EndsWith('/') || string.IsNullOrEmpty(entry.Name)) Directory.CreateDirectory(fullOut);
                         else { Directory.CreateDirectory(Path.GetDirectoryName(fullOut)!); entry.ExtractToFile(fullOut, overwrite: true); extracted++; }
@@ -376,19 +406,28 @@ public static partial class ArchiveEngine
             }
 
             var res = RunOnce(password);
-            if (!res.Success && res.IsPasswordError && AppSettingsStore.Current.AutoTryPasswordBook)
+            if (!res.Success && res.IsPasswordError && autoTryPasswordBook)
             {
                 foreach (string cand in AppSettingsStore.GetCommonPasswords())
                 {
                     if (string.IsNullOrEmpty(cand) || string.Equals(cand, password, StringComparison.Ordinal)) continue;
                     var retry = RunOnce(cand);
-                    if (retry.Success) return retry;
+                    if (retry.Success) { res = retry; break; }
                 }
             }
+            if (res.Success && useStaging && !ct.IsCancellationRequested)
+                Tools.FileOperationsEngine.MergeDirectoryWithConflictStrategy(workDest, destDir, conflictStrategy);
             return res;
         }
         catch (OperationCanceledException) { return new OperationResult(false, "已取消提取", IsCancelled: true); }
         catch (Exception ex) { TroubleshootLogEngine.Error("Archive", $"选择性提取异常：{ex.Message}"); return new OperationResult(false, ex.Message, IsPasswordError: IsPasswordErrorMessage(ex.Message)); }
+        finally
+        {
+            if (stageDir is not null && Directory.Exists(stageDir))
+            {
+                try { Directory.Delete(stageDir, recursive: true); } catch { }
+            }
+        }
     }, ct);
 
     private static OperationResult ExtractSingleArchiveInternal(
@@ -1105,25 +1144,146 @@ public static partial class ArchiveEngine
     }
 
     public static async Task<Tools.ConflictCheckResult> DetectExtractConflictsAsync(
-        string archivePath, string destDir, string password = "", uint codePage = 0, bool extractToSubfolder = true)
+        string archivePath,
+        string destDir,
+        string password = "",
+        uint codePage = 0,
+        bool extractToSubfolder = true,
+        bool smartUnwrapSingleFolder = true,
+        IReadOnlyList<string>? selectedEntryNames = null)
     {
-        string finalDest = extractToSubfolder ? Path.Combine(destDir, SplitArchiveHelper.GetArchiveBaseName(archivePath)) : destDir;
+        var smart = SplitArchiveAdvancedEngine.Reconstruct(archivePath);
+        string finalDest = extractToSubfolder
+            ? Path.Combine(destDir, SplitArchiveHelper.GetArchiveBaseName(smart.PrimaryFile))
+            : destDir;
         if (!Directory.Exists(finalDest)) return new Tools.ConflictCheckResult(0, [], false);
 
         var (entries, _) = await ListEntriesAsync(archivePath, password, codePage);
-        var samples = new List<string>();
-        int count = 0;
-        foreach (var e in entries)
+        var filtered = entries.Where(e => !e.IsDirectory).ToList();
+        if (selectedEntryNames is { Count: > 0 })
         {
-            if (e.IsDirectory) continue;
-            string rel = e.Name.Replace('/', Path.DirectorySeparatorChar).TrimStart(Path.DirectorySeparatorChar);
-            if (File.Exists(Path.Combine(finalDest, rel)))
+            var normSel = new HashSet<string>(selectedEntryNames.Select(n => n.Replace('\\', '/').Trim('/')), StringComparer.OrdinalIgnoreCase);
+            filtered = filtered.Where(e =>
             {
-                count++;
-                if (samples.Count < 6) samples.Add(e.Name);
+                string norm = e.Name.Replace('\\', '/').Trim('/');
+                return normSel.Contains(norm) || normSel.Any(sel => norm.StartsWith(sel + "/", StringComparison.OrdinalIgnoreCase));
+            }).ToList();
+        }
+
+        string? unwrapPrefix = null;
+        if (extractToSubfolder && smartUnwrapSingleFolder && selectedEntryNames is null && filtered.Count > 0)
+        {
+            var topSegments = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool hasRootFile = false;
+            foreach (var e in filtered)
+            {
+                string norm = e.Name.Replace('\\', '/').Trim('/');
+                int slash = norm.IndexOf('/');
+                if (slash <= 0) { hasRootFile = true; break; }
+                topSegments.Add(norm[..slash]);
+                if (topSegments.Count > 1) break;
+            }
+            if (!hasRootFile && topSegments.Count == 1)
+                unwrapPrefix = topSegments.First() + "/";
+        }
+
+        var samples = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int count = 0;
+        foreach (var e in filtered)
+        {
+            string norm = e.Name.Replace('\\', '/').Trim('/');
+            if (string.IsNullOrEmpty(norm)) continue;
+            string effectiveRel = (unwrapPrefix is not null && norm.StartsWith(unwrapPrefix, StringComparison.OrdinalIgnoreCase))
+                ? norm[unwrapPrefix.Length..]
+                : norm;
+            if (string.IsNullOrEmpty(effectiveRel)) continue;
+
+            string directPath = Path.Combine(finalDest, norm.Replace('/', Path.DirectorySeparatorChar));
+            string unwrappedPath = Path.Combine(finalDest, effectiveRel.Replace('/', Path.DirectorySeparatorChar));
+            if (File.Exists(unwrappedPath) || File.Exists(directPath))
+            {
+                if (seen.Add(effectiveRel))
+                {
+                    count++;
+                    if (samples.Count < 8) samples.Add(effectiveRel);
+                }
             }
         }
+
+        // Fallback for encrypted/compound/stream archives (.tar.gz/.gz/encrypted header) where ListEntriesAsync returns empty,
+        // or when re-extracting into an already non-empty target subfolder.
+        if (count == 0 && extractToSubfolder && filtered.Count == 0)
+        {
+            try
+            {
+                foreach (string existing in Directory.EnumerateFileSystemEntries(finalDest, "*", SearchOption.TopDirectoryOnly))
+                {
+                    string name = Path.GetFileName(existing);
+                    if (name.StartsWith(".angitq_", StringComparison.OrdinalIgnoreCase)) continue;
+                    count++;
+                    if (samples.Count < 8) samples.Add(name);
+                }
+            }
+            catch { }
+        }
+
         return new Tools.ConflictCheckResult(count, samples, false);
+    }
+
+    public static async Task<Tools.ConflictCheckResult> DetectBatchExtractConflictsAsync(
+        IReadOnlyList<string> archivePaths,
+        string destDir,
+        bool extractToSameFolder,
+        string password = "",
+        uint codePage = 0)
+    {
+        var samples = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int totalCount = 0;
+        string actualBaseDest = extractToSameFolder
+            ? Path.Combine(destDir, DateTime.Now.ToString("yyyy-MM-dd"))
+            : destDir;
+
+        var plannedEntriesInSameFolder = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string arch in archivePaths)
+        {
+            var res = await DetectExtractConflictsAsync(
+                arch,
+                actualBaseDest,
+                password: password,
+                codePage: codePage,
+                extractToSubfolder: !extractToSameFolder,
+                smartUnwrapSingleFolder: !extractToSameFolder);
+            if (res.HasConflicts)
+            {
+                string folderPrefix = extractToSameFolder ? "" : SplitArchiveHelper.GetArchiveBaseName(arch) + "/";
+                totalCount += res.TotalConflicts;
+                foreach (string s in res.SampleNames)
+                {
+                    string display = folderPrefix + s;
+                    if (samples.Count < 8 && seen.Add(display)) samples.Add(display);
+                }
+            }
+
+            // When extracting multiple archives into the SAME folder, also detect inter-archive duplicate file names
+            if (extractToSameFolder)
+            {
+                var (entries, _) = await ListEntriesAsync(arch, password, codePage);
+                foreach (var e in entries)
+                {
+                    if (e.IsDirectory) continue;
+                    string norm = e.Name.Replace('\\', '/').Trim('/');
+                    if (string.IsNullOrEmpty(norm)) continue;
+                    if (!plannedEntriesInSameFolder.Add(norm))
+                    {
+                        totalCount++;
+                        if (samples.Count < 8 && seen.Add(norm)) samples.Add(norm);
+                    }
+                }
+            }
+        }
+        return new Tools.ConflictCheckResult(totalCount, samples, false);
     }
 
     public static void MoveArchiveAndVolumesToFailedDir(string archivePath, string failedDir)

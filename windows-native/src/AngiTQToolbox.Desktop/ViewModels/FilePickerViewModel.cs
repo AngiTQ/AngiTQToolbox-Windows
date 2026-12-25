@@ -43,6 +43,9 @@ public sealed class FilePickerViewModel : ViewModelBase
     private bool _isEditingPath;
     private string _searchQuery = string.Empty;
     private string _saveFileName = string.Empty;
+    private bool _isCreatingNewFolder;
+    private string _newFolderName = string.Empty;
+    private string _newFolderError = string.Empty;
     private string _filterSummary = "全部文件 (*.*)";
     private HashSet<string> _allowedExts = new(StringComparer.OrdinalIgnoreCase);
     private bool _allowDirectoriesInMulti;
@@ -68,6 +71,9 @@ public sealed class FilePickerViewModel : ViewModelBase
         ToggleEditPathCommand = new RelayCommand(() => { IsEditingPath = !IsEditingPath; PathInput = _currentDir; });
         GoToPathInputCommand = new RelayCommand(() => { IsEditingPath = false; if (Directory.Exists(PathInput)) NavigateTo(PathInput, recordBack: true); });
         ToggleSelectAllCommand = new RelayCommand(ToggleSelectAll);
+        ToggleNewFolderCommand = new RelayCommand(ToggleNewFolder);
+        ConfirmNewFolderCommand = new RelayCommand(ConfirmCreateNewFolder);
+        CancelNewFolderCommand = new RelayCommand(() => { IsCreatingNewFolder = false; NewFolderError = string.Empty; });
         ConfirmCommand = new RelayCommand(Confirm);
         CancelCommand = new RelayCommand(Cancel);
 
@@ -86,6 +92,9 @@ public sealed class FilePickerViewModel : ViewModelBase
     public ICommand ToggleEditPathCommand { get; }
     public ICommand GoToPathInputCommand { get; }
     public ICommand ToggleSelectAllCommand { get; }
+    public ICommand ToggleNewFolderCommand { get; }
+    public ICommand ConfirmNewFolderCommand { get; }
+    public ICommand CancelNewFolderCommand { get; }
     public ICommand ConfirmCommand { get; }
     public ICommand CancelCommand { get; }
 
@@ -100,6 +109,27 @@ public sealed class FilePickerViewModel : ViewModelBase
     public bool IsSaveMode => _mode == LiquidPickerMode.SaveFile;
     public bool IsMultiMode => _mode is LiquidPickerMode.MultipleFiles or LiquidPickerMode.MultipleDirectories;
     public bool IsDirectoryMode => _mode is LiquidPickerMode.Directory or LiquidPickerMode.MultipleDirectories;
+    public bool CanCreateNewFolder => IsDirectoryMode || IsSaveMode;
+    public bool IsCreatingNewFolder { get => _isCreatingNewFolder; set => SetProperty(ref _isCreatingNewFolder, value); }
+    public string NewFolderName
+    {
+        get => _newFolderName;
+        set
+        {
+            if (SetProperty(ref _newFolderName, value) && !string.IsNullOrEmpty(_newFolderError))
+                NewFolderError = string.Empty;
+        }
+    }
+    public string NewFolderError
+    {
+        get => _newFolderError;
+        set
+        {
+            if (SetProperty(ref _newFolderError, value))
+                RaisePropertyChanged(nameof(HasNewFolderError));
+        }
+    }
+    public bool HasNewFolderError => !string.IsNullOrEmpty(_newFolderError);
     public string ConfirmButtonText => _mode switch
     {
         LiquidPickerMode.Directory => "选择当前文件夹",
@@ -213,6 +243,9 @@ public sealed class FilePickerViewModel : ViewModelBase
             SaveFileName = defaultFileName;
             SearchQuery = string.Empty;
             IsEditingPath = false;
+            IsCreatingNewFolder = false;
+            NewFolderName = string.Empty;
+            NewFolderError = string.Empty;
             _backStack.Clear();
 
             string start = !string.IsNullOrWhiteSpace(initialDir) && Directory.Exists(initialDir)
@@ -224,6 +257,7 @@ public sealed class FilePickerViewModel : ViewModelBase
             RaisePropertyChanged(nameof(IsSaveMode));
             RaisePropertyChanged(nameof(IsMultiMode));
             RaisePropertyChanged(nameof(IsDirectoryMode));
+            RaisePropertyChanged(nameof(CanCreateNewFolder));
             RaisePropertyChanged(nameof(ConfirmButtonText));
 
             RefreshDrives(checkCurrentDir: false);
@@ -275,9 +309,58 @@ public sealed class FilePickerViewModel : ViewModelBase
         if (parent != null) NavigateTo(parent.FullName, recordBack: true);
     }
 
+    private void ToggleNewFolder()
+    {
+        if (IsCreatingNewFolder)
+        {
+            IsCreatingNewFolder = false;
+            NewFolderError = string.Empty;
+            return;
+        }
+        NewFolderName = string.Empty;
+        NewFolderError = string.Empty;
+        IsCreatingNewFolder = true;
+    }
+
+    private void ConfirmCreateNewFolder()
+    {
+        if (string.IsNullOrWhiteSpace(_currentDir) || !Directory.Exists(_currentDir))
+        {
+            NewFolderError = "当前目录无效，无法创建文件夹";
+            return;
+        }
+        string trimmed = NewFolderName.Trim();
+        string? err = FileOperationsEngine.ValidateFileName(trimmed);
+        if (err is not null)
+        {
+            NewFolderError = err;
+            return;
+        }
+        string targetPath = Path.Combine(_currentDir, trimmed);
+        if (Directory.Exists(targetPath) || File.Exists(targetPath))
+        {
+            NewFolderError = "该名称已存在，请更换文件夹名称";
+            return;
+        }
+        try
+        {
+            Directory.CreateDirectory(targetPath);
+            IsCreatingNewFolder = false;
+            NewFolderName = string.Empty;
+            NewFolderError = string.Empty;
+            NavigateTo(targetPath, recordBack: true);
+        }
+        catch (Exception ex)
+        {
+            NewFolderError = $"创建失败：{ex.Message}";
+        }
+    }
+
     private void LoadDir(string dir)
     {
         if (!Directory.Exists(dir)) return;
+        IsCreatingNewFolder = false;
+        NewFolderError = string.Empty;
         CurrentDir = dir;
         PathInput = dir;
         _lastVisitedDir = dir;

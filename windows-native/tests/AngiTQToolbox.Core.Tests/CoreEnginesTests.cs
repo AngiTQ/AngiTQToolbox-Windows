@@ -233,7 +233,7 @@ public class CoreEnginesTests
             Assert.Equal(1, check.TotalConflicts);
 
             FileOperationsEngine.ExecuteTransfer(s1, dstDir, isMove: false, ConflictStrategy.Rename);
-            Assert.True(File.Exists(Path.Combine(dstDir, "hello (1).txt")));
+            Assert.True(File.Exists(Path.Combine(dstDir, "hello - 副本.txt")));
 
             string sha = await FileOperationsEngine.ComputeSha256Async(s1);
             Assert.Equal(64, sha.Length);
@@ -677,6 +677,103 @@ public class CoreEnginesTests
             string logExport = Path.Combine(tmp, "diag.txt");
             TroubleshootLogEngine.ExportToFile(logExport);
             Assert.Contains("v3.0.2 diagnostics ok", File.ReadAllText(logExport));
+        }
+        finally
+        {
+            Directory.Delete(tmp, true);
+        }
+    }
+
+    [Fact]
+    public async Task ConflictDialogEngines_AutoRename_StagingMerge_And_RepeatedExtractDetection_WorkEndToEnd()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), "AngiTQ_ConflictTest_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            // 1. Android-parity GenerateAutoRenameName ("name - 副本.ext", "name - 副本 (2).ext")
+            string existingFile = Path.Combine(tmp, "report.txt");
+            File.WriteAllText(existingFile, "v1");
+            string firstCopy = FileOperationsEngine.GenerateAutoRenameName(tmp, "report.txt");
+            Assert.Equal("report - 副本.txt", firstCopy);
+            File.WriteAllText(Path.Combine(tmp, firstCopy), "v2");
+            string secondCopy = FileOperationsEngine.GenerateAutoRenameName(tmp, "report.txt");
+            Assert.Equal("report - 副本 (2).txt", secondCopy);
+
+            // ValidateFileName rejects illegal characters
+            Assert.NotNull(FileOperationsEngine.ValidateFileName(""));
+            Assert.NotNull(FileOperationsEngine.ValidateFileName("a/b"));
+            Assert.Null(FileOperationsEngine.ValidateFileName("新建文件夹"));
+
+            // 2. MergeDirectoryWithConflictStrategy (Skip & Rename)
+            string targetDir = Path.Combine(tmp, "merge_target");
+            Directory.CreateDirectory(targetDir);
+            File.WriteAllText(Path.Combine(targetDir, "keep.txt"), "OLD_CONTENT");
+
+            string stageSkip = Path.Combine(tmp, "stage_skip");
+            Directory.CreateDirectory(stageSkip);
+            File.WriteAllText(Path.Combine(stageSkip, "keep.txt"), "NEW_SHOULD_SKIP");
+            File.WriteAllText(Path.Combine(stageSkip, "added.txt"), "NEW_ADDED");
+            FileOperationsEngine.MergeDirectoryWithConflictStrategy(stageSkip, targetDir, ConflictStrategy.Skip);
+            Assert.Equal("OLD_CONTENT", File.ReadAllText(Path.Combine(targetDir, "keep.txt")));
+            Assert.Equal("NEW_ADDED", File.ReadAllText(Path.Combine(targetDir, "added.txt")));
+
+            string stageRename = Path.Combine(tmp, "stage_rename");
+            Directory.CreateDirectory(stageRename);
+            File.WriteAllText(Path.Combine(stageRename, "keep.txt"), "NEW_RENAMED");
+            FileOperationsEngine.MergeDirectoryWithConflictStrategy(stageRename, targetDir, ConflictStrategy.Rename);
+            Assert.Equal("OLD_CONTENT", File.ReadAllText(Path.Combine(targetDir, "keep.txt")));
+            Assert.Equal("NEW_RENAMED", File.ReadAllText(Path.Combine(targetDir, "keep - 副本.txt")));
+
+            // 3. Repeated extraction of wrapped ZIP triggers DetectExtractConflictsAsync & honors Skip / Rename!
+            string zipPath = Path.Combine(tmp, "sample_wrapped.zip");
+            using (var zip = System.IO.Compression.ZipFile.Open(zipPath, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                var entry = zip.CreateEntry("sample_wrapped/hello.txt");
+                using var sw = new StreamWriter(entry.Open());
+                sw.Write("ORIGINAL_ARCHIVE_DATA");
+            }
+
+            string outRoot = Path.Combine(tmp, "extract_out");
+            Directory.CreateDirectory(outRoot);
+            var firstExtract = await ArchiveEngine.ExtractAsync(zipPath, outRoot, new ExtractOptions(
+                ExtractToSubfolder: true, NestedExtract: true, SmartUnwrapSingleFolder: true, AutoTryPasswordBook: false));
+            Assert.True(firstExtract.Success, firstExtract.Message);
+            string extractedFile = Path.Combine(outRoot, "sample_wrapped", "hello.txt");
+            Assert.True(File.Exists(extractedFile));
+            File.WriteAllText(extractedFile, "USER_EDITED");
+
+            // Re-detect conflicts with smart-unwrap enabled -> MUST detect hello.txt!
+            var detected = await ArchiveEngine.DetectExtractConflictsAsync(zipPath, outRoot, extractToSubfolder: true, smartUnwrapSingleFolder: true);
+            Assert.True(detected.HasConflicts);
+            Assert.Contains("hello.txt", detected.SampleNames);
+
+            // Re-extract with Skip -> MUST preserve USER_EDITED
+            var skipRes = await ArchiveEngine.ExtractAsync(zipPath, outRoot, new ExtractOptions(
+                ExtractToSubfolder: true, NestedExtract: true, SmartUnwrapSingleFolder: true, AutoTryPasswordBook: false,
+                ConflictStrategy: ConflictStrategy.Skip));
+            Assert.True(skipRes.Success, skipRes.Message);
+            Assert.Equal("USER_EDITED", File.ReadAllText(extractedFile));
+
+            // Re-extract with Rename -> MUST keep USER_EDITED and create "hello - 副本.txt"
+            var renameRes = await ArchiveEngine.ExtractAsync(zipPath, outRoot, new ExtractOptions(
+                ExtractToSubfolder: true, NestedExtract: true, SmartUnwrapSingleFolder: true, AutoTryPasswordBook: false,
+                ConflictStrategy: ConflictStrategy.Rename));
+            Assert.True(renameRes.Success, renameRes.Message);
+            Assert.Equal("USER_EDITED", File.ReadAllText(extractedFile));
+            string copyFile = Path.Combine(outRoot, "sample_wrapped", "hello - 副本.txt");
+            Assert.True(File.Exists(copyFile));
+            Assert.Equal("ORIGINAL_ARCHIVE_DATA", File.ReadAllText(copyFile));
+
+            // 4. Batch extract to SAME folder does NOT create extra per-archive subfolders
+            string sameRoot = Path.Combine(tmp, "batch_same_root");
+            string sameDateDir = Path.Combine(sameRoot, DateTime.Now.ToString("yyyy-MM-dd"));
+            Directory.CreateDirectory(sameDateDir);
+            var sameRes = await ArchiveEngine.ExtractAsync(zipPath, sameDateDir, new ExtractOptions(
+                ExtractToSubfolder: false, NestedExtract: true, SmartUnwrapSingleFolder: false, AutoTryPasswordBook: false));
+            Assert.True(sameRes.Success, sameRes.Message);
+            Assert.True(File.Exists(Path.Combine(sameDateDir, "sample_wrapped", "hello.txt")));
+            Assert.False(Directory.Exists(Path.Combine(sameDateDir, "sample_wrapped", "sample_wrapped")));
         }
         finally
         {

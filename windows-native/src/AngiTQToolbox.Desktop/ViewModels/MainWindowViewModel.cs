@@ -67,9 +67,6 @@ public sealed class MainWindowViewModel : ViewModelBase
     private bool _toastIsError;
     private bool _toastIsSuccess;
     private string? _toastActionPath;
-    private bool _autoNestedExtract;
-    private bool _smartUnwrapSingleFolder;
-    private bool _autoTryPasswordBook;
     private bool _isLogDialogOpen;
     private string _troubleshootLogText = string.Empty;
     private string _engineSummary = "正在加载原生引擎...";
@@ -85,9 +82,6 @@ public sealed class MainWindowViewModel : ViewModelBase
         _themeModeIndex = s.ThemeMode;
         _customFfmpegPath = s.CustomFfmpegPath;
         _selectedTabIndex = Math.Clamp(s.LastActiveTab, 0, 2);
-        _autoNestedExtract = s.AutoNestedExtract;
-        _smartUnwrapSingleFolder = s.SmartUnwrapSingleFolder;
-        _autoTryPasswordBook = s.AutoTryPasswordBook;
 
         CommonPasswords = new ObservableCollection<string>(AppSettingsStore.GetCommonPasswords());
 
@@ -277,45 +271,6 @@ public sealed class MainWindowViewModel : ViewModelBase
         }
     }
     public bool HasToastAction => !string.IsNullOrWhiteSpace(_toastActionPath);
-
-    public bool AutoNestedExtract
-    {
-        get => _autoNestedExtract;
-        set
-        {
-            if (SetProperty(ref _autoNestedExtract, value))
-            {
-                AppSettingsStore.Update(st => st.AutoNestedExtract = value);
-                FileManager.SyncAutoNestedExtractSetting(value);
-            }
-        }
-    }
-
-    public bool SmartUnwrapSingleFolder
-    {
-        get => _smartUnwrapSingleFolder;
-        set
-        {
-            if (SetProperty(ref _smartUnwrapSingleFolder, value))
-            {
-                AppSettingsStore.Update(st => st.SmartUnwrapSingleFolder = value);
-                FileManager.SyncSmartUnwrapSetting(value);
-            }
-        }
-    }
-
-    public bool AutoTryPasswordBook
-    {
-        get => _autoTryPasswordBook;
-        set
-        {
-            if (SetProperty(ref _autoTryPasswordBook, value))
-            {
-                AppSettingsStore.Update(st => st.AutoTryPasswordBook = value);
-                FileManager.SyncAutoPasswordBookSetting(value);
-            }
-        }
-    }
 
     public bool IsLogDialogOpen { get => _isLogDialogOpen; set => SetProperty(ref _isLogDialogOpen, value); }
     public string TroubleshootLogText { get => _troubleshootLogText; private set => SetProperty(ref _troubleshootLogText, value); }

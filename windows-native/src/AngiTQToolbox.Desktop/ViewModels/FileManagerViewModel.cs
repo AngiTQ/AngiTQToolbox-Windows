@@ -234,25 +234,22 @@ public sealed class FileManagerViewModel : ViewModelBase
     private string _batchCompressPassword = string.Empty;
     private bool _batchCompressRememberPassword = true;
 
-    // 3. Single Extract modal
+    // 3. Single Extract modal (Subfolder + Nested + SmartUnwrap ALWAYS ON; AutoPasswordBook defaults OFF per user choice)
     private bool _isExtractModalOpen;
     private string _extractTargetArchive = string.Empty;
     private string _extractDestDir = string.Empty;
     private string _extractPassword = string.Empty;
-    private bool _extractToSubfolder = true;
-    private bool _extractNestedArchives = AppSettingsStore.Current.AutoNestedExtract;
-    private bool _extractSmartUnwrap = AppSettingsStore.Current.SmartUnwrapSingleFolder;
-    private bool _extractAutoPasswordBook = AppSettingsStore.Current.AutoTryPasswordBook;
+    private bool _extractAutoPasswordBook;
     private bool _extractDeleteSource = AppSettingsStore.Current.DeleteSourceAfterExtract;
     private int _extractCodePageIndex;
-    private bool _batchExtractNestedArchives = AppSettingsStore.Current.AutoNestedExtract;
+    private bool _batchExtractAutoPasswordBook;
     private bool _batchExtractDeleteSource;
     private string _pendingHighlightBadge = string.Empty;
 
     // 4. Smart Batch Extract modal + live CircularProgress + Interactive Recovery
     private bool _isBatchExtractConfigOpen;
     private int _batchExtractTargetCount;
-    private bool _batchExtractToTodayFolder = true;
+    private bool _batchExtractToSameFolder; // false = separate folders (default), true = same folder (yyyy-MM-dd)
     private string _batchExtractPassword = string.Empty;
     private bool _isBatchExtractRunning;
     private double _batchExtractProgress;
@@ -269,12 +266,45 @@ public sealed class FileManagerViewModel : ViewModelBase
     private bool _batchRecoveryApplyToAll = true;
     private TaskCompletionSource<(string Action, string Password, bool ApplyAll)>? _batchRecoveryTcs;
 
-    // 5. Conflict modal
+    // 5A. Decompress Target Conflict modal (100% Android FileManager.kt parity)
     private bool _isConflictModalOpen;
-    private string _conflictTitle = string.Empty;
-    private string _conflictSummary = string.Empty;
-    private bool _conflictHasSamePath;
+    private string _conflictTitle = "解压目标同名冲突";
+    private string _conflictTargetDirName = string.Empty;
+    private string _conflictTargetDirPath = string.Empty;
+    private string _conflictTotalCountText = string.Empty;
+    private string _conflictMoreCountText = string.Empty;
+    private bool _conflictHasMoreItems;
+    private string _conflictExampleCopyName = "文件 - 副本.txt";
     private TaskCompletionSource<ConflictStrategy?>? _conflictTcs;
+
+    // 5B. Paste / Cut / Drag-Drop Conflict modal (100% Android FileManagerConflictDialog.kt parity)
+    private sealed record PasteConflictResolution(string Action, string? CustomName, bool ApplyAll);
+    private bool _isPasteConflictOpen;
+    private string _pasteConflictHeader = "同名文件冲突";
+    private string _pasteConflictSrcBadge = "源文件（复制）";
+    private string _pasteConflictSrcPath = string.Empty;
+    private string _pasteConflictSrcName = string.Empty;
+    private string _pasteConflictSrcSize = string.Empty;
+    private string _pasteConflictSrcTime = string.Empty;
+    private string _pasteConflictSrcIcon = "📄";
+    private Bitmap? _pasteConflictSrcThumb;
+    private string _pasteConflictDestPath = string.Empty;
+    private string _pasteConflictDestName = string.Empty;
+    private string _pasteConflictDestSize = string.Empty;
+    private string _pasteConflictDestTime = string.Empty;
+    private string _pasteConflictDestIcon = "📄";
+    private Bitmap? _pasteConflictDestThumb;
+    private string _pasteConflictCompareSummary = string.Empty;
+    private bool _pasteConflictHasCompareSummary;
+    private bool _pasteConflictTypeMismatch;
+    private bool _pasteConflictIsSamePath;
+    private string _pasteConflictCustomName = string.Empty;
+    private string _pasteConflictAutoName = string.Empty;
+    private string _pasteConflictErrorText = string.Empty;
+    private bool _pasteConflictApplyAll;
+    private int _pasteConflictRemainingCount;
+    private string _pasteConflictDestDir = string.Empty;
+    private TaskCompletionSource<PasteConflictResolution?>? _pasteConflictTcs;
 
     // 6. Searchable Archive Preview modal
     private bool _isPreviewModalOpen;
@@ -356,6 +386,7 @@ public sealed class FileManagerViewModel : ViewModelBase
         VisibleEntries = new ObservableCollection<FileEntryItem>();
         PreviewEntries = new ObservableCollection<ArchivePreviewRow>();
         CorrectionItems = new ObservableCollection<BinaryCorrectionPlanItem>();
+        ConflictSampleItems = new ObservableCollection<string>();
         RecentFiles = new ObservableCollection<RecentFileRecord>();
 
         NavigateToCommand = new RelayCommand(p => { if (p is string path) NavigateTo(path, pushHistory: true); });
@@ -447,6 +478,14 @@ public sealed class FileManagerViewModel : ViewModelBase
         ResolveConflictRenameCommand = new RelayCommand(() => ResolveConflict(ConflictStrategy.Rename));
         ResolveConflictSkipCommand = new RelayCommand(() => ResolveConflict(ConflictStrategy.Skip));
         CancelConflictCommand = new RelayCommand(() => ResolveConflict(null));
+
+        PasteConflictPreviewSrcCommand = new RelayCommand(() => PreviewConflictFile(_pasteConflictSrcPath));
+        PasteConflictPreviewDestCommand = new RelayCommand(() => PreviewConflictFile(_pasteConflictDestPath));
+        PasteConflictResetCopyNameCommand = new RelayCommand(() => { PasteConflictCustomName = _pasteConflictAutoName; PasteConflictErrorText = string.Empty; });
+        PasteConflictRenameSaveCommand = new RelayCommand(ExecutePasteConflictRenameSave);
+        PasteConflictReplaceCommand = new RelayCommand(ExecutePasteConflictReplace);
+        PasteConflictSkipCommand = new RelayCommand(() => ResolvePasteConflict(new PasteConflictResolution("skip", null, PasteConflictApplyAll)));
+        PasteConflictCancelCommand = new RelayCommand(() => ResolvePasteConflict(null));
 
         PreviewSelectedArchiveCommand = new AsyncRelayCommand(PreviewSelectedArchiveAsync);
         ClosePreviewModalCommand = new RelayCommand(() =>
@@ -553,6 +592,7 @@ public sealed class FileManagerViewModel : ViewModelBase
     public ObservableCollection<FileEntryItem> VisibleEntries { get; }
     public ObservableCollection<ArchivePreviewRow> PreviewEntries { get; }
     public ObservableCollection<BinaryCorrectionPlanItem> CorrectionItems { get; }
+    public ObservableCollection<string> ConflictSampleItems { get; }
     public ObservableCollection<RecentFileRecord> RecentFiles { get; }
     public ObservableCollection<string> CommonPasswords => _host.CommonPasswords;
 
@@ -631,6 +671,13 @@ public sealed class FileManagerViewModel : ViewModelBase
     public ICommand ResolveConflictRenameCommand { get; }
     public ICommand ResolveConflictSkipCommand { get; }
     public ICommand CancelConflictCommand { get; }
+    public ICommand PasteConflictPreviewSrcCommand { get; }
+    public ICommand PasteConflictPreviewDestCommand { get; }
+    public ICommand PasteConflictResetCopyNameCommand { get; }
+    public ICommand PasteConflictRenameSaveCommand { get; }
+    public ICommand PasteConflictReplaceCommand { get; }
+    public ICommand PasteConflictSkipCommand { get; }
+    public ICommand PasteConflictCancelCommand { get; }
     public ICommand PreviewSelectedArchiveCommand { get; }
     public ICommand ClosePreviewModalCommand { get; }
     public ICommand ScanBinaryCorrectionsCommand { get; }
@@ -950,34 +997,7 @@ public sealed class FileManagerViewModel : ViewModelBase
     public string ExtractTargetArchive { get => _extractTargetArchive; set => SetProperty(ref _extractTargetArchive, value); }
     public string ExtractDestDir { get => _extractDestDir; set => SetProperty(ref _extractDestDir, value); }
     public string ExtractPassword { get => _extractPassword; set => SetProperty(ref _extractPassword, value); }
-    public bool ExtractToSubfolder { get => _extractToSubfolder; set => SetProperty(ref _extractToSubfolder, value); }
-    public bool ExtractNestedArchives
-    {
-        get => _extractNestedArchives;
-        set
-        {
-            if (SetProperty(ref _extractNestedArchives, value))
-                AppSettingsStore.Update(s => s.AutoNestedExtract = value);
-        }
-    }
-    public bool ExtractSmartUnwrap
-    {
-        get => _extractSmartUnwrap;
-        set
-        {
-            if (SetProperty(ref _extractSmartUnwrap, value))
-                AppSettingsStore.Update(s => s.SmartUnwrapSingleFolder = value);
-        }
-    }
-    public bool ExtractAutoPasswordBook
-    {
-        get => _extractAutoPasswordBook;
-        set
-        {
-            if (SetProperty(ref _extractAutoPasswordBook, value))
-                AppSettingsStore.Update(s => s.AutoTryPasswordBook = value);
-        }
-    }
+    public bool ExtractAutoPasswordBook { get => _extractAutoPasswordBook; set => SetProperty(ref _extractAutoPasswordBook, value); }
     public bool ExtractDeleteSource
     {
         get => _extractDeleteSource;
@@ -987,34 +1007,36 @@ public sealed class FileManagerViewModel : ViewModelBase
                 AppSettingsStore.Update(s => s.DeleteSourceAfterExtract = value);
         }
     }
-    public bool BatchExtractNestedArchives { get => _batchExtractNestedArchives; set => SetProperty(ref _batchExtractNestedArchives, value); }
+    public bool BatchExtractAutoPasswordBook { get => _batchExtractAutoPasswordBook; set => SetProperty(ref _batchExtractAutoPasswordBook, value); }
     public bool BatchExtractDeleteSource { get => _batchExtractDeleteSource; set => SetProperty(ref _batchExtractDeleteSource, value); }
-
-    public void SyncAutoNestedExtractSetting(bool enabled)
-    {
-        _extractNestedArchives = enabled;
-        _batchExtractNestedArchives = enabled;
-        RaisePropertyChanged(nameof(ExtractNestedArchives));
-        RaisePropertyChanged(nameof(BatchExtractNestedArchives));
-    }
-
-    public void SyncSmartUnwrapSetting(bool enabled)
-    {
-        _extractSmartUnwrap = enabled;
-        RaisePropertyChanged(nameof(ExtractSmartUnwrap));
-    }
-
-    public void SyncAutoPasswordBookSetting(bool enabled)
-    {
-        _extractAutoPasswordBook = enabled;
-        RaisePropertyChanged(nameof(ExtractAutoPasswordBook));
-    }
     public int ExtractCodePageIndex { get => _extractCodePageIndex; set => SetProperty(ref _extractCodePageIndex, value); }
 
-    // Smart Batch Extract bindings
+    // Smart Batch Extract bindings (100% Android radio mode parity)
     public bool IsBatchExtractConfigOpen { get => _isBatchExtractConfigOpen; set => SetProperty(ref _isBatchExtractConfigOpen, value); }
     public int BatchExtractTargetCount { get => _batchExtractTargetCount; set => SetProperty(ref _batchExtractTargetCount, value); }
-    public bool BatchExtractToTodayFolder { get => _batchExtractToTodayFolder; set => SetProperty(ref _batchExtractToTodayFolder, value); }
+    public bool BatchExtractToSameFolder
+    {
+        get => _batchExtractToSameFolder;
+        set
+        {
+            if (SetProperty(ref _batchExtractToSameFolder, value))
+                RaisePropertyChanged(nameof(BatchExtractToSeparateFolders));
+        }
+    }
+    public bool BatchExtractToSeparateFolders
+    {
+        get => !_batchExtractToSameFolder;
+        set
+        {
+            if (value == _batchExtractToSameFolder)
+            {
+                _batchExtractToSameFolder = !value;
+                RaisePropertyChanged();
+                RaisePropertyChanged(nameof(BatchExtractToSameFolder));
+            }
+        }
+    }
+    public string BatchExtractTodayFolderHint => $"提取到当前文件夹下新建文件夹（以年-月-日命名：{DateTime.Now:yyyy-MM-dd}），直接解压到该目录不额外建子文件夹";
     public string BatchExtractPassword { get => _batchExtractPassword; set => SetProperty(ref _batchExtractPassword, value); }
     public bool IsBatchExtractRunning { get => _isBatchExtractRunning; set => SetProperty(ref _isBatchExtractRunning, value); }
     public double BatchExtractProgress { get => _batchExtractProgress; set => SetProperty(ref _batchExtractProgress, value); }
@@ -1027,11 +1049,81 @@ public sealed class FileManagerViewModel : ViewModelBase
     public string BatchRecoveryPassword { get => _batchRecoveryPassword; set => SetProperty(ref _batchRecoveryPassword, value); }
     public bool BatchRecoveryApplyToAll { get => _batchRecoveryApplyToAll; set => SetProperty(ref _batchRecoveryApplyToAll, value); }
 
-    // Conflict bindings
+    // Decompress Target Conflict bindings (Android FileManager.kt parity)
     public bool IsConflictModalOpen { get => _isConflictModalOpen; set => SetProperty(ref _isConflictModalOpen, value); }
     public string ConflictTitle { get => _conflictTitle; set => SetProperty(ref _conflictTitle, value); }
-    public string ConflictSummary { get => _conflictSummary; set => SetProperty(ref _conflictSummary, value); }
-    public bool ConflictHasSamePath { get => _conflictHasSamePath; set => SetProperty(ref _conflictHasSamePath, value); }
+    public string ConflictTargetDirName { get => _conflictTargetDirName; set => SetProperty(ref _conflictTargetDirName, value); }
+    public string ConflictTargetDirPath { get => _conflictTargetDirPath; set => SetProperty(ref _conflictTargetDirPath, value); }
+    public string ConflictTotalCountText { get => _conflictTotalCountText; set => SetProperty(ref _conflictTotalCountText, value); }
+    public string ConflictMoreCountText { get => _conflictMoreCountText; set => SetProperty(ref _conflictMoreCountText, value); }
+    public bool ConflictHasMoreItems { get => _conflictHasMoreItems; set => SetProperty(ref _conflictHasMoreItems, value); }
+    public string ConflictExampleCopyName { get => _conflictExampleCopyName; set => SetProperty(ref _conflictExampleCopyName, value); }
+
+    // Paste / Cut / Drag-Drop Conflict bindings (Android FileManagerConflictDialog.kt parity)
+    public bool IsPasteConflictOpen { get => _isPasteConflictOpen; set => SetProperty(ref _isPasteConflictOpen, value); }
+    public string PasteConflictHeader { get => _pasteConflictHeader; set => SetProperty(ref _pasteConflictHeader, value); }
+    public string PasteConflictSrcBadge { get => _pasteConflictSrcBadge; set => SetProperty(ref _pasteConflictSrcBadge, value); }
+    public string PasteConflictSrcName { get => _pasteConflictSrcName; set => SetProperty(ref _pasteConflictSrcName, value); }
+    public string PasteConflictSrcSize { get => _pasteConflictSrcSize; set => SetProperty(ref _pasteConflictSrcSize, value); }
+    public string PasteConflictSrcTime { get => _pasteConflictSrcTime; set => SetProperty(ref _pasteConflictSrcTime, value); }
+    public string PasteConflictSrcIcon { get => _pasteConflictSrcIcon; set => SetProperty(ref _pasteConflictSrcIcon, value); }
+    public Bitmap? PasteConflictSrcThumb
+    {
+        get => _pasteConflictSrcThumb;
+        private set
+        {
+            var prev = _pasteConflictSrcThumb;
+            if (SetProperty(ref _pasteConflictSrcThumb, value) && !ReferenceEquals(prev, value))
+            {
+                try { prev?.Dispose(); } catch { }
+            }
+            RaisePropertyChanged(nameof(PasteConflictHasSrcThumb));
+        }
+    }
+    public bool PasteConflictHasSrcThumb => _pasteConflictSrcThumb is not null;
+    public string PasteConflictDestName { get => _pasteConflictDestName; set => SetProperty(ref _pasteConflictDestName, value); }
+    public string PasteConflictDestSize { get => _pasteConflictDestSize; set => SetProperty(ref _pasteConflictDestSize, value); }
+    public string PasteConflictDestTime { get => _pasteConflictDestTime; set => SetProperty(ref _pasteConflictDestTime, value); }
+    public string PasteConflictDestIcon { get => _pasteConflictDestIcon; set => SetProperty(ref _pasteConflictDestIcon, value); }
+    public Bitmap? PasteConflictDestThumb
+    {
+        get => _pasteConflictDestThumb;
+        private set
+        {
+            var prev = _pasteConflictDestThumb;
+            if (SetProperty(ref _pasteConflictDestThumb, value) && !ReferenceEquals(prev, value))
+            {
+                try { prev?.Dispose(); } catch { }
+            }
+            RaisePropertyChanged(nameof(PasteConflictHasDestThumb));
+        }
+    }
+    public bool PasteConflictHasDestThumb => _pasteConflictDestThumb is not null;
+    public string PasteConflictCompareSummary { get => _pasteConflictCompareSummary; set => SetProperty(ref _pasteConflictCompareSummary, value); }
+    public bool PasteConflictHasCompareSummary { get => _pasteConflictHasCompareSummary; set => SetProperty(ref _pasteConflictHasCompareSummary, value); }
+    public bool PasteConflictCanReplace => !_pasteConflictTypeMismatch && !_pasteConflictIsSamePath;
+    public string PasteConflictCustomName
+    {
+        get => _pasteConflictCustomName;
+        set
+        {
+            if (SetProperty(ref _pasteConflictCustomName, value) && !string.IsNullOrEmpty(_pasteConflictErrorText))
+                PasteConflictErrorText = string.Empty;
+        }
+    }
+    public string PasteConflictErrorText
+    {
+        get => _pasteConflictErrorText;
+        set
+        {
+            if (SetProperty(ref _pasteConflictErrorText, value))
+                RaisePropertyChanged(nameof(PasteConflictHasError));
+        }
+    }
+    public bool PasteConflictHasError => !string.IsNullOrEmpty(_pasteConflictErrorText);
+    public bool PasteConflictApplyAll { get => _pasteConflictApplyAll; set => SetProperty(ref _pasteConflictApplyAll, value); }
+    public bool PasteConflictHasRemaining => _pasteConflictRemainingCount > 0;
+    public string PasteConflictApplyAllText => $"对后续全部冲突应用此处理方式（剩余 {_pasteConflictRemainingCount} 项）";
 
     // Preview bindings
     public bool IsPreviewModalOpen { get => _isPreviewModalOpen; set => SetProperty(ref _isPreviewModalOpen, value); }
@@ -1147,6 +1239,16 @@ public sealed class FileManagerViewModel : ViewModelBase
     {
         _lastAnchorPath = item.FullPath;
         UpdateSelectionCounts();
+    }
+
+    public void SetItemSelected(FileEntryItem item, bool selected)
+    {
+        if (item.IsSelected != selected)
+        {
+            item.IsSelected = selected;
+            _lastAnchorPath = item.FullPath;
+            UpdateSelectionCounts();
+        }
     }
 
     public void HandleItemClick(FileEntryItem item, bool ctrl, bool shift)
@@ -1327,13 +1429,11 @@ public sealed class FileManagerViewModel : ViewModelBase
                 _pendingScrollPath = newPath;
                 _pendingHighlightBadge = "已修正";
                 LoadDirectoryAsync(CurrentPath);
-                _host.ShowToast($"已修正后缀为 {Path.GetFileName(newPath)}", isSuccess: true);
-                OpenByRealDetectedFormat(newPath, _extMismatchRealExt, _extMismatchRealIsArchive);
+                _host.ShowToast($"已重命名为 {Path.GetFileName(newPath)}", isSuccess: true);
             }
             else
             {
-                _host.ShowToast("重命名修正失败，尝试按真实格式打开", isError: true);
-                OpenByRealDetectedFormat(src, _extMismatchRealExt, _extMismatchRealIsArchive);
+                _host.ShowToast("重命名失败，请检查目标名称是否已被占用", isError: true);
             }
         }
         catch (Exception ex)
@@ -1480,11 +1580,21 @@ public sealed class FileManagerViewModel : ViewModelBase
             MarkRecentlyViewedAndScroll(lastViewed);
     }
 
+    public bool HasAnyModalOpen =>
+        IsCompressModalOpen || IsBatchCompressModalOpen || IsExtractModalOpen ||
+        IsBatchExtractConfigOpen || IsBatchExtractRunning || IsBatchRecoveryOpen ||
+        IsConflictModalOpen || IsPasteConflictOpen || IsPreviewModalOpen ||
+        IsCorrectionModalOpen || IsPropsModalOpen || IsHexModalOpen ||
+        IsPromptModalOpen || IsRecentModalOpen || IsImageViewerOpen || IsExtMismatchModalOpen;
+
+    public bool TryHandleEscape() => CloseTopModalOrClearSelection();
+
     public bool CloseTopModalOrClearSelection()
     {
         if (IsExtMismatchModalOpen) { IsExtMismatchModalOpen = false; return true; }
         if (IsImageViewerOpen) { CloseImageViewer(); return true; }
         if (IsPromptModalOpen) { IsPromptModalOpen = false; return true; }
+        if (IsPasteConflictOpen) { ResolvePasteConflict(null); return true; }
         if (IsConflictModalOpen) { ResolveConflict(null); return true; }
         if (IsBatchRecoveryOpen) { ResolveBatchRecovery("abort"); return true; }
         if (IsCorrectionModalOpen) { IsCorrectionModalOpen = false; return true; }
@@ -2004,16 +2114,28 @@ public sealed class FileManagerViewModel : ViewModelBase
         _host.ShowToast($"已{(isCut ? "剪切" : "复制")} {_clipboardPaths.Count} 个项目，切换到目标目录按 Ctrl+V 粘贴");
     }
 
-    private Task<ConflictStrategy?> AskConflictStrategyAsync(string title, ConflictCheckResult conflict)
+    private Task<ConflictStrategy?> AskDecompressConflictStrategyAsync(string targetDirPath, ConflictCheckResult conflict)
     {
         var tcs = new TaskCompletionSource<ConflictStrategy?>();
         _conflictTcs = tcs;
         Dispatcher.UIThread.Post(() =>
         {
-            ConflictTitle = title;
-            ConflictHasSamePath = conflict.HasSamePathConflict;
-            string sampleStr = string.Join("、", conflict.SampleNames.Take(4));
-            ConflictSummary = $"检测到 {conflict.TotalConflicts} 个同名项目冲突（如：{sampleStr}）。请选择处理方式：";
+            ConflictTitle = "解压目标同名冲突";
+            string trimmed = targetDirPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            ConflictTargetDirName = string.IsNullOrEmpty(Path.GetFileName(trimmed)) ? trimmed : Path.GetFileName(trimmed);
+            ConflictTargetDirPath = targetDirPath;
+            ConflictTotalCountText = $"共 {conflict.TotalConflicts} 项";
+            ConflictSampleItems.Clear();
+            foreach (string s in conflict.SampleNames.Take(8))
+                ConflictSampleItems.Add(s);
+            int remaining = Math.Max(0, conflict.TotalConflicts - ConflictSampleItems.Count);
+            ConflictHasMoreItems = remaining > 0;
+            ConflictMoreCountText = $"... 还有 {remaining} 个同名冲突项";
+            string first = conflict.SampleNames.FirstOrDefault() ?? "示例文件.txt";
+            string firstFile = Path.GetFileName(first.Replace('/', Path.DirectorySeparatorChar));
+            string stem = Path.GetFileNameWithoutExtension(firstFile);
+            string ext = Path.GetExtension(firstFile);
+            ConflictExampleCopyName = string.IsNullOrEmpty(ext) ? $"{stem} - 副本" : $"{stem} - 副本{ext}";
             IsConflictModalOpen = true;
         });
         return tcs.Task;
@@ -2026,42 +2148,336 @@ public sealed class FileManagerViewModel : ViewModelBase
         _conflictTcs = null;
     }
 
+    private static Bitmap? TryLoadSmallConflictThumbnail(string path)
+    {
+        if (!File.Exists(path)) return null;
+        string ext = Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
+        if (ext is not ("jpg" or "jpeg" or "png" or "webp" or "bmp" or "gif")) return null;
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            return Bitmap.DecodeToWidth(fs, 120);
+        }
+        catch { return null; }
+    }
+
+    private static (string Name, string Size, string Time, string Icon, bool IsDir, long Bytes, DateTime LastWrite) InspectConflictSide(string path)
+    {
+        string trimmed = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string name = Path.GetFileName(trimmed);
+        if (Directory.Exists(path))
+        {
+            var di = new DirectoryInfo(path);
+            int childCount = 0;
+            try { childCount = Directory.EnumerateFileSystemEntries(path).Take(1000).Count(); } catch { }
+            string sizeLabel = childCount >= 1000 ? "文件夹 (999+ 项)" : $"文件夹 ({childCount} 项)";
+            return (name, sizeLabel, di.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss"), "📁", true, -1, di.LastWriteTime);
+        }
+        if (File.Exists(path))
+        {
+            var fi = new FileInfo(path);
+            string ext = fi.Extension.TrimStart('.').ToLowerInvariant();
+            string icon = ext switch
+            {
+                "zip" or "7z" or "rar" or "tar" or "gz" or "bz2" or "xz" => "🗜️",
+                "jpg" or "jpeg" or "png" or "webp" or "bmp" or "gif" => "🖼️",
+                "mp4" or "mkv" or "avi" or "mov" or "webm" => "🎬",
+                "mp3" or "flac" or "wav" or "ogg" or "m4a" => "🎵",
+                "pdf" or "doc" or "docx" or "xls" or "xlsx" or "ppt" or "pptx" => "📑",
+                _ => "📄"
+            };
+            return (name, FileOperationsEngine.FormatSize(fi.Length), fi.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss"), icon, false, fi.Length, fi.LastWriteTime);
+        }
+        return (name, "—", "—", "📄", false, 0, DateTime.MinValue);
+    }
+
+    private void PreviewConflictFile(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        if (Directory.Exists(path)) { FileOperationsEngine.RevealInExplorer(path); return; }
+        if (!File.Exists(path)) return;
+        string ext = Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
+        if (ext is "jpg" or "jpeg" or "png" or "webp" or "bmp" or "gif")
+        {
+            OpenImageViewer(path);
+            return;
+        }
+        if (ext is "txt" or "md" or "json" or "xml" or "ini" or "log" or "csv" or "yaml" or "yml" or "cs" or "kt" or "js" or "ts" or "py" or "html" or "css")
+        {
+            OpenHexViewerForPath(path, textMode: true);
+            return;
+        }
+        OpenExternal(path);
+    }
+
+    private Task<PasteConflictResolution?> AskPasteConflictAsync(string sourcePath, string targetPath, bool isMove, int index, int total)
+    {
+        var tcs = new TaskCompletionSource<PasteConflictResolution?>();
+        _pasteConflictTcs = tcs;
+
+        var srcInfo = InspectConflictSide(sourcePath);
+        var dstInfo = InspectConflictSide(targetPath);
+        var srcThumb = TryLoadSmallConflictThumbnail(sourcePath);
+        var dstThumb = TryLoadSmallConflictThumbnail(targetPath);
+        string destDir = Path.GetDirectoryName(targetPath) ?? CurrentPath;
+        string autoName = FileOperationsEngine.GenerateAutoRenameName(destDir, srcInfo.Name);
+        bool typeMismatch = srcInfo.IsDir != dstInfo.IsDir;
+        bool samePath = string.Equals(
+            Path.GetFullPath(sourcePath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+            Path.GetFullPath(targetPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+            StringComparison.OrdinalIgnoreCase);
+
+        string compareSummary;
+        if (samePath)
+        {
+            compareSummary = "💡 对比信息：源文件与目标文件位于同一位置，建议重命名创建副本或跳过";
+        }
+        else if (typeMismatch)
+        {
+            compareSummary = "⚠️ 类型冲突：一方为文件、另一方为文件夹，无法直接替换（请重命名保存或跳过）";
+        }
+        else if (!srcInfo.IsDir && !dstInfo.IsDir)
+        {
+            long diff = srcInfo.Bytes - dstInfo.Bytes;
+            string sizePart = diff > 0
+                ? $"源文件大 {FileOperationsEngine.FormatSize(diff)}"
+                : diff < 0
+                    ? $"源文件小 {FileOperationsEngine.FormatSize(-diff)}"
+                    : "文件大小相同";
+            long secDiff = (long)(srcInfo.LastWrite - dstInfo.LastWrite).TotalSeconds;
+            string timePart = secDiff > 1
+                ? "源文件较新"
+                : secDiff < -1
+                    ? "目标文件较新"
+                    : "修改时间相同";
+            compareSummary = $"💡 对比信息：{sizePart}  |  {timePart}";
+        }
+        else
+        {
+            compareSummary = "💡 对比信息：目标位置已存在同名文件夹（选择直接替换将合并并覆盖同名文件）";
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            _pasteConflictSrcPath = sourcePath;
+            _pasteConflictDestPath = targetPath;
+            _pasteConflictDestDir = destDir;
+            _pasteConflictAutoName = autoName;
+            _pasteConflictTypeMismatch = typeMismatch;
+            _pasteConflictIsSamePath = samePath;
+            _pasteConflictRemainingCount = Math.Max(0, total - index - 1);
+
+            PasteConflictHeader = total > 1 ? $"同名文件冲突 ({index + 1}/{total})" : "同名文件冲突";
+            PasteConflictSrcBadge = isMove ? "源文件（移动）" : "源文件（复制）";
+            PasteConflictSrcName = srcInfo.Name;
+            PasteConflictSrcSize = srcInfo.Size;
+            PasteConflictSrcTime = srcInfo.Time;
+            PasteConflictSrcIcon = srcInfo.Icon;
+            PasteConflictSrcThumb = srcThumb;
+
+            PasteConflictDestName = dstInfo.Name;
+            PasteConflictDestSize = dstInfo.Size;
+            PasteConflictDestTime = dstInfo.Time;
+            PasteConflictDestIcon = dstInfo.Icon;
+            PasteConflictDestThumb = dstThumb;
+
+            PasteConflictCompareSummary = compareSummary;
+            PasteConflictHasCompareSummary = !string.IsNullOrEmpty(compareSummary);
+            PasteConflictCustomName = autoName;
+            PasteConflictErrorText = string.Empty;
+            PasteConflictApplyAll = false;
+
+            RaisePropertyChanged(nameof(PasteConflictCanReplace));
+            RaisePropertyChanged(nameof(PasteConflictHasRemaining));
+            RaisePropertyChanged(nameof(PasteConflictApplyAllText));
+            IsPasteConflictOpen = true;
+        });
+
+        return tcs.Task;
+    }
+
+    private void ExecutePasteConflictRenameSave()
+    {
+        string trimmed = PasteConflictCustomName.Trim();
+        string? err = FileOperationsEngine.ValidateFileName(trimmed);
+        if (err is not null)
+        {
+            PasteConflictErrorText = err;
+            return;
+        }
+        string targetPath = Path.Combine(_pasteConflictDestDir, trimmed);
+        if (File.Exists(targetPath) || Directory.Exists(targetPath))
+        {
+            PasteConflictErrorText = "该名称在目标目录中已存在，请修改名称或点击“重置为副本名”";
+            return;
+        }
+        ResolvePasteConflict(new PasteConflictResolution("rename", trimmed, PasteConflictApplyAll));
+    }
+
+    private void ExecutePasteConflictReplace()
+    {
+        if (_pasteConflictTypeMismatch)
+        {
+            PasteConflictErrorText = "文件与文件夹类型不同，无法直接替换，请重命名保存或跳过";
+            return;
+        }
+        if (_pasteConflictIsSamePath)
+        {
+            PasteConflictErrorText = "源路径与目标路径相同，无法直接替换，请重命名保存或跳过";
+            return;
+        }
+        ResolvePasteConflict(new PasteConflictResolution("replace", null, PasteConflictApplyAll));
+    }
+
+    private void ResolvePasteConflict(PasteConflictResolution? resolution)
+    {
+        IsPasteConflictOpen = false;
+        PasteConflictSrcThumb = null;
+        PasteConflictDestThumb = null;
+        _pasteConflictTcs?.TrySetResult(resolution);
+        _pasteConflictTcs = null;
+    }
+
+    private async Task<(int Transferred, int Skipped, bool Cancelled)> TransferWithConflictResolutionAsync(
+        IReadOnlyList<string> sources, string targetDir, bool isMove)
+    {
+        var nonConflicting = new List<string>();
+        var conflicts = new List<(string Src, string Dst)>();
+        int skipped = 0;
+
+        foreach (string src in sources)
+        {
+            if (!File.Exists(src) && !Directory.Exists(src)) continue;
+            string name = Path.GetFileName(src.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            string dst = Path.Combine(targetDir, name);
+            bool samePath = string.Equals(
+                Path.GetFullPath(src).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                Path.GetFullPath(dst).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                StringComparison.OrdinalIgnoreCase);
+
+            if (samePath && isMove)
+            {
+                skipped++;
+                continue;
+            }
+            if (samePath || File.Exists(dst) || Directory.Exists(dst))
+                conflicts.Add((src, dst));
+            else
+                nonConflicting.Add(src);
+        }
+
+        int transferred = 0;
+        if (nonConflicting.Count > 0)
+        {
+            await _host.RunGlobalTaskAsync(isMove ? "正在移动文件" : "正在复制文件", async (report, ct) =>
+            {
+                await Task.Run(() =>
+                {
+                    for (int i = 0; i < nonConflicting.Count; i++)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        report((float)i / nonConflicting.Count, Path.GetFileName(nonConflicting[i]));
+                        FileOperationsEngine.ExecuteTransfer(nonConflicting[i], targetDir, isMove, ConflictStrategy.Rename);
+                        transferred++;
+                    }
+                }, ct);
+            });
+        }
+
+        string? globalAction = null;
+        bool cancelled = false;
+        for (int i = 0; i < conflicts.Count; i++)
+        {
+            var (src, dst) = conflicts[i];
+            string action;
+            string? customName = null;
+
+            if (globalAction is not null)
+            {
+                action = globalAction;
+            }
+            else
+            {
+                var res = await AskPasteConflictAsync(src, dst, isMove, i, conflicts.Count);
+                if (res is null)
+                {
+                    cancelled = true;
+                    break;
+                }
+                action = res.Action;
+                customName = res.CustomName;
+                if (res.ApplyAll)
+                    globalAction = action == "rename" ? "auto_rename" : action;
+            }
+
+            try
+            {
+                if (action == "skip")
+                {
+                    skipped++;
+                }
+                else if (action == "rename" && !string.IsNullOrWhiteSpace(customName))
+                {
+                    string exactTarget = Path.Combine(targetDir, customName);
+                    await Task.Run(() => FileOperationsEngine.ExecuteTransferToExactPath(src, exactTarget, isMove));
+                    transferred++;
+                }
+                else if (action == "auto_rename")
+                {
+                    string name = Path.GetFileName(src.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                    string autoName = FileOperationsEngine.GenerateAutoRenameName(targetDir, name);
+                    string exactTarget = Path.Combine(targetDir, autoName);
+                    await Task.Run(() => FileOperationsEngine.ExecuteTransferToExactPath(src, exactTarget, isMove));
+                    transferred++;
+                }
+                else if (action == "replace")
+                {
+                    bool typeMismatch = Directory.Exists(src) != Directory.Exists(dst);
+                    bool samePath = string.Equals(
+                        Path.GetFullPath(src).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                        Path.GetFullPath(dst).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                        StringComparison.OrdinalIgnoreCase);
+                    if (typeMismatch || samePath)
+                    {
+                        skipped++;
+                    }
+                    else
+                    {
+                        await Task.Run(() => FileOperationsEngine.ExecuteTransferToExactPath(src, dst, isMove));
+                        transferred++;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _host.ShowToast($"处理冲突项 {Path.GetFileName(src)} 失败：{ex.Message}", isError: true);
+            }
+        }
+
+        return (transferred, skipped, cancelled);
+    }
+
     private async Task PasteClipboardAsync()
     {
         if (_clipboardPaths.Count == 0) { _host.ShowToast("剪贴板为空"); return; }
         var sources = _clipboardPaths.ToList();
         bool isMove = _clipboardIsCut;
 
-        var conflict = FileOperationsEngine.DetectPasteConflicts(sources, CurrentPath);
-        ConflictStrategy strategy = ConflictStrategy.Rename;
-        if (conflict.TotalConflicts > 0)
-        {
-            var chosen = await AskConflictStrategyAsync(isMove ? "移动文件冲突" : "复制文件冲突", conflict);
-            if (chosen == null) return;
-            strategy = chosen.Value;
-        }
+        var (transferred, skipped, cancelled) = await TransferWithConflictResolutionAsync(sources, CurrentPath, isMove);
 
-        await _host.RunGlobalTaskAsync(isMove ? "正在移动文件" : "正在复制文件", async (report, ct) =>
-        {
-            await Task.Run(() =>
-            {
-                for (int i = 0; i < sources.Count; i++)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    report((float)i / sources.Count, Path.GetFileName(sources[i]));
-                    FileOperationsEngine.ExecuteTransfer(sources[i], CurrentPath, isMove, strategy);
-                }
-            }, ct);
-        });
-
-        if (isMove)
+        if (isMove && !cancelled && transferred > 0)
         {
             _clipboardPaths.Clear();
             RaisePropertyChanged(nameof(HasClipboard));
             RaisePropertyChanged(nameof(PasteButtonText));
         }
         LoadDirectoryAsync(CurrentPath);
-        _host.ShowToast($"已完成{(isMove ? "移动" : "复制")} {sources.Count} 项", isSuccess: true);
+        if (cancelled)
+            _host.ShowToast($"已取消剩余冲突处理（已完成 {transferred} 项，跳过 {skipped} 项）");
+        else if (skipped > 0)
+            _host.ShowToast($"已完成{(isMove ? "移动" : "复制")} {transferred} 项，跳过 {skipped} 项", isSuccess: transferred > 0);
+        else
+            _host.ShowToast($"已完成{(isMove ? "移动" : "复制")} {transferred} 项", isSuccess: transferred > 0);
     }
 
     private async Task DeleteSelectedAsync(bool permanent)
@@ -2207,10 +2623,7 @@ public sealed class FileManagerViewModel : ViewModelBase
         ExtractTargetArchive = archivePath;
         ExtractDestDir = Path.GetDirectoryName(archivePath) ?? CurrentPath;
         ExtractPassword = string.Empty;
-        ExtractToSubfolder = true;
-        ExtractNestedArchives = AppSettingsStore.Current.AutoNestedExtract;
-        ExtractSmartUnwrap = AppSettingsStore.Current.SmartUnwrapSingleFolder;
-        ExtractAutoPasswordBook = AppSettingsStore.Current.AutoTryPasswordBook;
+        ExtractAutoPasswordBook = false;
         ExtractDeleteSource = AppSettingsStore.Current.DeleteSourceAfterExtract;
         IsExtractModalOpen = true;
     }
@@ -2222,14 +2635,17 @@ public sealed class FileManagerViewModel : ViewModelBase
 
         uint cp = ExtractCodePageIndex switch { 1 => 936u, 2 => 932u, 3 => 949u, 4 => 950u, _ => 0u };
         string destDir = string.IsNullOrWhiteSpace(ExtractDestDir) ? CurrentPath : ExtractDestDir;
+        string finalSubDir = Path.Combine(destDir, SplitArchiveHelper.GetArchiveBaseName(SplitArchiveAdvancedEngine.Reconstruct(ExtractTargetArchive).PrimaryFile));
 
-        var conflict = await ArchiveEngine.DetectExtractConflictsAsync(ExtractTargetArchive, destDir, ExtractPassword, cp, ExtractToSubfolder);
-        if (conflict.TotalConflicts > 0)
+        ConflictStrategy conflictStrategy = ConflictStrategy.Overwrite;
+        var conflict = await ArchiveEngine.DetectExtractConflictsAsync(
+            ExtractTargetArchive, destDir, ExtractPassword, cp,
+            extractToSubfolder: true, smartUnwrapSingleFolder: true);
+        if (conflict.HasConflicts)
         {
-            var chosen = await AskConflictStrategyAsync("解压目标文件冲突", conflict);
+            var chosen = await AskDecompressConflictStrategyAsync(finalSubDir, conflict);
             if (chosen == null) return;
-            if (chosen == ConflictStrategy.Rename)
-                destDir = FileOperationsEngine.DeduplicatePath(Path.Combine(destDir, SplitArchiveHelper.GetArchiveBaseName(ExtractTargetArchive)));
+            conflictStrategy = chosen.Value;
         }
 
         var passwordsToTry = ExtractAutoPasswordBook
@@ -2245,7 +2661,17 @@ public sealed class FileManagerViewModel : ViewModelBase
                 res = await ArchiveEngine.ExtractAsync(
                     ExtractTargetArchive,
                     destDir,
-                    new ExtractOptions(pwd, cp, ExtractToSubfolder, ExtractNestedArchives, 3, ExtractDeleteSource, pwdBook, ExtractSmartUnwrap, ExtractAutoPasswordBook),
+                    new ExtractOptions(
+                        Password: pwd,
+                        CodePage: cp,
+                        ExtractToSubfolder: true,
+                        NestedExtract: true,
+                        MaxNestedDepth: 3,
+                        DeleteSourceAfterExtract: ExtractDeleteSource,
+                        PasswordBook: pwdBook,
+                        SmartUnwrapSingleFolder: true,
+                        AutoTryPasswordBook: ExtractAutoPasswordBook,
+                        ConflictStrategy: conflictStrategy),
                     report,
                     ct);
                 if (res.Success || res.IsCancelled || !res.IsPasswordError) break;
@@ -2284,9 +2710,10 @@ public sealed class FileManagerViewModel : ViewModelBase
         _pendingBatchArchives = primaries;
         BatchExtractTargetCount = primaries.Count;
         BatchExtractPassword = string.Empty;
-        BatchExtractToTodayFolder = true;
-        BatchExtractNestedArchives = AppSettingsStore.Current.AutoNestedExtract;
+        BatchExtractToSameFolder = false;
+        BatchExtractAutoPasswordBook = false;
         BatchExtractDeleteSource = false;
+        RaisePropertyChanged(nameof(BatchExtractTodayFolderHint));
         IsBatchExtractConfigOpen = true;
     }
 
@@ -2318,7 +2745,18 @@ public sealed class FileManagerViewModel : ViewModelBase
         if (_pendingBatchArchives.Count == 0) return;
 
         var archives = _pendingBatchArchives.ToList();
-        string baseOut = BatchExtractToTodayFolder ? Path.Combine(CurrentPath, DateTime.Now.ToString("yyyyMMdd")) : CurrentPath;
+        bool sameFolder = BatchExtractToSameFolder;
+        string baseOut = sameFolder ? Path.Combine(CurrentPath, DateTime.Now.ToString("yyyy-MM-dd")) : CurrentPath;
+
+        ConflictStrategy conflictStrategy = ConflictStrategy.Overwrite;
+        var conflict = await ArchiveEngine.DetectBatchExtractConflictsAsync(archives, CurrentPath, sameFolder, BatchExtractPassword);
+        if (conflict.HasConflicts)
+        {
+            var chosen = await AskDecompressConflictStrategyAsync(baseOut, conflict);
+            if (chosen == null) return;
+            conflictStrategy = chosen.Value;
+        }
+
         Directory.CreateDirectory(baseOut);
         string failedDir = Path.Combine(CurrentPath, "批量解压失败存档");
 
@@ -2328,6 +2766,8 @@ public sealed class FileManagerViewModel : ViewModelBase
         BatchExtractProgress = 0;
 
         string activePwd = BatchExtractPassword;
+        bool usePwdBook = BatchExtractAutoPasswordBook;
+        var pwdBook = usePwdBook ? AppSettingsStore.GetCommonPasswords() : null;
         int succeeded = 0, skipped = 0;
         var sw = Stopwatch.StartNew();
 
@@ -2348,18 +2788,35 @@ public sealed class FileManagerViewModel : ViewModelBase
                         BatchExtractCounterText = $"正在解压第 {idx + 1} / {archives.Count} 个";
                     });
 
-                    var candidates = BuildPasswordCandidates(activePwd);
+                    var candidates = usePwdBook
+                        ? BuildPasswordCandidates(activePwd)
+                        : new List<string> { activePwd };
                     OperationResult lastRes = new(false, "解压失败");
                     foreach (string pwd in candidates)
                     {
-                        lastRes = await ArchiveEngine.ExtractAsync(arc, baseOut, new ExtractOptions(pwd, 0, true, BatchExtractNestedArchives, 3, BatchExtractDeleteSource, AppSettingsStore.Current.AutoTryPasswordBook ? AppSettingsStore.GetCommonPasswords() : null, AppSettingsStore.Current.SmartUnwrapSingleFolder, AppSettingsStore.Current.AutoTryPasswordBook), (p, _) =>
-                        {
-                            double overall = (idx + Math.Clamp(p, 0, 1)) / archives.Count * 100.0;
-                            string eta = overall > 2 && sw.Elapsed.TotalSeconds > 1
-                                ? $"预计剩余 {TimeSpan.FromSeconds(sw.Elapsed.TotalSeconds * (100.0 - overall) / overall):mm\\:ss}"
-                                : "正在估算剩余时间...";
-                            Dispatcher.UIThread.Post(() => { BatchExtractProgress = overall; BatchExtractEtaText = eta; });
-                        }, cts.Token);
+                        lastRes = await ArchiveEngine.ExtractAsync(
+                            arc,
+                            baseOut,
+                            new ExtractOptions(
+                                Password: pwd,
+                                CodePage: 0,
+                                ExtractToSubfolder: !sameFolder,
+                                NestedExtract: true,
+                                MaxNestedDepth: 3,
+                                DeleteSourceAfterExtract: BatchExtractDeleteSource,
+                                PasswordBook: pwdBook,
+                                SmartUnwrapSingleFolder: !sameFolder,
+                                AutoTryPasswordBook: usePwdBook,
+                                ConflictStrategy: conflictStrategy),
+                            (p, _) =>
+                            {
+                                double overall = (idx + Math.Clamp(p, 0, 1)) / archives.Count * 100.0;
+                                string eta = overall > 2 && sw.Elapsed.TotalSeconds > 1
+                                    ? $"预计剩余 {TimeSpan.FromSeconds(sw.Elapsed.TotalSeconds * (100.0 - overall) / overall):mm\\:ss}"
+                                    : "正在估算剩余时间...";
+                                Dispatcher.UIThread.Post(() => { BatchExtractProgress = overall; BatchExtractEtaText = eta; });
+                            },
+                            cts.Token);
 
                         if (lastRes.Success || lastRes.IsCancelled || !lastRes.IsPasswordError) break;
                     }
@@ -2380,7 +2837,22 @@ public sealed class FileManagerViewModel : ViewModelBase
                         if (applyAll) { activePwd = newPwd; _host.RememberPasswordIfNeeded(newPwd); }
                         else
                         {
-                            var retry = await ArchiveEngine.ExtractAsync(arc, baseOut, new ExtractOptions(newPwd, 0, true, BatchExtractNestedArchives, 3, BatchExtractDeleteSource, AppSettingsStore.Current.AutoTryPasswordBook ? AppSettingsStore.GetCommonPasswords() : null, AppSettingsStore.Current.SmartUnwrapSingleFolder, AppSettingsStore.Current.AutoTryPasswordBook), null, cts.Token);
+                            var retry = await ArchiveEngine.ExtractAsync(
+                                arc,
+                                baseOut,
+                                new ExtractOptions(
+                                    Password: newPwd,
+                                    CodePage: 0,
+                                    ExtractToSubfolder: !sameFolder,
+                                    NestedExtract: true,
+                                    MaxNestedDepth: 3,
+                                    DeleteSourceAfterExtract: BatchExtractDeleteSource,
+                                    PasswordBook: pwdBook,
+                                    SmartUnwrapSingleFolder: !sameFolder,
+                                    AutoTryPasswordBook: usePwdBook,
+                                    ConflictStrategy: conflictStrategy),
+                                null,
+                                cts.Token);
                             if (retry.Success) { succeeded++; break; }
                         }
                     }
@@ -2483,10 +2955,24 @@ public sealed class FileManagerViewModel : ViewModelBase
 
         IsPreviewModalOpen = false;
         string arcPath = _previewArchivePath;
+
+        ConflictStrategy conflictStrategy = ConflictStrategy.Overwrite;
+        var conflict = await ArchiveEngine.DetectExtractConflictsAsync(
+            arcPath, destDir, ExtractPassword, 0,
+            extractToSubfolder: false, smartUnwrapSingleFolder: false, selectedEntryNames: selectedNames);
+        if (conflict.HasConflicts)
+        {
+            var chosen = await AskDecompressConflictStrategyAsync(destDir, conflict);
+            if (chosen == null) return;
+            conflictStrategy = chosen.Value;
+        }
+
         OperationResult res = new(false, "未执行");
         await _host.RunGlobalTaskAsync($"定向提取 {selectedNames.Count} 项", async (report, ct) =>
         {
-            res = await ArchiveEngine.ExtractSelectedEntriesAsync(arcPath, destDir, selectedNames, ExtractPassword, 0, report, ct);
+            res = await ArchiveEngine.ExtractSelectedEntriesAsync(
+                arcPath, destDir, selectedNames, ExtractPassword, 0, report, ct,
+                conflictStrategy: conflictStrategy, autoTryPasswordBook: false);
         });
         LoadDirectoryAsync(CurrentPath);
         _host.ShowToast(res.Message, isError: !res.Success, isSuccess: res.Success, actionPath: res.Success ? res.OutputPath : null);
@@ -2658,17 +3144,16 @@ public sealed class FileManagerViewModel : ViewModelBase
             if (magic.IsArchive || magic.EmbeddedArchiveOffset > 0) { OpenExtractModal(list[0]); return; }
         }
 
-        _ = _host.RunGlobalTaskAsync("正在复制拖入文件", async (report, ct) =>
-        {
-            await Task.Run(() =>
-            {
-                for (int i = 0; i < list.Count; i++)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    report((float)i / list.Count, Path.GetFileName(list[i]));
-                    FileOperationsEngine.ExecuteTransfer(list[i], CurrentPath, isMove: false, ConflictStrategy.Rename);
-                }
-            }, ct);
-        }).ContinueWith(_ => Dispatcher.UIThread.Post(() => LoadDirectoryAsync(CurrentPath)));
+        _ = HandleDroppedTransferAsync(list);
+    }
+
+    private async Task HandleDroppedTransferAsync(List<string> list)
+    {
+        var (transferred, skipped, cancelled) = await TransferWithConflictResolutionAsync(list, CurrentPath, isMove: false);
+        LoadDirectoryAsync(CurrentPath);
+        if (cancelled)
+            _host.ShowToast($"已取消剩余拖入冲突处理（已复制 {transferred} 项，跳过 {skipped} 项）");
+        else if (transferred > 0 || skipped > 0)
+            _host.ShowToast(skipped > 0 ? $"已复制 {transferred} 项，跳过 {skipped} 项" : $"已复制拖入的 {transferred} 项", isSuccess: transferred > 0);
     }
 }

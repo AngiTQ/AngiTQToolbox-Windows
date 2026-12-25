@@ -61,6 +61,13 @@ public partial class LiquidGlassFilePickerOverlay : UserControl
         else if (e.Key == Key.Escape) { Vm.IsEditingPath = false; e.Handled = true; }
     }
 
+    private void OnNewFolderKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (Vm == null) return;
+        if (e.Key == Key.Enter) { Vm.ConfirmNewFolderCommand.Execute(null); e.Handled = true; }
+        else if (e.Key == Key.Escape) { Vm.CancelNewFolderCommand.Execute(null); e.Handled = true; }
+    }
+
     private void OnItemPressed(object? sender, PointerPressedEventArgs e)
     {
         if (Vm == null || sender is not Border { Tag: PickerEntryItem item }) return;

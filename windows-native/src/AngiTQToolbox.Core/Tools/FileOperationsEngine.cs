@@ -36,14 +36,123 @@ public static partial class FileOperationsEngine
     {
         if (!File.Exists(targetPath) && !Directory.Exists(targetPath)) return targetPath;
         string dir = Path.GetDirectoryName(targetPath) ?? ".";
-        string name = Path.GetFileNameWithoutExtension(targetPath);
-        string ext = Path.GetExtension(targetPath);
-        for (int i = 1; i < 10000; i++)
+        string fileName = Path.GetFileName(targetPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        return Path.Combine(dir, GenerateAutoRenameName(dir, fileName));
+    }
+
+    /// <summary>Exact Android generateAutoRenameNameCompat parity: "name - 副本.ext", "name - 副本 (2).ext".</summary>
+    public static string GenerateAutoRenameName(string targetDir, string originalName)
+    {
+        bool isDir = Directory.Exists(Path.Combine(targetDir, originalName));
+        string baseName = isDir ? originalName : Path.GetFileNameWithoutExtension(originalName);
+        string ext = isDir ? string.Empty : Path.GetExtension(originalName);
+        string first = string.IsNullOrEmpty(ext) ? $"{baseName} - 副本" : $"{baseName} - 副本{ext}";
+        if (!File.Exists(Path.Combine(targetDir, first)) && !Directory.Exists(Path.Combine(targetDir, first)))
+            return first;
+        for (int i = 2; i < 10000; i++)
         {
-            string candidate = Path.Combine(dir, $"{name} ({i}){ext}");
-            if (!File.Exists(candidate) && !Directory.Exists(candidate)) return candidate;
+            string cand = string.IsNullOrEmpty(ext) ? $"{baseName} - 副本 ({i})" : $"{baseName} - 副本 ({i}){ext}";
+            if (!File.Exists(Path.Combine(targetDir, cand)) && !Directory.Exists(Path.Combine(targetDir, cand)))
+                return cand;
         }
-        return Path.Combine(dir, $"{name}_{Guid.NewGuid():N}{ext}");
+        return string.IsNullOrEmpty(ext) ? $"{baseName}_{Guid.NewGuid():N}" : $"{baseName}_{Guid.NewGuid():N}{ext}";
+    }
+
+    public static string? ValidateFileName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return "文件名不能为空";
+        string trimmed = name.Trim();
+        if (trimmed is "." or "..") return "非法文件名";
+        if (trimmed.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || trimmed.Contains('/') || trimmed.Contains('\\')) return "文件名包含非法字符（不能包含 \\ / : * ? \" < > |）";
+        return null;
+    }
+
+    /// <summary>Transfers sourcePath to an exact destination path (supports custom rename or direct replace).</summary>
+    public static void ExecuteTransferToExactPath(string sourcePath, string exactTargetPath, bool isMove)
+    {
+        string parent = Path.GetDirectoryName(exactTargetPath) ?? ".";
+        Directory.CreateDirectory(parent);
+        string srcFull = Path.GetFullPath(sourcePath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string dstFull = Path.GetFullPath(exactTargetPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (string.Equals(srcFull, dstFull, StringComparison.OrdinalIgnoreCase)) return;
+        if (Directory.Exists(sourcePath) && dstFull.StartsWith(srcFull + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("不能将文件夹复制或移动到其自身子目录中");
+
+        if (File.Exists(sourcePath))
+        {
+            if (isMove)
+            {
+                if (File.Exists(exactTargetPath)) File.Delete(exactTargetPath);
+                File.Move(sourcePath, exactTargetPath);
+            }
+            else
+            {
+                File.Copy(sourcePath, exactTargetPath, overwrite: true);
+            }
+        }
+        else if (Directory.Exists(sourcePath))
+        {
+            if (isMove && string.Equals(Path.GetPathRoot(sourcePath), Path.GetPathRoot(exactTargetPath), StringComparison.OrdinalIgnoreCase) && !Directory.Exists(exactTargetPath))
+            {
+                Directory.Move(sourcePath, exactTargetPath);
+            }
+            else
+            {
+                CopyDirectoryRecursive(sourcePath, exactTargetPath, ConflictStrategy.Overwrite);
+                if (isMove) Directory.Delete(sourcePath, recursive: true);
+            }
+        }
+    }
+
+    /// <summary>Merges a staging directory into targetDir honoring Skip / Auto-Rename / Overwrite (matches Android DecompressQueueManager).</summary>
+    public static void MergeDirectoryWithConflictStrategy(string stagingDir, string targetDir, ConflictStrategy strategy)
+    {
+        Directory.CreateDirectory(targetDir);
+        foreach (string srcFile in Directory.EnumerateFiles(stagingDir))
+        {
+            string name = Path.GetFileName(srcFile);
+            string dst = Path.Combine(targetDir, name);
+            if (File.Exists(dst) || Directory.Exists(dst))
+            {
+                if (strategy == ConflictStrategy.Skip) continue;
+                if (strategy == ConflictStrategy.Rename)
+                    dst = Path.Combine(targetDir, GenerateAutoRenameName(targetDir, name));
+                else if (File.Exists(dst))
+                    File.Delete(dst);
+            }
+            try
+            {
+                File.Move(srcFile, dst);
+            }
+            catch
+            {
+                File.Copy(srcFile, dst, overwrite: true);
+                try { File.Delete(srcFile); } catch { }
+            }
+        }
+        foreach (string srcSub in Directory.EnumerateDirectories(stagingDir))
+        {
+            string name = Path.GetFileName(srcSub);
+            string dstSub = Path.Combine(targetDir, name);
+            if (File.Exists(dstSub))
+            {
+                if (strategy == ConflictStrategy.Skip) continue;
+                if (strategy == ConflictStrategy.Rename)
+                    dstSub = Path.Combine(targetDir, GenerateAutoRenameName(targetDir, name));
+                else
+                    File.Delete(dstSub);
+            }
+            if (!Directory.Exists(dstSub))
+            {
+                try
+                {
+                    Directory.Move(srcSub, dstSub);
+                    continue;
+                }
+                catch { }
+            }
+            MergeDirectoryWithConflictStrategy(srcSub, dstSub, strategy);
+        }
     }
 
     public static ConflictCheckResult DetectPasteConflicts(IReadOnlyList<string> sourcePaths, string targetDir)

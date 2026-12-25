@@ -178,38 +178,6 @@
                 </Grid>
               </Border>
 
-              <!-- Archive & Nested Extract Preferences (Synced with Android) -->
-              <Border Background="{DynamicResource GlassControlBrush}" CornerRadius="14" Padding="14">
-                <StackPanel Spacing="10">
-                  <Grid ColumnDefinitions="*,Auto">
-                    <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,12,0">
-                      <TextBlock Text="智能递归嵌套解压（默认开启）" FontWeight="SemiBold" FontSize="14" />
-                      <TextBlock Text="自动展开 TAR.GZ/BZ2/XZ 内层 TAR 与多层嵌套压缩包（最多 3 层），自动跳过 APK 与 Office 文档"
-                                 FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
-                    </StackPanel>
-                    <ToggleSwitch Grid.Column="1" IsChecked="{Binding AutoNestedExtract}" OnContent="开启" OffContent="关闭" VerticalAlignment="Center" />
-                  </Grid>
-                  <Border Height="1" Background="{DynamicResource GlassSubtleBorderBrush}" />
-                  <Grid ColumnDefinitions="*,Auto">
-                    <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,12,0">
-                      <TextBlock Text="单文件夹自动防套娃" FontWeight="SemiBold" FontSize="13.5" />
-                      <TextBlock Text="解压后若目标文件夹仅包含单个子目录，自动向上提级消除重复双层目录"
-                                 FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
-                    </StackPanel>
-                    <ToggleSwitch Grid.Column="1" IsChecked="{Binding SmartUnwrapSingleFolder}" OnContent="开启" OffContent="关闭" VerticalAlignment="Center" />
-                  </Grid>
-                  <Border Height="1" Background="{DynamicResource GlassSubtleBorderBrush}" />
-                  <Grid ColumnDefinitions="*,Auto">
-                    <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,12,0">
-                      <TextBlock Text="自动尝试常用密码本" FontWeight="SemiBold" FontSize="13.5" />
-                      <TextBlock Text="遇到加密压缩包时自动按序匹配密码本中已存储的常用密码"
-                                 FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
-                    </StackPanel>
-                    <ToggleSwitch Grid.Column="1" IsChecked="{Binding AutoTryPasswordBook}" OnContent="开启" OffContent="关闭" VerticalAlignment="Center" />
-                  </Grid>
-                </StackPanel>
-              </Border>
-
               <!-- Native Engines -->
               <Border Background="{DynamicResource GlassControlBrush}" CornerRadius="14" Padding="14">
                 <StackPanel Spacing="8">

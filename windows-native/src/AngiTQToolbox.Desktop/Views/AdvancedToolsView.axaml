@@ -5,10 +5,13 @@
              x:Class="AngiTQToolbox.Desktop.Views.AdvancedToolsView"
              x:DataType="vm:AdvancedToolsViewModel">
 
-  <Grid RowDefinitions="Auto,Auto,*">
-    <!-- ==================== HUB SCREEN (8 COLOR-ACCENTED LIQUIDGLASS CARDS) ==================== -->
-    <ScrollViewer Grid.RowSpan="3" IsVisible="{Binding IsHubVisible}" Padding="20,18" IsScrollInertiaEnabled="True">
-      <StackPanel Spacing="16" MaxWidth="1220" HorizontalAlignment="Center">
+  <Grid>
+    <!-- ==================== HUB SCREEN (12 COLOR-ACCENTED LIQUIDGLASS CARDS, BOUNDED VIEWPORT SCROLL) ==================== -->
+    <ScrollViewer IsVisible="{Binding IsHubVisible}"
+                  VerticalScrollBarVisibility="Auto"
+                  HorizontalScrollBarVisibility="Disabled"
+                  IsScrollInertiaEnabled="True">
+      <StackPanel Spacing="16" MaxWidth="1220" HorizontalAlignment="Center" Margin="20,18,20,44">
         <!-- Upgraded Hero Banner -->
         <Border Classes="glass-card" Padding="22,18" CornerRadius="20">
           <Grid ColumnDefinitions="Auto,16,*,Auto">
@@ -120,8 +123,10 @@
       </StackPanel>
     </ScrollViewer>
 
+    <!-- ==================== ACTIVE TOOL WORKSPACE (SEPARATE SIBLING GRID SO HUB SCROLL NEVER CLIPS) ==================== -->
+    <Grid RowDefinitions="Auto,Auto,*" IsVisible="{Binding IsToolWorkspaceVisible}">
     <!-- ==================== ACTIVE TOOL TOP QUICK-SWITCH BAR ==================== -->
-    <Border Grid.Row="0" IsVisible="{Binding IsToolWorkspaceVisible}"
+    <Border Grid.Row="0"
             Classes="glass-card" Margin="16,12,16,0" Padding="12,8" CornerRadius="16">
       <Grid ColumnDefinitions="Auto,10,*">
         <Button Grid.Column="0" Classes="glass-btn" Padding="12,6" Command="{Binding ReturnToHubCommand}">
@@ -1352,6 +1357,7 @@
         </Border>
       </Grid>
 
+    </Grid>
     </Grid>
   </Grid>
 </UserControl>
