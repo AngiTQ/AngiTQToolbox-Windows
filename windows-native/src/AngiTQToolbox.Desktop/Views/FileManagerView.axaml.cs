@@ -5,6 +5,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Platform.Storage;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -83,12 +85,13 @@ public partial class FileManagerView : UserControl
     {
         var vm = Vm;
         if (vm == null) return;
-        var files = e.Data.GetFiles();
+        var files = e.DataTransfer.TryGetFiles();
         if (files == null) return;
         var paths = new List<string>();
         foreach (var f in files)
         {
-            if (f.Path.IsFile) paths.Add(f.Path.LocalPath);
+            string? local = f.TryGetLocalPath();
+            if (!string.IsNullOrEmpty(local)) paths.Add(local);
         }
         if (paths.Count > 0) vm.HandleDroppedPaths(paths);
     }

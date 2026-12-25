@@ -211,7 +211,7 @@
             <!-- Row 2: Search Box | Paste(N) | 真伪分卷/后缀纠错 | Sort ↑/↓ + Hidden | Grid/List Toggle -->
             <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto">
               <Grid Grid.Column="0">
-                <TextBox Text="{Binding SearchQuery}" Watermark="搜索当前目录文件..."
+                <TextBox Text="{Binding SearchQuery}" PlaceholderText="搜索当前目录文件..."
                          VerticalContentAlignment="Center" Height="34" FontSize="12.5" Padding="10,0,30,0" />
                 <Button IsVisible="{Binding HasSearchQuery}" Command="{Binding ClearSearchCommand}"
                         Classes="crumb-btn" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,4,0" Padding="5">
@@ -606,7 +606,7 @@
 
               <!-- Password + Show/Hide + Remember -->
               <Grid IsVisible="{Binding CompressSupportsEncryption}" ColumnDefinitions="*,Auto,Auto">
-                <TextBox Grid.Column="0" Text="{Binding CompressPassword}" PasswordChar="{Binding CompressPasswordChar}" Watermark="压缩密码（留空不加密）" />
+                <TextBox Grid.Column="0" Text="{Binding CompressPassword}" PasswordChar="{Binding CompressPasswordChar}" PlaceholderText="压缩密码（留空不加密）" />
                 <Button Grid.Column="1" Margin="6,0,0,0" Classes="glass-btn" Command="{Binding ToggleCompressShowPwdCommand}" Content="显隐" FontSize="12" />
                 <CheckBox Grid.Column="2" Margin="8,0,0,0" IsChecked="{Binding CompressRememberPassword}" Content="记住密码" FontSize="12" VerticalAlignment="Center" />
               </Grid>
@@ -629,7 +629,7 @@
                       <Button Classes="chip" Margin="0,0,0,6" Content="4GB" Command="{Binding ApplySplitPresetCommand}" CommandParameter="4:GB" />
                     </WrapPanel>
                     <Grid ColumnDefinitions="*,Auto,Auto,Auto">
-                      <TextBox Grid.Column="0" Text="{Binding CompressSplitValue}" Watermark="分卷大小" />
+                      <TextBox Grid.Column="0" Text="{Binding CompressSplitValue}" PlaceholderText="分卷大小" />
                       <Button Grid.Column="1" Margin="6,0,0,0" Classes="chip" Classes.active="{Binding IsSplitKb}" Content="KB" Command="{Binding SelectSplitUnitCommand}" CommandParameter="KB" />
                       <Button Grid.Column="2" Margin="4,0,0,0" Classes="chip" Classes.active="{Binding IsSplitMb}" Content="MB" Command="{Binding SelectSplitUnitCommand}" CommandParameter="MB" />
                       <Button Grid.Column="3" Margin="4,0,0,0" Classes="chip" Classes.active="{Binding IsSplitGb}" Content="GB" Command="{Binding SelectSplitUnitCommand}" CommandParameter="GB" />
@@ -659,9 +659,9 @@
             <RadioButton GroupName="BatchMode" IsChecked="{Binding BatchCompressMerged}" Content="合并为一个压缩包" />
             <RadioButton GroupName="BatchMode" IsChecked="{Binding BatchCompressSeparate}" Content="每个选中项分别打包" />
           </StackPanel>
-          <TextBox IsVisible="{Binding BatchCompressMerged}" Text="{Binding BatchCompressMergedName}" Watermark="合并包名称 (默认 yyyyMMdd)" />
+          <TextBox IsVisible="{Binding BatchCompressMerged}" Text="{Binding BatchCompressMergedName}" PlaceholderText="合并包名称 (默认 yyyyMMdd)" />
           <StackPanel Spacing="6" IsVisible="{Binding BatchCompressSupportsPassword}">
-            <TextBox Text="{Binding BatchCompressPassword}" PasswordChar="•" Watermark="加密密码（可选，仅 ZIP / 7Z 支持）" />
+            <TextBox Text="{Binding BatchCompressPassword}" PasswordChar="•" PlaceholderText="加密密码（可选，仅 ZIP / 7Z 支持）" />
             <CheckBox IsChecked="{Binding BatchCompressRememberPassword}" Content="记住密码到常用词典" FontSize="12" />
           </StackPanel>
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
@@ -683,7 +683,7 @@
             <Button Grid.Column="1" Margin="8,0,0,0" Classes="glass-btn" Command="{Binding PickExtractDestDirCommand}" Content="选择目录..." />
           </Grid>
           <ComboBox ItemsSource="{Binding CodePageOptions}" SelectedIndex="{Binding ExtractCodePageIndex}" HorizontalAlignment="Stretch" />
-          <TextBox Text="{Binding ExtractPassword}" PasswordChar="•" Watermark="解压密码（可选，留空表示无密码）" />
+          <TextBox Text="{Binding ExtractPassword}" PasswordChar="•" PlaceholderText="解压密码（可选，留空表示无密码）" />
           <ItemsControl ItemsSource="{Binding CommonPasswords}">
             <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
@@ -739,7 +739,7 @@
             <CheckBox IsChecked="{Binding BatchExtractAutoPasswordBook}" Content="自动尝试常用密码本（按序匹配已存密码）" FontSize="12" />
             <CheckBox IsChecked="{Binding BatchExtractDeleteSource}" Content="每组解压成功后删除原压缩包与分卷" FontSize="12" />
           </StackPanel>
-          <TextBox Text="{Binding BatchExtractPassword}" PasswordChar="•" Watermark="预设密码（可选，留空表示无密码）" />
+          <TextBox Text="{Binding BatchExtractPassword}" PasswordChar="•" PlaceholderText="预设密码（可选，留空表示无密码）" />
           <ItemsControl ItemsSource="{Binding CommonPasswords}">
             <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
@@ -778,7 +778,7 @@
           <Border Background="{DynamicResource GlassControlBrush}" CornerRadius="10" Padding="10,8">
             <TextBlock Text="{Binding BatchRecoveryError}" FontSize="12" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" />
           </Border>
-          <TextBox Text="{Binding BatchRecoveryPassword}" PasswordChar="•" Watermark="输入正确密码..." />
+          <TextBox Text="{Binding BatchRecoveryPassword}" PasswordChar="•" PlaceholderText="输入正确密码..." />
           <CheckBox IsChecked="{Binding BatchRecoveryApplyToAll}" Content="将此密码应用于后续剩余压缩包并加入常用词典" FontSize="12" />
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
             <Button Classes="danger" Command="{Binding BatchRecoveryAbortCommand}" Content="全部中止" />
@@ -961,7 +961,7 @@
               <Button Grid.Column="1" Classes="chip" Padding="8,3" FontSize="11" Content="重置为副本名"
                       Command="{Binding PasteConflictResetCopyNameCommand}" />
             </Grid>
-            <TextBox Text="{Binding PasteConflictCustomName}" Watermark="输入新的文件或文件夹名称..." />
+            <TextBox Text="{Binding PasteConflictCustomName}" PlaceholderText="输入新的文件或文件夹名称..." />
             <TextBlock IsVisible="{Binding PasteConflictHasError}" Text="{Binding PasteConflictErrorText}"
                        FontSize="11.5" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" />
           </StackPanel>
@@ -1035,7 +1035,7 @@
             <Button Grid.Column="1" Classes="glass-btn" Command="{Binding ClosePreviewModalCommand}" Content="关闭" />
           </Grid>
           <Grid Grid.Row="1" ColumnDefinitions="*,Auto" Margin="0,10">
-            <TextBox Grid.Column="0" Text="{Binding PreviewFilter}" Watermark="搜索压缩包内部路径或文件名..." VerticalContentAlignment="Center" />
+            <TextBox Grid.Column="0" Text="{Binding PreviewFilter}" PlaceholderText="搜索压缩包内部路径或文件名..." VerticalContentAlignment="Center" />
             <Button Grid.Column="1" Margin="8,0,0,0" Classes="glass-btn" Command="{Binding PreviewSelectAllCommand}" Content="全选/取消" />
           </Grid>
           <ListBox Grid.Row="2" ItemsSource="{Binding PreviewEntries}" Background="Transparent" BorderThickness="0">
@@ -1075,7 +1075,7 @@
             <Button Grid.Column="4" Margin="8,0,0,0" Classes="glass-btn" Command="{Binding CloseHexModalCommand}" Content="退出查看" />
           </Grid>
           <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" Margin="0,10,0,0" IsVisible="{Binding HexIsTextMode}">
-            <TextBox Grid.Column="0" Text="{Binding HexSearchKeyword}" Watermark="全文跨页搜索关键词..." VerticalContentAlignment="Center" />
+            <TextBox Grid.Column="0" Text="{Binding HexSearchKeyword}" PlaceholderText="全文跨页搜索关键词..." VerticalContentAlignment="Center" />
             <Button Grid.Column="1" Margin="8,0,0,0" Classes="glass-btn" Command="{Binding SearchInHexFileCommand}" Content="查找" />
             <Button Grid.Column="2" Margin="8,0,0,0" Classes="primary" Command="{Binding SaveHexTextCommand}" Content="保存更改" IsVisible="{Binding HexIsEditMode}" />
           </Grid>

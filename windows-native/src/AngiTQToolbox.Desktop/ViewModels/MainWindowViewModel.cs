@@ -164,7 +164,7 @@ public sealed class MainWindowViewModel : ViewModelBase
 
     public string AppTitle => "AngiTQ工具箱 v3.0.2";
     public string VersionTag => "v3.0.2";
-    public string ArchBadge => $"Windows {RuntimeInformation.OSArchitecture} · .NET 9 NativeAOT";
+    public string ArchBadge => $"Windows {RuntimeInformation.OSArchitecture} · .NET 11 NativeAOT";
 
     public ObservableCollection<string> CommonPasswords { get; }
     public ObservableCollection<BackgroundTaskItem> ActiveTasks { get; } = new();

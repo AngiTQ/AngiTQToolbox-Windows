@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input.Platform;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using AngiTQToolbox.Core.Archive;

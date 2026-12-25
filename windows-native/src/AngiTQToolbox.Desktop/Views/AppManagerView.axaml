@@ -60,7 +60,7 @@
                           Width="13" Height="13" Foreground="{DynamicResource TextSecondaryBrush}"
                           VerticalAlignment="Center" Margin="0,0,5,0" />
                 <TextBox Grid.Column="1" Background="Transparent" BorderThickness="0" Padding="2,5"
-                         FontSize="12" Watermark="搜索软件、发布者..." Text="{Binding SearchQuery}"
+                         FontSize="12" PlaceholderText="搜索软件、发布者..." Text="{Binding SearchQuery}"
                          VerticalAlignment="Center" />
                 <Button Grid.Column="2" Classes="icon-circle" Width="22" Height="22" Padding="0"
                         Command="{Binding ClearSearchCommand}" IsVisible="{Binding SearchQuery.Length}"
@@ -148,7 +148,7 @@
       <StackPanel Spacing="12" MaxWidth="1040">
         <Border Classes="glass-card" Padding="16">
           <Grid ColumnDefinitions="*,8,Auto,8,Auto,8,Auto">
-            <TextBox Grid.Column="0" Watermark="选择 .apk / .xapk / .apks 安装包路径..." Text="{Binding ApkFilePath}" />
+            <TextBox Grid.Column="0" PlaceholderText="选择 .apk / .xapk / .apks 安装包路径..." Text="{Binding ApkFilePath}" />
             <Button Grid.Column="2" Classes="glass-btn" Content="选择安装包" Command="{Binding PickApkFileCommand}" />
             <Button Grid.Column="4" Classes="primary" Content="深度解析" Command="{Binding AnalyzeApkCommand}" />
             <Button Grid.Column="6" Classes="glass-btn" Content="解包安装包" Command="{Binding UnpackApkCommand}" />

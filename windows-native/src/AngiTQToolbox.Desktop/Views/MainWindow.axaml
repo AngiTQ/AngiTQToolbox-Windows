@@ -188,7 +188,7 @@
                   <TextBlock Text="{Binding EngineSummary}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
                   <TextBlock Text="{Binding FfmpegSummary}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
                   <Grid ColumnDefinitions="*,Auto,Auto" Margin="0,4,0,0">
-                    <TextBox Grid.Column="0" Watermark="自定义 ffmpeg.exe 路径（留空自动探测）" Text="{Binding CustomFfmpegPath}" Margin="0,0,6,0" />
+                    <TextBox Grid.Column="0" PlaceholderText="自定义 ffmpeg.exe 路径（留空自动探测）" Text="{Binding CustomFfmpegPath}" Margin="0,0,6,0" />
                     <Button Grid.Column="1" Classes="glass-btn" Content="选择..." Margin="0,0,6,0" Command="{Binding PickFfmpegPathCommand}" />
                     <Button Grid.Column="2" Classes="glass-btn" Content="保存并检测" Command="{Binding SaveFfmpegPathCommand}" />
                   </Grid>
@@ -213,7 +213,7 @@
                   </Grid>
 
                   <Grid ColumnDefinitions="*,Auto">
-                    <TextBox Grid.Column="0" Watermark="添加新常用密码..." Text="{Binding NewCommonPassword}" Margin="0,0,8,0" />
+                    <TextBox Grid.Column="0" PlaceholderText="添加新常用密码..." Text="{Binding NewCommonPassword}" Margin="0,0,8,0" />
                     <Button Grid.Column="1" Classes="primary" Content="添加" Command="{Binding AddCommonPasswordCommand}" />
                   </Grid>
 
@@ -272,7 +272,7 @@
             </StackPanel>
           </ScrollViewer>
 
-          <TextBlock Grid.Row="2" Text="AngiTQ工具箱 v3.0.2 · .NET 9 NativeAOT + Avalonia + C++ Core (7-Zip 26.06 / UnRAR 7.30)"
+          <TextBlock Grid.Row="2" Text="AngiTQ工具箱 v3.0.2 · .NET 11 NativeAOT + Avalonia 12 + C++ Core (7-Zip 26.06 / UnRAR 7.30)"
                      FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" Margin="0,12,0,0" />
         </Grid>
       </Border>

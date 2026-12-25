@@ -1,6 +1,6 @@
-# AngiTQ工具箱 Windows 原生版 v3.0.2 (.NET 9 NativeAOT + Avalonia + C++ Core)
+# AngiTQ工具箱 Windows 原生版 v3.0.2 (.NET 11 NativeAOT + Avalonia + C++ Core)
 
-本目录AngiTQ工具箱 Windows 端从 Kotlin/JVM 迁移至 **原生编译 (.NET 9 NativeAOT) + Avalonia 11 LiquidGlass UI + 原生 C++ 核心 (`angitq-core.dll`)** 的全新 v3.0.2 架构，专为 **Windows x64** 与 **Windows ARM64（骁龙 Snapdragon X 等设备）** 打造：
+本目录AngiTQ工具箱 Windows 端从 Kotlin/JVM 迁移至 **原生编译 (.NET 11 NativeAOT) + Avalonia 12 LiquidGlass UI + 原生 C++ 核心 (`angitq-core.dll`)** 的全新 v3.0.2 架构，专为 **Windows x64** 与 **Windows ARM64（骁龙 Snapdragon X 等设备）** 打造：
 
 - **毫秒级冷启动（~0.2s–0.4s）**：彻底告别 JVM 启动、类加载、JIT 预热开销，ARM64 端提升最显著。
 - **零反射 / 100% NativeAOT**：全量采用 `[LibraryImport]` P/Invoke、`[UnmanagedCallersOnly]` 回调跳板、`[JsonSerializable]` 源生成 JSON 及 Avalonia 编译期绑定 (`x:DataType`)。

@@ -126,7 +126,7 @@
 
             <!-- Search + New Folder + Select All -->
             <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto">
-              <TextBox Text="{Binding SearchQuery}" Watermark="按文件名筛选当前目录..." Height="36" VerticalContentAlignment="Center" FontSize="12.5" />
+              <TextBox Text="{Binding SearchQuery}" PlaceholderText="按文件名筛选当前目录..." Height="36" VerticalContentAlignment="Center" FontSize="12.5" />
               <Button Grid.Column="1" Margin="8,0,0,0" Classes="glass-btn" IsVisible="{Binding CanCreateNewFolder}"
                       Command="{Binding ToggleNewFolderCommand}" Content="+ 新建文件夹" FontSize="12" Padding="12,6" />
               <Button Grid.Column="2" Margin="8,0,0,0" Classes="glass-btn" IsVisible="{Binding IsMultiMode}"
@@ -140,7 +140,7 @@
                     CornerRadius="12" Padding="10,8">
               <StackPanel Spacing="6">
                 <Grid ColumnDefinitions="*,8,Auto,8,Auto">
-                  <TextBox Grid.Column="0" Text="{Binding NewFolderName}" Watermark="输入新文件夹名称（回车创建并进入）..."
+                  <TextBox Grid.Column="0" Text="{Binding NewFolderName}" PlaceholderText="输入新文件夹名称（回车创建并进入）..."
                            Height="34" VerticalContentAlignment="Center" FontSize="12.5" KeyDown="OnNewFolderKeyDown" />
                   <Button Grid.Column="2" Classes="primary" Command="{Binding ConfirmNewFolderCommand}" Content="创建并进入" Padding="12,5" FontSize="12" />
                   <Button Grid.Column="4" Classes="glass-btn" Command="{Binding CancelNewFolderCommand}" Content="取消" Padding="10,5" FontSize="12" />

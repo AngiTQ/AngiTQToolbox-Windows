@@ -84,11 +84,9 @@ public static class VideoToAnimEngine
         if (proc == null) return new OperationResult(false, "无法启动 FFmpeg 进程");
         onProgress?.Invoke(0.15f, $"正在生成 {label}: {Path.GetFileName(inputPath)}...");
         var errLines = new List<string>();
-        while (!proc.StandardError.EndOfStream)
+        while (await proc.StandardError.ReadLineAsync(ct) is { } line)
         {
             ct.ThrowIfCancellationRequested();
-            string? line = await proc.StandardError.ReadLineAsync(ct);
-            if (line == null) break;
             if (line.Contains("time=")) onProgress?.Invoke(0.6f, line.Trim());
             if (errLines.Count > 30) errLines.RemoveAt(0);
             errLines.Add(line);

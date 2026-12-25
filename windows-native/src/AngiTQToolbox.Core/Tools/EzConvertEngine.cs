@@ -135,11 +135,9 @@ public static class EzConvertEngine
 
         onProgress?.Invoke(0.15f, $"正在处理 {Path.GetFileName(inputPath)}...");
         var errLines = new List<string>();
-        while (!proc.StandardError.EndOfStream)
+        while (await proc.StandardError.ReadLineAsync(ct) is { } line)
         {
             ct.ThrowIfCancellationRequested();
-            string? line = await proc.StandardError.ReadLineAsync(ct);
-            if (line == null) break;
             if (line.Contains("time="))
                 onProgress?.Invoke(0.55f, line.Trim());
             if (errLines.Count > 40) errLines.RemoveAt(0);

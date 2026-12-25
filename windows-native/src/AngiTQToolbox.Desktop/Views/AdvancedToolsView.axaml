@@ -274,7 +274,7 @@
                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center"
                             IsVisible="{Binding IsBatchPasswordSupported}">
                   <TextBlock Text="归档密码：" VerticalAlignment="Center" FontSize="13" />
-                  <TextBox Width="240" PasswordChar="●" Watermark="留空则不加密（ZIP / 7Z 支持）" Text="{Binding BatchPassword}" />
+                  <TextBox Width="240" PasswordChar="●" PlaceholderText="留空则不加密（ZIP / 7Z 支持）" Text="{Binding BatchPassword}" />
                   <CheckBox Content="保存到常用密码本" IsChecked="{Binding BatchRememberPwd}" VerticalAlignment="Center" />
                 </StackPanel>
                 <TextBlock Grid.Column="0" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"
@@ -418,9 +418,9 @@
               <StackPanel Spacing="10" IsVisible="{Binding IsEzTrimMode}">
                 <Grid ColumnDefinitions="Auto,180,20,Auto,180">
                   <TextBlock Grid.Column="0" Text="开始时间：" VerticalAlignment="Center" Margin="0,0,8,0" />
-                  <TextBox Grid.Column="1" Watermark="例如 00:00:10" Text="{Binding EzStartTime}" />
+                  <TextBox Grid.Column="1" PlaceholderText="例如 00:00:10" Text="{Binding EzStartTime}" />
                   <TextBlock Grid.Column="3" Text="结束时间：" VerticalAlignment="Center" Margin="0,0,8,0" />
-                  <TextBox Grid.Column="4" Watermark="例如 00:01:30" Text="{Binding EzEndTime}" />
+                  <TextBox Grid.Column="4" PlaceholderText="例如 00:01:30" Text="{Binding EzEndTime}" />
                 </Grid>
                 <CheckBox Content="启用无损流拷贝裁剪（秒级完成，不重新编码）" IsChecked="{Binding EzLosslessTrim}" />
               </StackPanel>
@@ -429,9 +429,9 @@
               <StackPanel Spacing="10" IsVisible="{Binding IsEzGifMode}">
                 <Grid ColumnDefinitions="Auto,180,20,Auto,180">
                   <TextBlock Grid.Column="0" Text="起始时间：" VerticalAlignment="Center" Margin="0,0,8,0" />
-                  <TextBox Grid.Column="1" Watermark="可选 00:00:00" Text="{Binding EzStartTime}" />
+                  <TextBox Grid.Column="1" PlaceholderText="可选 00:00:00" Text="{Binding EzStartTime}" />
                   <TextBlock Grid.Column="3" Text="结束时间：" VerticalAlignment="Center" Margin="0,0,8,0" />
-                  <TextBox Grid.Column="4" Watermark="可选 00:00:08" Text="{Binding EzEndTime}" />
+                  <TextBox Grid.Column="4" PlaceholderText="可选 00:00:08" Text="{Binding EzEndTime}" />
                 </Grid>
                 <WrapPanel Orientation="Horizontal">
                   <TextBlock Text="帧率 FPS：" VerticalAlignment="Center" Margin="0,0,8,6" />
@@ -500,7 +500,7 @@
               </WrapPanel>
 
               <Grid ColumnDefinitions="*,Auto,Auto">
-                <TextBox Grid.Column="0" Watermark="选择包含 .m4s / entry.json / .videoInfo 的缓存根目录" Text="{Binding BiliCacheRoot}" Margin="0,0,8,0" />
+                <TextBox Grid.Column="0" PlaceholderText="选择包含 .m4s / entry.json / .videoInfo 的缓存根目录" Text="{Binding BiliCacheRoot}" Margin="0,0,8,0" />
                 <Button Grid.Column="1" Classes="glass-btn" Content="选择目录" Margin="0,0,8,0" Command="{Binding BiliPickCacheRootCommand}" />
                 <Button Grid.Column="2" Classes="primary" Content="扫描缓存任务" Command="{Binding BiliScanCommand}" />
               </Grid>
@@ -585,7 +585,7 @@
               <StackPanel Spacing="8">
                 <TextBlock Text="第 1 步 · 选择公开封面图片或视频" FontSize="15" FontWeight="Bold" />
                 <Grid ColumnDefinitions="*,Auto">
-                  <TextBox Grid.Column="0" Watermark="支持 JPG / PNG / WEBP / GIF / MP4 / MKV / MOV..." Text="{Binding CamoCoverPath}" Margin="0,0,8,0" />
+                  <TextBox Grid.Column="0" PlaceholderText="支持 JPG / PNG / WEBP / GIF / MP4 / MKV / MOV..." Text="{Binding CamoCoverPath}" Margin="0,0,8,0" />
                   <Button Grid.Column="1" Classes="primary" Content="选择封面文件" Command="{Binding CamoPickCoverCommand}" />
                 </Grid>
               </StackPanel>
@@ -603,7 +603,7 @@
                 </StackPanel>
                 <Grid ColumnDefinitions="Auto,260,16,Auto,*,Auto">
                   <TextBlock Grid.Column="0" Text="隐藏密码：" VerticalAlignment="Center" Margin="0,0,8,0" />
-                  <TextBox Grid.Column="1" PasswordChar="●" Watermark="留空则不加密" Text="{Binding CamoPassword}" />
+                  <TextBox Grid.Column="1" PasswordChar="●" PlaceholderText="留空则不加密" Text="{Binding CamoPassword}" />
                   <TextBlock Grid.Column="3" Text="输出目录：" VerticalAlignment="Center" Margin="0,0,8,0" />
                   <TextBox Grid.Column="4" Text="{Binding CamoOutputDir}" Margin="0,0,8,0" />
                   <Button Grid.Column="5" Classes="glass-btn" Content="选择目录" Command="{Binding CamoPickOutputDirCommand}" />
@@ -653,7 +653,7 @@
             <StackPanel Spacing="12">
               <TextBlock Text="智能尾部归档探测与一键还原" FontSize="16" FontWeight="Bold" />
               <Grid ColumnDefinitions="*,Auto">
-                <TextBox Grid.Column="0" Watermark="选择疑似包含隐藏归档的图片或视频" Text="{Binding CamoRestoreFile}" Margin="0,0,8,0" />
+                <TextBox Grid.Column="0" PlaceholderText="选择疑似包含隐藏归档的图片或视频" Text="{Binding CamoRestoreFile}" Margin="0,0,8,0" />
                 <Button Grid.Column="1" Classes="primary" Content="选择并自动探测" Command="{Binding CamoPickRestoreFileCommand}" />
               </Grid>
 
@@ -663,7 +663,7 @@
 
               <Grid ColumnDefinitions="Auto,240,16,Auto,*,Auto">
                 <TextBlock Grid.Column="0" Text="解压密码：" VerticalAlignment="Center" Margin="0,0,8,0" />
-                <TextBox Grid.Column="1" PasswordChar="●" Watermark="仅直接解压时填写" Text="{Binding CamoRestorePassword}" />
+                <TextBox Grid.Column="1" PasswordChar="●" PlaceholderText="仅直接解压时填写" Text="{Binding CamoRestorePassword}" />
                 <TextBlock Grid.Column="3" Text="输出目录：" VerticalAlignment="Center" Margin="0,0,8,0" />
                 <TextBox Grid.Column="4" Text="{Binding CamoRestoreOutputDir}" Margin="0,0,8,0" />
                 <Button Grid.Column="5" Classes="glass-btn" Content="选择目录" Command="{Binding CamoPickRestoreOutputDirCommand}" />
@@ -697,7 +697,7 @@
                       HorizontalAlignment="Stretch" Height="40" VerticalContentAlignment="Center"
                       FontSize="12.5" FontWeight="SemiBold" />
             <TextBox Grid.Column="2" Text="{Binding ConfusionKeyText}"
-                     Watermark="{Binding ConfusionKeyWatermark}"
+                     PlaceholderText="{Binding ConfusionKeyWatermark}"
                      Height="40" VerticalContentAlignment="Center"
                      FontSize="12.5" FontWeight="SemiBold" />
           </Grid>
@@ -902,15 +902,15 @@
                 <TextBlock Text="无损编辑核心 EXIF 字段 (仅重写 JPEG APP1 段，不重压缩像素)" FontSize="14.5" FontWeight="Bold" />
                 <Grid ColumnDefinitions="130,*,16,110,*">
                   <TextBlock Grid.Column="0" Text="拍摄时间：" VerticalAlignment="Center" />
-                  <TextBox Grid.Column="1" Watermark="YYYY:MM:DD HH:MM:SS" Text="{Binding ExifDateTimeOriginal}" />
+                  <TextBox Grid.Column="1" PlaceholderText="YYYY:MM:DD HH:MM:SS" Text="{Binding ExifDateTimeOriginal}" />
                   <TextBlock Grid.Column="3" Text="相机品牌：" VerticalAlignment="Center" />
-                  <TextBox Grid.Column="4" Watermark="例如 Sony / Canon / Apple" Text="{Binding ExifMake}" />
+                  <TextBox Grid.Column="4" PlaceholderText="例如 Sony / Canon / Apple" Text="{Binding ExifMake}" />
                 </Grid>
                 <Grid ColumnDefinitions="130,*,16,110,*">
                   <TextBlock Grid.Column="0" Text="设备型号：" VerticalAlignment="Center" />
-                  <TextBox Grid.Column="1" Watermark="例如 ILCE-7M4 / iPhone 16 Pro" Text="{Binding ExifModel}" />
+                  <TextBox Grid.Column="1" PlaceholderText="例如 ILCE-7M4 / iPhone 16 Pro" Text="{Binding ExifModel}" />
                   <TextBlock Grid.Column="3" Text="软件标识：" VerticalAlignment="Center" />
-                  <TextBox Grid.Column="4" Watermark="例如 AngiTQToolbox" Text="{Binding ExifSoftware}" />
+                  <TextBox Grid.Column="4" PlaceholderText="例如 AngiTQToolbox" Text="{Binding ExifSoftware}" />
                 </Grid>
 
                 <WrapPanel Orientation="Horizontal" Margin="0,4,0,0">
@@ -976,7 +976,7 @@
             <!-- Template + Placeholder Quick Chips -->
             <Grid ColumnDefinitions="Auto,*,12,Auto">
               <TextBlock Grid.Column="0" Text="命名模板：" VerticalAlignment="Center" Margin="0,0,8,0" />
-              <TextBox Grid.Column="1" Text="{Binding RenameTemplate}" Watermark="{}{name}" />
+              <TextBox Grid.Column="1" Text="{Binding RenameTemplate}" PlaceholderText="{}{name}" />
               <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6">
                 <Button Classes="chip" Content="+ 原名 {name}" Command="{Binding RenameInsertPlaceholderCommand}" CommandParameter="{}{name}" />
                 <Button Classes="chip" Content="+ 序号 {num}" Command="{Binding RenameInsertPlaceholderCommand}" CommandParameter="{}{num}" />
@@ -1002,7 +1002,7 @@
               <TextBlock Text="后缀：" VerticalAlignment="Center" Margin="0,0,4,6" />
               <TextBox Width="100" Text="{Binding RenameSuffix}" Margin="0,0,10,6" />
               <TextBlock Text="新扩展名：" VerticalAlignment="Center" Margin="0,0,4,6" />
-              <TextBox Width="80" Watermark="如 jpg" Text="{Binding RenameNewExt}" Margin="0,0,0,6" />
+              <TextBox Width="80" PlaceholderText="如 jpg" Text="{Binding RenameNewExt}" Margin="0,0,0,6" />
             </WrapPanel>
 
             <!-- Find/Replace + CaseMode -->
@@ -1215,16 +1215,16 @@
               </StackPanel>
               <StackPanel Spacing="4">
                 <TextBlock Text="最大边长限制 (px，0 表示不限)" FontSize="12" FontWeight="SemiBold" />
-                <TextBox Text="{Binding ImgBatchMaxDimText}" Watermark="例如 1920 或 0" />
+                <TextBox Text="{Binding ImgBatchMaxDimText}" PlaceholderText="例如 1920 或 0" />
               </StackPanel>
               <Grid ColumnDefinitions="*,8,*">
                 <StackPanel Spacing="4">
                   <TextBlock Text="文件名前缀" FontSize="12" FontWeight="SemiBold" />
-                  <TextBox Text="{Binding ImgBatchPrefix}" Watermark="可选" />
+                  <TextBox Text="{Binding ImgBatchPrefix}" PlaceholderText="可选" />
                 </StackPanel>
                 <StackPanel Grid.Column="2" Spacing="4">
                   <TextBlock Text="文件名后缀" FontSize="12" FontWeight="SemiBold" />
-                  <TextBox Text="{Binding ImgBatchSuffix}" Watermark="可选" />
+                  <TextBox Text="{Binding ImgBatchSuffix}" PlaceholderText="可选" />
                 </StackPanel>
               </Grid>
               <CheckBox Content="使用 001 / 002 顺序编号命名" IsChecked="{Binding ImgBatchSeqNumbering}" />
@@ -1249,7 +1249,7 @@
             <TextBlock Text="视频转动图 (高清双遍调色板 GIF / 动态 AVIF)" FontSize="16.5" FontWeight="Bold" />
             <Grid ColumnDefinitions="Auto,*,Auto">
               <TextBlock Text="源视频文件：" VerticalAlignment="Center" FontWeight="SemiBold" Margin="0,0,8,0" />
-              <TextBox Grid.Column="1" Text="{Binding AnimInputPath}" Watermark="请选择 MP4 / MKV / MOV / WEBM 等视频文件..." Margin="0,0,8,0" />
+              <TextBox Grid.Column="1" Text="{Binding AnimInputPath}" PlaceholderText="请选择 MP4 / MKV / MOV / WEBM 等视频文件..." Margin="0,0,8,0" />
               <Button Grid.Column="2" Classes="primary" Content="选择视频..." Command="{Binding AnimPickInputCommand}" />
             </Grid>
             <Grid ColumnDefinitions="Auto,*,Auto">
@@ -1267,11 +1267,11 @@
             <Grid ColumnDefinitions="*,14,*,14,*">
               <StackPanel Spacing="4">
                 <TextBlock Text="开始时间 (HH:MM:SS)" FontSize="12" FontWeight="SemiBold" />
-                <TextBox Text="{Binding AnimStartTime}" Watermark="00:00:00" />
+                <TextBox Text="{Binding AnimStartTime}" PlaceholderText="00:00:00" />
               </StackPanel>
               <StackPanel Grid.Column="2" Spacing="4">
                 <TextBlock Text="截取时长 (秒)" FontSize="12" FontWeight="SemiBold" />
-                <TextBox Text="{Binding AnimDurationText}" Watermark="5" />
+                <TextBox Text="{Binding AnimDurationText}" PlaceholderText="5" />
               </StackPanel>
               <StackPanel Grid.Column="4" Spacing="4">
                 <TextBlock Text="循环次数 (0=无限)" FontSize="12" FontWeight="SemiBold" />
@@ -1303,7 +1303,7 @@
             </StackPanel>
             <StackPanel Orientation="Horizontal" Spacing="10">
               <CheckBox Content="启用绿幕/纯色透明抠图 (ChromaKey)" IsChecked="{Binding AnimEnableChromaKey}" VerticalAlignment="Center" />
-              <TextBox Width="120" Text="{Binding AnimChromaColor}" Watermark="0x00FF00" IsVisible="{Binding AnimEnableChromaKey}" />
+              <TextBox Width="120" Text="{Binding AnimChromaColor}" PlaceholderText="0x00FF00" IsVisible="{Binding AnimEnableChromaKey}" />
             </StackPanel>
             <Button Classes="primary" Content="开始生成动图" Padding="24,10" HorizontalAlignment="Left" Command="{Binding RunVideoToAnimCommand}" />
           </StackPanel>

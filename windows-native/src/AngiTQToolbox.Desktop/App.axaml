@@ -26,6 +26,9 @@
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="CornerRadius" Value="24" />
       <Setter Property="BoxShadow" Value="{DynamicResource CapsuleShadow}" />
+      <Setter Property="BackdropEffect">
+        <BlurEffect Radius="18" />
+      </Setter>
     </Style>
 
     <Style Selector="Border.glass-sidebar">
@@ -195,7 +198,7 @@
             <GradientStop Color="#CCFFFFFF" Offset="0" />
             <GradientStop Color="#2E4F46E5" Offset="1" />
           </LinearGradientBrush>
-          <SolidColorBrush x:Key="GlassCapsuleBrush" Color="#F2FFFFFF" />
+          <SolidColorBrush x:Key="GlassCapsuleBrush" Color="#DCFFFFFF" />
           <SolidColorBrush x:Key="GlassCapsuleBorderBrush" Color="#344F46E5" />
           <SolidColorBrush x:Key="GlassSubtleBorderBrush" Color="#220F172A" />
           <SolidColorBrush x:Key="GlassControlBrush" Color="#F1F5F9" />
@@ -232,7 +235,7 @@
             <GradientStop Color="#55A5B4FC" Offset="0" />
             <GradientStop Color="#28CBD5E1" Offset="1" />
           </LinearGradientBrush>
-          <SolidColorBrush x:Key="GlassCapsuleBrush" Color="#F0181D2E" />
+          <SolidColorBrush x:Key="GlassCapsuleBrush" Color="#D4181D2E" />
           <SolidColorBrush x:Key="GlassCapsuleBorderBrush" Color="#55A5B4FC" />
           <SolidColorBrush x:Key="GlassSubtleBorderBrush" Color="#3B455E" />
           <SolidColorBrush x:Key="GlassControlBrush" Color="#23293D" />
