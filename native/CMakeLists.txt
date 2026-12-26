@@ -578,6 +578,7 @@ if(WIN32)
         ${LZMA_C_DIR}/CpuArch.c
     )
 
+    set_source_files_properties(installer/AngiTQSetup.rc PROPERTIES COMPILE_FLAGS "/c65001")
     add_executable(AngiTQSetup WIN32
         installer/AngiTQSetup.cpp
         installer/AngiTQSetup.rc

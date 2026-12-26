@@ -3,6 +3,8 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
     <AssemblyName>AngiTQToolbox</AssemblyName>
+    <AssemblyTitle>AngiTQ工具箱Windows版</AssemblyTitle>
+    <Description>AngiTQ工具箱Windows版</Description>
     <RootNamespace>AngiTQToolbox.Desktop</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app_icon.ico</ApplicationIcon>

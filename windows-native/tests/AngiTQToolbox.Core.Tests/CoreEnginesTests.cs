@@ -818,4 +818,41 @@ public class CoreEnginesTests
         FfmpegLocator.ApplyOfflineProtocolArgs(args);
         Assert.Equal(["-protocol_whitelist", "file,pipe"], args);
     }
+
+    [Fact]
+    public void FfmpegProgressTracker_ParsesDurationAndTrimmedProgressAccurately()
+    {
+        // Full transcode: 100s input, 25s processed -> 25%
+        var fullTracker = new FfmpegProgressTracker();
+        Assert.False(fullTracker.TryProcessStderrLine("  Duration: 00:01:40.00, start: 0.000000, bitrate: 1500 kb/s", out _, out _));
+        Assert.True(fullTracker.TryProcessStderrLine("frame=  600 fps= 60 q=23.0 size= 2048kB time=00:00:25.00 bitrate= 671.0kbits/s speed=2.50x", out float p1, out string s1));
+        Assert.InRange(p1, 0.24f, 0.26f);
+        Assert.Contains("25%", s1);
+        Assert.Contains("2.50x", s1);
+
+        // Monotonic guard: stale/out-of-order lower timestamp never drops progress backward
+        Assert.True(fullTracker.TryProcessStderrLine("frame=  500 time=00:00:10.00 speed=2.10x", out float pMonotonic, out _));
+        Assert.Equal(p1, pMonotonic);
+
+        // Trimmed transcode: -ss 00:00:10 -to 00:00:30 on 100s clip -> target 20s, time=10s -> 50%
+        var trimTracker = new FfmpegProgressTracker(startTime: "00:00:10", endTime: "00:00:30");
+        trimTracker.TryProcessStderrLine("  Duration: 00:01:40.00, start: 0.000000", out _, out _);
+        Assert.Equal(20.0, trimTracker.TargetDurationSeconds);
+        Assert.True(trimTracker.TryProcessStderrLine("frame=  240 time=00:00:10.00 speed=1.80x", out float pTrim, out string sTrim));
+        Assert.InRange(pTrim, 0.49f, 0.51f);
+        Assert.Contains("50%", sTrim);
+
+        // Explicit -t duration (e.g., VideoToAnim 5s clip): target clamped to min(explicit, remaining)
+        var animTracker = new FfmpegProgressTracker(startTime: "00:00:10", explicitDurationSeconds: 5.0);
+        animTracker.TryProcessStderrLine("  Duration: 00:01:00.00, start: 0.000000", out _, out _);
+        Assert.Equal(5.0, animTracker.TargetDurationSeconds);
+        Assert.True(animTracker.TryProcessStderrLine("frame=   60 time=00:00:04.00 speed=1.20x", out float pAnim, out _));
+        Assert.InRange(pAnim, 0.79f, 0.81f);
+
+        // Multi-stream muxing (Bilibili): keeps max input duration
+        var muxTracker = new FfmpegProgressTracker();
+        muxTracker.TryProcessStderrLine("  Duration: 00:02:00.00, start: 0.000000", out _, out _);
+        muxTracker.TryProcessStderrLine("  Duration: 00:02:00.50, start: 0.000000", out _, out _);
+        Assert.Equal(120.5, muxTracker.TargetDurationSeconds);
+    }
 }

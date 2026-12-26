@@ -123,6 +123,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "AngiTQPacker failed" }
           & ./AngiTQToolbox-3.0.2.exe --verify-payload
           if ($LASTEXITCODE -ne 0) { throw "Installer self-verification failed" }
+          function Assert-VersionInfo([string]$Path) {
+            $vi = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path $Path).Path)
+            Write-Host ("VersionInfo [{0}]: FileDescription='{1}' | ProductName='{2}' | FileVersion='{3}'" -f $Path, $vi.FileDescription, $vi.ProductName, $vi.FileVersion)
+            if ($vi.FileDescription -ne "AngiTQ工具箱Windows版") { throw "Unexpected FileDescription for ${Path}: '$($vi.FileDescription)'" }
+            if ($vi.ProductName -ne "AngiTQ工具箱") { throw "Unexpected ProductName for ${Path}: '$($vi.ProductName)'" }
+            if ($vi.FileVersion -notlike "3.0.2*") { throw "Unexpected FileVersion for ${Path}: '$($vi.FileVersion)'" }
+          }
+          Assert-VersionInfo "dist-v3-x64/AngiTQToolbox.exe"
+          Assert-VersionInfo "AngiTQToolbox-3.0.2.exe"
           Get-Item AngiTQToolbox-v3.0.2-Windows-x64-Portable.zip, AngiTQToolbox-3.0.2.exe | Format-Table Name, Length
 
       - name: Publish x64 NativeAOT Release Assets
@@ -287,6 +296,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "AngiTQPacker failed" }
           & ./AngiTQToolbox-3.0.2-arm64.exe --verify-payload
           if ($LASTEXITCODE -ne 0) { throw "Installer self-verification failed" }
+          function Assert-VersionInfo([string]$Path) {
+            $vi = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path $Path).Path)
+            Write-Host ("VersionInfo [{0}]: FileDescription='{1}' | ProductName='{2}' | FileVersion='{3}'" -f $Path, $vi.FileDescription, $vi.ProductName, $vi.FileVersion)
+            if ($vi.FileDescription -ne "AngiTQ工具箱Windows版") { throw "Unexpected FileDescription for ${Path}: '$($vi.FileDescription)'" }
+            if ($vi.ProductName -ne "AngiTQ工具箱") { throw "Unexpected ProductName for ${Path}: '$($vi.ProductName)'" }
+            if ($vi.FileVersion -notlike "3.0.2*") { throw "Unexpected FileVersion for ${Path}: '$($vi.FileVersion)'" }
+          }
+          Assert-VersionInfo "dist-v3-arm64/AngiTQToolbox.exe"
+          Assert-VersionInfo "AngiTQToolbox-3.0.2-arm64.exe"
           Get-Item AngiTQToolbox-v3.0.2-Windows-arm64-Portable.zip, AngiTQToolbox-3.0.2-arm64.exe | Format-Table Name, Length
 
       - name: Publish ARM64 NativeAOT Release Assets

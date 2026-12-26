@@ -46,7 +46,7 @@ public static class VideoToAnimEngine
         psi.ArgumentList.Add("-vf"); psi.ArgumentList.Add(gifFilter);
         psi.ArgumentList.Add("-loop"); psi.ArgumentList.Add(loop.ToString(CultureInfo.InvariantCulture));
         psi.ArgumentList.Add(outputPath);
-        return await ExecuteFfmpegProcessAsync(psi, inputPath, outputPath, "GIF 动图", onProgress, ct);
+        return await ExecuteFfmpegProcessAsync(psi, inputPath, outputPath, "GIF 动图", options, onProgress, ct);
     }
 
     private static async Task<OperationResult> RunFfmpegAnimAsync(
@@ -64,13 +64,15 @@ public static class VideoToAnimEngine
         psi.ArgumentList.Add("-f"); psi.ArgumentList.Add("avif");
         psi.ArgumentList.Add("-loop"); psi.ArgumentList.Add(loop.ToString(CultureInfo.InvariantCulture));
         psi.ArgumentList.Add(outputPath);
-        return await ExecuteFfmpegProcessAsync(psi, inputPath, outputPath, "AVIF 动图", onProgress, ct);
+        return await ExecuteFfmpegProcessAsync(psi, inputPath, outputPath, "AVIF 动图", options, onProgress, ct);
     }
 
     private static ProcessStartInfo CreateBaseFfmpegPsi(string ffmpeg, string inputPath, VideoToAnimOptions options)
     {
         var psi = new ProcessStartInfo(ffmpeg) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true };
         psi.ArgumentList.Add("-y");
+        psi.ArgumentList.Add("-stats_period");
+        psi.ArgumentList.Add("0.2");
         FfmpegLocator.ApplyOfflineProtocolArgs(psi.ArgumentList);
         if (!string.IsNullOrWhiteSpace(options.StartTime)) { psi.ArgumentList.Add("-ss"); psi.ArgumentList.Add(options.StartTime.Trim()); }
         psi.ArgumentList.Add("-i"); psi.ArgumentList.Add(inputPath);
@@ -79,23 +81,15 @@ public static class VideoToAnimEngine
     }
 
     private static async Task<OperationResult> ExecuteFfmpegProcessAsync(
-        ProcessStartInfo psi, string inputPath, string outputPath, string label, Action<float, string>? onProgress, CancellationToken ct)
+        ProcessStartInfo psi, string inputPath, string outputPath, string label, VideoToAnimOptions options, Action<float, string>? onProgress, CancellationToken ct)
     {
-        using var proc = Process.Start(psi);
-        if (proc == null) return new OperationResult(false, "无法启动 FFmpeg 进程");
-        onProgress?.Invoke(0.15f, $"正在生成 {label}: {Path.GetFileName(inputPath)}...");
-        var errLines = new List<string>();
-        while (await proc.StandardError.ReadLineAsync(ct) is { } line)
+        onProgress?.Invoke(0.02f, $"正在生成 {label}: {Path.GetFileName(inputPath)}...");
+        var tracker = new FfmpegProgressTracker(options.StartTime, null, options.DurationSeconds > 0.1 ? options.DurationSeconds : null);
+        var (exitCode, lastErr) = await FfmpegProgressTracker.RunProcessWithProgressAsync(
+            psi, tracker, onProgress, 0.02f, 0.99f, $"生成 {label}", ct);
+        if (exitCode != 0)
         {
-            ct.ThrowIfCancellationRequested();
-            if (line.Contains("time=")) onProgress?.Invoke(0.6f, line.Trim());
-            if (errLines.Count > 30) errLines.RemoveAt(0);
-            errLines.Add(line);
-        }
-        await proc.WaitForExitAsync(ct);
-        if (proc.ExitCode != 0)
-        {
-            string err = errLines.LastOrDefault(l => !string.IsNullOrWhiteSpace(l)) ?? "未知 FFmpeg 错误";
+            string err = string.IsNullOrWhiteSpace(lastErr) ? "未知 FFmpeg 错误" : lastErr;
             TroubleshootLogEngine.Error("VideoToAnim", $"{label}生成失败：{err}");
             return new OperationResult(false, $"{label}生成失败：{err}");
         }

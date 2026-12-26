@@ -49,6 +49,8 @@ public static class EzConvertEngine
         };
 
         psi.ArgumentList.Add("-y");
+        psi.ArgumentList.Add("-stats_period");
+        psi.ArgumentList.Add("0.2");
         FfmpegLocator.ApplyOfflineProtocolArgs(psi.ArgumentList);
 
         if (!string.IsNullOrWhiteSpace(options.StartTime))
@@ -131,23 +133,12 @@ public static class EzConvertEngine
 
         psi.ArgumentList.Add(outputPath);
 
-        using var proc = Process.Start(psi);
-        if (proc == null) return new OperationResult(false, "无法启动 FFmpeg");
-
-        onProgress?.Invoke(0.15f, $"正在处理 {Path.GetFileName(inputPath)}...");
-        var errLines = new List<string>();
-        while (await proc.StandardError.ReadLineAsync(ct) is { } line)
-        {
-            ct.ThrowIfCancellationRequested();
-            if (line.Contains("time="))
-                onProgress?.Invoke(0.55f, line.Trim());
-            if (errLines.Count > 40) errLines.RemoveAt(0);
-            errLines.Add(line);
-        }
-
-        await proc.WaitForExitAsync(ct);
-        if (proc.ExitCode != 0)
-            return new OperationResult(false, $"转换失败：{errLines.LastOrDefault(l => !string.IsNullOrWhiteSpace(l))}");
+        onProgress?.Invoke(0.02f, $"正在分析并处理 {Path.GetFileName(inputPath)}...");
+        var tracker = new FfmpegProgressTracker(options.StartTime, options.EndTime);
+        var (exitCode, lastErr) = await FfmpegProgressTracker.RunProcessWithProgressAsync(
+            psi, tracker, onProgress, 0.02f, 0.99f, Path.GetFileName(inputPath), ct);
+        if (exitCode != 0)
+            return new OperationResult(false, $"转换失败：{(string.IsNullOrWhiteSpace(lastErr) ? $"错误码 {exitCode}" : lastErr)}");
 
         onProgress?.Invoke(1.0f, "完成");
         return new OperationResult(true, $"媒体转换完成：{Path.GetFileName(outputPath)}");

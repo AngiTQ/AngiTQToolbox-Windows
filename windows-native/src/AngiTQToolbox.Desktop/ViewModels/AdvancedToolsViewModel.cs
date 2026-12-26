@@ -1701,9 +1701,11 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
                 var item = selected[i].Task;
                 string safeName = SanitizeFileName(item.Title);
                 string outMp4 = FileOperationsEngine.DeduplicatePath(Path.Combine(BiliOutputDir, $"{safeName}.mp4"));
-                report((float)i / selected.Count, $"[{i + 1}/{selected.Count}] 正在合并 {item.Title}");
+                int idx = i;
+                report((float)idx / selected.Count, $"[{idx + 1}/{selected.Count}] 正在合并 {item.Title}");
                 var res = await BiliMergeEngine.MergeAsync(item.VideoM4sPath, item.AudioM4sPath, outMp4,
-                    AppSettingsStore.Current.CustomFfmpegPath, BiliDeleteSource, ct);
+                    AppSettingsStore.Current.CustomFfmpegPath, BiliDeleteSource, ct,
+                    onProgress: (p, msg) => report((idx + Math.Clamp(p, 0f, 1f)) / selected.Count, $"[{idx + 1}/{selected.Count}] {item.Title} · {msg}"));
                 if (res.Success) { ok++; lastMp4 = outMp4; } else lastErr = res.Message;
             }
             report(1f, "合并完成");
@@ -1727,9 +1729,10 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
 
         await _host.RunGlobalTaskAsync("手动合并 M4S", async (report, ct) =>
         {
-            report(0.25f, "正在去除 B站 m4s 混淆头并无损封装 MP4...");
+            report(0.02f, "正在准备无损合并 M4S...");
             var res = await BiliMergeEngine.MergeAsync(BiliManualVideo, BiliManualAudio, outMp4,
-                AppSettingsStore.Current.CustomFfmpegPath, BiliDeleteSource, ct);
+                AppSettingsStore.Current.CustomFfmpegPath, BiliDeleteSource, ct,
+                onProgress: (p, msg) => report(p, msg));
             report(1f, res.Message);
             RecordOutputAndToast(res.Success ? $"合并完成：{Path.GetFileName(outMp4)}" : res.Message, outMp4, isError: !res.Success, isSuccess: res.Success);
         });

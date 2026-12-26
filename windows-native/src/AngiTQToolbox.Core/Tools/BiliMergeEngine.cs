@@ -121,14 +121,28 @@ public static class BiliMergeEngine
     }
 
     public static string StripObfuscationHeaderIfNeeded(string inputM4s, string tempDir)
+        => StripObfuscationHeaderWithProgress(inputM4s, tempDir, null, CancellationToken.None);
+
+    private static string StripObfuscationHeaderWithProgress(
+        string inputM4s,
+        string tempDir,
+        Action<long>? onBytesCopied,
+        CancellationToken ct)
     {
         if (!HasPcObfuscatedHeader(inputM4s)) return inputM4s;
         Directory.CreateDirectory(tempDir);
         string cleanPath = Path.Combine(tempDir, $"{Path.GetFileNameWithoutExtension(inputM4s)}_clean.m4s");
-        using var src = new FileStream(inputM4s, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024);
+        byte[] buffer = new byte[1024 * 1024];
+        using var src = new FileStream(inputM4s, FileMode.Open, FileAccess.Read, FileShare.Read, buffer.Length);
         src.Seek(9, SeekOrigin.Begin);
-        using var dst = new FileStream(cleanPath, FileMode.Create, FileAccess.Write, FileShare.None, 1024 * 1024);
-        src.CopyTo(dst);
+        using var dst = new FileStream(cleanPath, FileMode.Create, FileAccess.Write, FileShare.None, buffer.Length);
+        int read;
+        while ((read = src.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            dst.Write(buffer, 0, read);
+            onBytesCopied?.Invoke(read);
+        }
         return cleanPath;
     }
 
@@ -138,7 +152,8 @@ public static class BiliMergeEngine
         string outputMp4Path,
         string? customFfmpeg = null,
         bool deleteSourceAfterMerge = false,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Action<float, string>? onProgress = null)
     {
         string? ffmpeg = FfmpegLocator.Detect(customFfmpeg).ExecutablePath;
         if (string.IsNullOrEmpty(ffmpeg))
@@ -147,10 +162,32 @@ public static class BiliMergeEngine
         string tempDir = Path.Combine(Path.GetTempPath(), $"angitq_bili_{Guid.NewGuid():N}");
         try
         {
-            string cleanVideo = await Task.Run(() => StripObfuscationHeaderIfNeeded(videoM4sPath, tempDir), ct);
-            string cleanAudio = await Task.Run(() => StripObfuscationHeaderIfNeeded(audioM4sPath, tempDir), ct);
+            onProgress?.Invoke(0.02f, "正在检测 B 站 m4s 混淆头...");
+            bool stripVideo = HasPcObfuscatedHeader(videoM4sPath);
+            bool stripAudio = HasPcObfuscatedHeader(audioM4sPath);
+            long totalStripBytes =
+                (stripVideo ? Math.Max(0, new FileInfo(videoM4sPath).Length - 9) : 0) +
+                (stripAudio ? Math.Max(0, new FileInfo(audioM4sPath).Length - 9) : 0);
+            long copiedBytes = 0;
+
+            void ReportStripBytes(long delta)
+            {
+                copiedBytes += delta;
+                if (totalStripBytes > 0)
+                {
+                    float frac = Math.Clamp((float)copiedBytes / totalStripBytes, 0f, 1f);
+                    float mapped = 0.03f + frac * 0.22f;
+                    double mbDone = copiedBytes / (1024.0 * 1024.0);
+                    double mbTotal = totalStripBytes / (1024.0 * 1024.0);
+                    onProgress?.Invoke(mapped, $"去除 m4s 混淆头 · {Math.Round(frac * 100)}% ({mbDone:F1} / {mbTotal:F1} MB)");
+                }
+            }
+
+            string cleanVideo = await Task.Run(() => StripObfuscationHeaderWithProgress(videoM4sPath, tempDir, ReportStripBytes, ct), ct);
+            string cleanAudio = await Task.Run(() => StripObfuscationHeaderWithProgress(audioM4sPath, tempDir, ReportStripBytes, ct), ct);
             Directory.CreateDirectory(Path.GetDirectoryName(outputMp4Path) ?? ".");
 
+            onProgress?.Invoke(0.25f, "正在无损封装 MP4...");
             var psi = new ProcessStartInfo(ffmpeg)
             {
                 UseShellExecute = false,
@@ -159,6 +196,8 @@ public static class BiliMergeEngine
                 RedirectStandardOutput = true
             };
             psi.ArgumentList.Add("-y");
+            psi.ArgumentList.Add("-stats_period");
+            psi.ArgumentList.Add("0.2");
             FfmpegLocator.ApplyOfflineProtocolArgs(psi.ArgumentList);
             psi.ArgumentList.Add("-i"); psi.ArgumentList.Add(cleanVideo);
             FfmpegLocator.ApplyOfflineProtocolArgs(psi.ArgumentList);
@@ -167,13 +206,12 @@ public static class BiliMergeEngine
             psi.ArgumentList.Add("-movflags"); psi.ArgumentList.Add("+faststart");
             psi.ArgumentList.Add(outputMp4Path);
 
-            using var proc = Process.Start(psi);
-            if (proc == null) return new OperationResult(false, "无法启动 FFmpeg 进程");
-            string err = await proc.StandardError.ReadToEndAsync(ct);
-            await proc.WaitForExitAsync(ct);
+            var tracker = new FfmpegProgressTracker();
+            var (exitCode, lastErr) = await FfmpegProgressTracker.RunProcessWithProgressAsync(
+                psi, tracker, onProgress, 0.25f, 0.98f, "无损封装 MP4", ct);
 
-            if (proc.ExitCode != 0)
-                return new OperationResult(false, $"FFmpeg 合并失败：{err.Split('\n').LastOrDefault(l => !string.IsNullOrWhiteSpace(l))}");
+            if (exitCode != 0)
+                return new OperationResult(false, $"FFmpeg 合并失败：{lastErr}");
 
             if (deleteSourceAfterMerge)
             {
@@ -181,6 +219,7 @@ public static class BiliMergeEngine
                 try { if (File.Exists(audioM4sPath)) File.Delete(audioM4sPath); } catch { }
             }
 
+            onProgress?.Invoke(1f, $"B 站缓存无损合并完成：{Path.GetFileName(outputMp4Path)}");
             return new OperationResult(true, $"B 站缓存无损合并完成：{Path.GetFileName(outputMp4Path)}");
         }
         finally
