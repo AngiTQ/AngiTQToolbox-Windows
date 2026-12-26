@@ -14,6 +14,7 @@
 extern "C" {
 #include "7zCrc.h"
 #include "Alloc.h"
+#include "Bra.h"
 #include "Lzma2Enc.h"
 }
 
@@ -25,6 +26,7 @@ struct PackEntry {
     std::string relUtf8;
     bool isDir = false;
     uint64_t size = 0;
+    uint8_t tag = kTagFile;
 };
 
 static std::string toUtf8(const std::wstring& w) {
@@ -43,15 +45,27 @@ static std::string normalizeRelPath(const fs::path& rel) {
     return s;
 }
 
-// Streaming input adapter feeding [tag + relPath + size + raw bytes]* + EOF directly to Lzma2Enc
+static uint8_t probeEntryBcjTag(const fs::path& absPath, uint64_t fileSize) {
+    if (fileSize < 512) return kTagFile;
+    std::ifstream f(absPath, std::ios::binary);
+    if (!f.is_open()) return kTagFile;
+    uint8_t hdr[1024]{};
+    f.read(reinterpret_cast<char*>(hdr), sizeof(hdr));
+    std::streamsize got = f.gcount();
+    if (got < 0x40) return kTagFile;
+    return detectPeBcjTag(hdr, (size_t)got);
+}
+
+// Streaming input adapter feeding [tag + relPath + size (+ origCrc32 if BCJ) + bytes]* + EOF to Lzma2Enc
 struct PackSeqInStream {
     ISeqInStream vt;
     const std::vector<PackEntry>* entries = nullptr;
     size_t entryIdx = 0;
-    bool headerSent = false;
     bool eofSent = false;
     std::vector<uint8_t> headerBuf;
     size_t headerPos = 0;
+    std::vector<uint8_t> bcjBuf;
+    size_t bcjPos = 0;
     std::ifstream curFile;
     uint64_t curRemaining = 0;
     uint64_t totalStreamBytes = 0;
@@ -64,7 +78,7 @@ static SRes PackInRead(ISeqInStreamPtr p, void* buf, size_t* size) {
     size_t written = 0;
 
     while (written < cap) {
-        // 1. Drain pending header bytes
+        // 1. Drain pending entry header bytes
         if (self->headerPos < self->headerBuf.size()) {
             size_t avail = self->headerBuf.size() - self->headerPos;
             size_t n = std::min(cap - written, avail);
@@ -75,7 +89,24 @@ static SRes PackInRead(ISeqInStreamPtr p, void* buf, size_t* size) {
             continue;
         }
 
-        // 2. Drain current open file body
+        // 2a. Drain BCJ-transformed PE buffer if active
+        if (self->bcjPos < self->bcjBuf.size()) {
+            size_t avail = self->bcjBuf.size() - self->bcjPos;
+            size_t n = std::min(cap - written, avail);
+            std::memcpy(dst + written, self->bcjBuf.data() + self->bcjPos, n);
+            self->bcjPos += n;
+            written += n;
+            self->totalStreamBytes += n;
+            if (self->bcjPos >= self->bcjBuf.size()) {
+                self->bcjBuf.clear();
+                self->bcjBuf.shrink_to_fit();
+                self->bcjPos = 0;
+                self->entryIdx++;
+            }
+            continue;
+        }
+
+        // 2b. Drain raw open file body
         if (self->curRemaining > 0) {
             size_t toRead = (size_t)std::min<uint64_t>(cap - written, self->curRemaining);
             self->curFile.read(reinterpret_cast<char*>(dst + written), (std::streamsize)toRead);
@@ -89,7 +120,6 @@ static SRes PackInRead(ISeqInStreamPtr p, void* buf, size_t* size) {
             if (self->curRemaining == 0) {
                 self->curFile.close();
                 self->entryIdx++;
-                self->headerSent = false;
             }
             continue;
         }
@@ -104,7 +134,7 @@ static SRes PackInRead(ISeqInStreamPtr p, void* buf, size_t* size) {
             break;
         }
 
-        // 4. Prepare next entry header
+        // 4. Prepare next entry header (+ optional lossless BCJ branch filter for PE executables)
         const PackEntry& e = (*self->entries)[self->entryIdx];
         self->headerBuf.clear();
         self->headerPos = 0;
@@ -115,6 +145,41 @@ static SRes PackInRead(ISeqInStreamPtr p, void* buf, size_t* size) {
             self->headerBuf.push_back((uint8_t)((pathLen >> 8) & 0xFF));
             self->headerBuf.insert(self->headerBuf.end(), e.relUtf8.begin(), e.relUtf8.end());
             self->entryIdx++;
+        } else if (isBcjFileTag(e.tag) && e.size > 0) {
+            std::ifstream inFile(e.absPath, std::ios::binary);
+            if (!inFile.is_open()) {
+                std::fprintf(stderr, "Failed to open PE input file: %s\n", e.relUtf8.c_str());
+                return SZ_ERROR_READ;
+            }
+            self->bcjBuf.resize((size_t)e.size);
+            self->bcjPos = 0;
+            inFile.read(reinterpret_cast<char*>(self->bcjBuf.data()), (std::streamsize)e.size);
+            if ((uint64_t)inFile.gcount() != e.size) {
+                std::fprintf(stderr, "Truncated read for PE file: %s\n", e.relUtf8.c_str());
+                return SZ_ERROR_READ;
+            }
+            inFile.close();
+
+            // Compute exact raw CRC32 BEFORE applying lossless BCJ filter so Setup/CI verifies bit-for-bit round-trip
+            uint32_t origCrc = CrcCalc(self->bcjBuf.data(), self->bcjBuf.size());
+
+            if (e.tag == kTagFileBcjX86) {
+                UInt32 state = Z7_BRANCH_CONV_ST_X86_STATE_INIT_VAL;
+                z7_BranchConvSt_X86_Enc(self->bcjBuf.data(), self->bcjBuf.size(), 0, &state);
+            } else if (e.tag == kTagFileBcjArm64) {
+                z7_BranchConv_ARM64_Enc(self->bcjBuf.data(), self->bcjBuf.size(), 0);
+            }
+
+            self->headerBuf.push_back(e.tag);
+            self->headerBuf.push_back((uint8_t)(pathLen & 0xFF));
+            self->headerBuf.push_back((uint8_t)((pathLen >> 8) & 0xFF));
+            self->headerBuf.insert(self->headerBuf.end(), e.relUtf8.begin(), e.relUtf8.end());
+            for (int b = 0; b < 8; ++b) {
+                self->headerBuf.push_back((uint8_t)((e.size >> (b * 8)) & 0xFF));
+            }
+            for (int b = 0; b < 4; ++b) {
+                self->headerBuf.push_back((uint8_t)((origCrc >> (b * 8)) & 0xFF));
+            }
         } else {
             self->headerBuf.push_back(kTagFile);
             self->headerBuf.push_back((uint8_t)(pathLen & 0xFF));
@@ -149,62 +214,64 @@ struct PackSeqOutStream {
 
 static size_t PackOutWrite(ISeqOutStreamPtr p, const void* buf, size_t size) {
     auto* self = reinterpret_cast<PackSeqOutStream*>(const_cast<ISeqOutStream*>(p));
-    if (size == 0) return 0;
-    self->out->write(reinterpret_cast<const char*>(buf), (std::streamsize)size);
+    self->out->write(static_cast<const char*>(buf), (std::streamsize)size);
     if (!self->out->good()) return 0;
     self->crc = CrcUpdate(self->crc, buf, size);
     self->writtenBytes += size;
     return size;
 }
 
-int wmain(int argc, wchar_t* argv[]) {
+int wmain(int argc, wchar_t** argv) {
     if (argc < 4) {
-        std::fwprintf(stderr, L"Usage: AngiTQPacker.exe <stub.exe> <appDir> <output.exe>\n");
+        std::fprintf(stderr, "Usage: AngiTQPacker.exe <AngiTQSetup.exe> <dist_dir> <output_installer.exe>\n");
         return 1;
-    }
-
-    fs::path stubPath(argv[1]);
-    fs::path appDir(argv[2]);
-    fs::path outPath(argv[3]);
-
-    if (!fs::exists(stubPath) || !fs::is_regular_file(stubPath)) {
-        std::fwprintf(stderr, L"Stub executable not found: %s\n", stubPath.c_str());
-        return 2;
-    }
-    if (!fs::exists(appDir) || !fs::is_directory(appDir)) {
-        std::fwprintf(stderr, L"App directory not found: %s\n", appDir.c_str());
-        return 3;
     }
 
     CrcGenerateTable();
 
+    fs::path stubPath(argv[1]);
+    fs::path distDir(argv[2]);
+    fs::path outPath(argv[3]);
+
+    if (!fs::exists(stubPath) || !fs::is_regular_file(stubPath)) {
+        std::fprintf(stderr, "Error: stub EXE not found.\n");
+        return 2;
+    }
+    if (!fs::exists(distDir) || !fs::is_directory(distDir)) {
+        std::fprintf(stderr, "Error: dist directory not found.\n");
+        return 3;
+    }
+
     std::vector<PackEntry> dirs;
     std::vector<PackEntry> files;
     uint64_t totalRawBytes = 0;
+    uint32_t bcjCount = 0;
 
-    for (auto it = fs::recursive_directory_iterator(appDir); it != fs::recursive_directory_iterator(); ++it) {
-        const auto& p = it->path();
-        fs::path rel = fs::relative(p, appDir);
+    for (const auto& entry : fs::recursive_directory_iterator(distDir)) {
+        fs::path rel = fs::relative(entry.path(), distDir);
         std::string relUtf8 = normalizeRelPath(rel);
-        if (relUtf8.empty() || relUtf8.size() > 65500) continue;
+        if (relUtf8.empty()) continue;
 
-        if (it->is_directory()) {
-            dirs.push_back(PackEntry{ p, relUtf8, true, 0 });
-        } else if (it->is_regular_file()) {
-            uint64_t sz = it->file_size();
-            files.push_back(PackEntry{ p, relUtf8, false, sz });
+        if (entry.is_directory()) {
+            dirs.push_back({ entry.path(), relUtf8, true, 0, kTagDir });
+        } else if (entry.is_regular_file()) {
+            uint64_t sz = entry.file_size();
+            uint8_t tag = probeEntryBcjTag(entry.path(), sz);
+            if (isBcjFileTag(tag)) bcjCount++;
+            files.push_back({ entry.path(), relUtf8, false, sz, tag });
             totalRawBytes += sz;
         }
     }
 
+    // Sort files by BCJ filter tag, extension, then path to maximize solid LZMA2 dictionary matches
     std::sort(dirs.begin(), dirs.end(), [](const PackEntry& a, const PackEntry& b) {
         return a.relUtf8 < b.relUtf8;
     });
-    // Sort files by extension then path to maximize LZMA2 solid dictionary matches
     std::sort(files.begin(), files.end(), [](const PackEntry& a, const PackEntry& b) {
-        auto extA = a.absPath.extension().wstring();
-        auto extB = b.absPath.extension().wstring();
-        if (extA != extB) return extA < extB;
+        if (a.tag != b.tag) return a.tag < b.tag;
+        auto ea = a.absPath.extension().wstring();
+        auto eb = b.absPath.extension().wstring();
+        if (ea != eb) return ea < eb;
         return a.relUtf8 < b.relUtf8;
     });
 
@@ -245,7 +312,7 @@ int wmain(int argc, wchar_t* argv[]) {
         return 6;
     }
 
-    // 2. Solid LZMA2 compress the streaming entry payload directly after stub
+    // 2. Solid LZMA2 (Level 9, 64MB dictionary, single 128MB solid block) + BCJ PE filter
     CLzma2EncHandle enc = Lzma2Enc_Create(&g_Alloc, &g_BigAlloc);
     if (!enc) {
         std::fprintf(stderr, "Lzma2Enc_Create failed\n");
@@ -254,9 +321,9 @@ int wmain(int argc, wchar_t* argv[]) {
 
     CLzma2EncProps props;
     Lzma2EncProps_Init(&props);
-    props.lzmaProps.level = 7;
-    props.lzmaProps.dictSize = 32u * 1024u * 1024u; // 32 MB solid dictionary for tighter installer compression
-    props.blockSize = 64u * 1024u * 1024u;
+    props.lzmaProps.level = 9;
+    props.lzmaProps.dictSize = 64u * 1024u * 1024u;
+    props.blockSize = 128u * 1024u * 1024u;
     props.numTotalThreads = 4;
     Lzma2EncProps_Normalize(&props);
 
@@ -277,8 +344,8 @@ int wmain(int argc, wchar_t* argv[]) {
     outStream.vt.Write = PackOutWrite;
     outStream.out = &out;
 
-    std::printf("[AngiTQPacker] Packing %zu files (%zu dirs), raw %.2f MB -> solid LZMA2...\n",
-                files.size(), dirs.size(), (double)totalRawBytes / (1024.0 * 1024.0));
+    std::printf("[AngiTQPacker] Packing %zu files (%u BCJ-filtered PE, %zu dirs), raw %.2f MB -> solid LZMA2 (L9/64MB)...\n",
+                files.size(), bcjCount, dirs.size(), (double)totalRawBytes / (1024.0 * 1024.0));
 
     res = Lzma2Enc_Encode2(enc, &outStream.vt, nullptr, nullptr, &inStream.vt, nullptr, 0, nullptr);
     Lzma2Enc_Destroy(enc);

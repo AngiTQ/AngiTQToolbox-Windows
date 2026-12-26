@@ -556,6 +556,8 @@ if(WIN32)
     set(INSTALLER_LZMA_DEC_SOURCES
         ${LZMA_C_DIR}/LzmaDec.c
         ${LZMA_C_DIR}/Lzma2Dec.c
+        ${LZMA_C_DIR}/Bra.c
+        ${LZMA_C_DIR}/Bra86.c
         ${LZMA_C_DIR}/7zCrc.c
         ${LZMA_C_DIR}/7zCrcOpt.c
         ${LZMA_C_DIR}/Alloc.c
@@ -565,6 +567,8 @@ if(WIN32)
     set(INSTALLER_LZMA_ENC_SOURCES
         ${LZMA_C_DIR}/LzmaEnc.c
         ${LZMA_C_DIR}/Lzma2Enc.c
+        ${LZMA_C_DIR}/Bra.c
+        ${LZMA_C_DIR}/Bra86.c
         ${LZMA_C_DIR}/LzFind.c
         ${LZMA_C_DIR}/LzFindMt.c
         ${LZMA_C_DIR}/LzFindOpt.c

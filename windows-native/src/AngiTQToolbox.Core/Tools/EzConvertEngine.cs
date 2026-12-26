@@ -75,8 +75,19 @@ public static class EzConvertEngine
                 psi.ArgumentList.Add(options.VideoCodec);
                 if (options.VideoCodec != "copy")
                 {
-                    psi.ArgumentList.Add("-crf");
-                    psi.ArgumentList.Add(options.Crf.ToString());
+                    if (options.VideoCodec is "h264_mf" or "hevc_mf")
+                    {
+                        int mfQuality = Math.Clamp(100 - (options.Crf - 10) * 3, 45, 92);
+                        psi.ArgumentList.Add("-rate_control");
+                        psi.ArgumentList.Add("quality");
+                        psi.ArgumentList.Add("-quality");
+                        psi.ArgumentList.Add(mfQuality.ToString());
+                    }
+                    else
+                    {
+                        psi.ArgumentList.Add("-crf");
+                        psi.ArgumentList.Add(options.Crf.ToString());
+                    }
                     if (options.MaxHeight > 0)
                     {
                         psi.ArgumentList.Add("-vf");
@@ -138,7 +149,15 @@ public static class EzConvertEngine
         var (exitCode, lastErr) = await FfmpegProgressTracker.RunProcessWithProgressAsync(
             psi, tracker, onProgress, 0.02f, 0.99f, Path.GetFileName(inputPath), ct);
         if (exitCode != 0)
+        {
+            if (options.Mode == EzConvertMode.VideoTranscode && options.VideoCodec is "h264_mf" or "hevc_mf" && !ct.IsCancellationRequested)
+            {
+                string fallbackCodec = options.VideoCodec == "hevc_mf" ? "libx265" : "libx264";
+                onProgress?.Invoke(0.03f, $"硬件编码器不可用，自动回退至 {fallbackCodec} 软编...");
+                return await ConvertAsync(inputPath, outputPath, options with { VideoCodec = fallbackCodec }, customFfmpeg, onProgress, ct);
+            }
             return new OperationResult(false, $"转换失败：{(string.IsNullOrWhiteSpace(lastErr) ? $"错误码 {exitCode}" : lastErr)}");
+        }
 
         onProgress?.Invoke(1.0f, "完成");
         return new OperationResult(true, $"媒体转换完成：{Path.GetFileName(outputPath)}");

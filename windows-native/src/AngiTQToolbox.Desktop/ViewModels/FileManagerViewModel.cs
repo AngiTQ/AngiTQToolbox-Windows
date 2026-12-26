@@ -1,3 +1,6 @@
+using Avalonia;
+using Avalonia.Platform;
+using System.Runtime.InteropServices;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -384,7 +387,7 @@ public sealed class FileManagerViewModel : ViewModelBase
         Drives = new ObservableCollection<QuickPlaceItem>();
         Favorites = new ObservableCollection<QuickPlaceItem>();
         Breadcrumbs = new ObservableCollection<BreadcrumbItem>();
-        VisibleEntries = new ObservableCollection<FileEntryItem>();
+        VisibleEntries = new BulkObservableCollection<FileEntryItem>();
         PreviewEntries = new ObservableCollection<ArchivePreviewRow>();
         CorrectionItems = new ObservableCollection<BinaryCorrectionPlanItem>();
         ConflictSampleItems = new ObservableCollection<string>();
@@ -592,7 +595,7 @@ public sealed class FileManagerViewModel : ViewModelBase
     public ObservableCollection<QuickPlaceItem> Drives { get; }
     public ObservableCollection<QuickPlaceItem> Favorites { get; }
     public ObservableCollection<BreadcrumbItem> Breadcrumbs { get; }
-    public ObservableCollection<FileEntryItem> VisibleEntries { get; }
+    public BulkObservableCollection<FileEntryItem> VisibleEntries { get; }
     public ObservableCollection<ArchivePreviewRow> PreviewEntries { get; }
     public ObservableCollection<BinaryCorrectionPlanItem> CorrectionItems { get; }
     public ObservableCollection<string> ConflictSampleItems { get; }
@@ -1987,12 +1990,36 @@ public sealed class FileManagerViewModel : ViewModelBase
                 try
                 {
                     if (ct.IsCancellationRequested) return;
-                    byte[]? png = await ThumbnailEngine.GetFileThumbnailPngAsync(entry.FullPath, 144, ct);
-                    if (png is { Length: > 0 } && !ct.IsCancellationRequested)
+                    var bgra = await ThumbnailEngine.GetFileThumbnailBgraAsync(entry.FullPath, 144, ct);
+                    if (bgra is { Width: > 0, Height: > 0 } px && !ct.IsCancellationRequested)
                     {
-                        using var ms = new MemoryStream(png);
-                        var bmp = new Bitmap(ms);
-                        Dispatcher.UIThread.Post(() => entry.Thumbnail = bmp);
+                        var wb = new WriteableBitmap(
+                            new PixelSize(px.Width, px.Height),
+                            new Vector(96, 96),
+                            PixelFormat.Bgra8888,
+                            AlphaFormat.Premul);
+                        using (var fb = wb.Lock())
+                        {
+                            int srcStride = px.Width * 4;
+                            if (fb.RowBytes == srcStride)
+                            {
+                                Marshal.Copy(px.Pixels, 0, fb.Address, Math.Min(px.Pixels.Length, srcStride * px.Height));
+                            }
+                            else
+                            {
+                                for (int y = 0; y < px.Height; y++)
+                                    Marshal.Copy(px.Pixels, y * srcStride, fb.Address + y * fb.RowBytes, srcStride);
+                            }
+                        }
+                        Dispatcher.UIThread.Post(() =>
+                        {
+                            if (ct.IsCancellationRequested)
+                            {
+                                try { wb.Dispose(); } catch { }
+                                return;
+                            }
+                            entry.Thumbnail = wb;
+                        });
                     }
                 }
                 catch { }
@@ -2025,8 +2052,7 @@ public sealed class FileManagerViewModel : ViewModelBase
         };
 
         var result = ordered.ToList();
-        VisibleEntries.Clear();
-        foreach (var item in result) VisibleEntries.Add(item);
+        VisibleEntries.ResetRange(result);
 
         int dirs = result.Count(x => x.IsDirectory);
         int files = result.Count - dirs;

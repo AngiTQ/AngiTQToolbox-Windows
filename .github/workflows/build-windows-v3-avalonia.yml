@@ -68,7 +68,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ffmpeg-offline-cache-x64/ffmpeg.exe
-          key: ffmpeg-offline-slim-v1-x64-${{ hashFiles('scripts/build-offline-ffmpeg.sh') }}
+          key: ffmpeg-offline-slim-v2-x64-${{ hashFiles('scripts/build-offline-ffmpeg.sh') }}
 
       - name: Setup MSYS2 CLANG64 for Slim Offline FFmpeg (x64)
         if: steps.ffmpeg-cache-x64.outputs.cache-hit != 'true'
@@ -85,9 +85,10 @@ jobs:
             mingw-w64-clang-x86_64-llvm
             mingw-w64-clang-x86_64-pkgconf
             mingw-w64-clang-x86_64-nasm
+            mingw-w64-clang-x86_64-cmake
+            mingw-w64-clang-x86_64-ninja
             mingw-w64-clang-x86_64-winpthreads
             mingw-w64-clang-x86_64-libx264
-            mingw-w64-clang-x86_64-x265
             mingw-w64-clang-x86_64-svt-av1
             mingw-w64-clang-x86_64-lame
             mingw-w64-clang-x86_64-opus
@@ -231,7 +232,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ffmpeg-offline-cache-arm64/ffmpeg.exe
-          key: ffmpeg-offline-slim-v1-arm64-${{ hashFiles('scripts/build-offline-ffmpeg.sh') }}
+          key: ffmpeg-offline-slim-v2-arm64-${{ hashFiles('scripts/build-offline-ffmpeg.sh') }}
 
       - name: Setup MSYS2 CLANGARM64 for Slim Offline FFmpeg (ARM64)
         if: steps.ffmpeg-cache-arm64.outputs.cache-hit != 'true'

@@ -10,8 +10,10 @@
     <ApplicationIcon>Assets\app_icon.ico</ApplicationIcon>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <PublishAot>true</PublishAot>
-    <TrimMode>partial</TrimMode>
+    <TrimMode>full</TrimMode>
     <OptimizationPreference>Size</OptimizationPreference>
+    <IlcFoldIdenticalMethodBodies>true</IlcFoldIdenticalMethodBodies>
+    <StripSymbols>true</StripSymbols>
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <DebuggerSupport>false</DebuggerSupport>
     <EventSourceSupport>false</EventSourceSupport>

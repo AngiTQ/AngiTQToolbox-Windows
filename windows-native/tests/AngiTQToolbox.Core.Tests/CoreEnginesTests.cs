@@ -855,4 +855,51 @@ public class CoreEnginesTests
         muxTracker.TryProcessStderrLine("  Duration: 00:02:00.50, start: 0.000000", out _, out _);
         Assert.Equal(120.5, muxTracker.TargetDurationSeconds);
     }
+
+    [Fact]
+    public async Task ThumbnailEngine_BgraFastPath_And_MtimeCacheInvalidation_Work()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"angitq-thumb-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            ThumbnailEngine.ClearCache();
+            string imgPath = Path.Combine(tmp, "sample.png");
+            using (var bmp1 = new SkiaSharp.SKBitmap(64, 64))
+            {
+                bmp1.Erase(SkiaSharp.SKColors.Red);
+                using var img = SkiaSharp.SKImage.FromBitmap(bmp1);
+                using var data = img.Encode(SkiaSharp.SKEncodedImageFormat.Png, 90);
+                File.WriteAllBytes(imgPath, data.ToArray());
+            }
+
+            var thumb1 = await ThumbnailEngine.GetFileThumbnailBgraAsync(imgPath, 32);
+            Assert.NotNull(thumb1);
+            Assert.Equal(32, thumb1.Value.Width);
+            Assert.Equal(32, thumb1.Value.Height);
+            // Red in Premul BGRA8888: B=0, G=0, R=255, A=255
+            Assert.Equal(255, thumb1.Value.Pixels[2]);
+            Assert.Equal(0, thumb1.Value.Pixels[0]);
+
+            // Overwrite image in-place with Blue and bump timestamp -> cache key MUST miss and return Blue!
+            using (var bmp2 = new SkiaSharp.SKBitmap(64, 64))
+            {
+                bmp2.Erase(SkiaSharp.SKColors.Blue);
+                using var img = SkiaSharp.SKImage.FromBitmap(bmp2);
+                using var data = img.Encode(SkiaSharp.SKEncodedImageFormat.Png, 90);
+                File.WriteAllBytes(imgPath, data.ToArray());
+            }
+            File.SetLastWriteTimeUtc(imgPath, DateTime.UtcNow.AddSeconds(5));
+
+            var thumb2 = await ThumbnailEngine.GetFileThumbnailBgraAsync(imgPath, 32);
+            Assert.NotNull(thumb2);
+            // Blue in Premul BGRA8888: B=255, G=0, R=0, A=255
+            Assert.Equal(255, thumb2.Value.Pixels[0]);
+            Assert.Equal(0, thumb2.Value.Pixels[2]);
+        }
+        finally
+        {
+            Directory.Delete(tmp, true);
+        }
+    }
 }

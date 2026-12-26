@@ -986,9 +986,11 @@ public sealed class AdvancedToolsViewModel : ViewModelBase
     public bool IsEzFmtWebm => EzVideoFormat == "webm";
     public bool IsEzFmtAvi => EzVideoFormat == "avi";
 
-    public string EzVideoCodec { get => _ezVideoCodec; set { if (SetProperty(ref _ezVideoCodec, value)) { AppSettingsStore.Update(st => st.MediaVideoCodec = value); RaisePropertyChanged(nameof(IsEzCodec264)); RaisePropertyChanged(nameof(IsEzCodec265)); RaisePropertyChanged(nameof(IsEzCodecCopy)); } } }
+    public string EzVideoCodec { get => _ezVideoCodec; set { if (SetProperty(ref _ezVideoCodec, value)) { AppSettingsStore.Update(st => st.MediaVideoCodec = value); RaisePropertyChanged(nameof(IsEzCodec264)); RaisePropertyChanged(nameof(IsEzCodec265)); RaisePropertyChanged(nameof(IsEzCodec264Hw)); RaisePropertyChanged(nameof(IsEzCodec265Hw)); RaisePropertyChanged(nameof(IsEzCodecCopy)); } } }
     public bool IsEzCodec264 => EzVideoCodec == "libx264";
     public bool IsEzCodec265 => EzVideoCodec == "libx265";
+    public bool IsEzCodec264Hw => EzVideoCodec == "h264_mf";
+    public bool IsEzCodec265Hw => EzVideoCodec == "hevc_mf";
     public bool IsEzCodecCopy => EzVideoCodec == "copy";
 
     public int EzCrf { get => _ezCrf; set { if (SetProperty(ref _ezCrf, value)) { AppSettingsStore.Update(st => st.MediaCrf = value); RaisePropertyChanged(nameof(IsEzCrf18)); RaisePropertyChanged(nameof(IsEzCrf23)); RaisePropertyChanged(nameof(IsEzCrf28)); } } }

@@ -285,11 +285,14 @@
 
               <!-- ==================== EXACT v2.0.11 LIST VIEW (2-Line Rich Cards + Checkbox + MoreVert) ==================== -->
               <ScrollViewer IsVisible="{Binding IsListView}" x:Name="ListScrollViewer" VerticalScrollBarVisibility="Auto" IsScrollInertiaEnabled="True" BringIntoViewOnFocusChange="False">
-                <Grid ColumnDefinitions="3*,*">
-                <ItemsControl Grid.Column="0" x:Name="ListItemsControl" ItemsSource="{Binding VisibleEntries}" Margin="10,8,6,78">
+                <ItemsControl x:Name="ListItemsControl" ItemsSource="{Binding VisibleEntries}" Margin="10,8,6,78">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:FileEntryItem">
-                      <Border x:Name="ItemContainer" CornerRadius="12" Padding="6,6,10,6" Margin="0,2"
+                      <Grid ColumnDefinitions="3*,*" Background="Transparent">
+                      <Border Grid.Column="0" x:Name="ItemContainer" CornerRadius="12" Padding="6,6,10,6" Margin="0,2"
                               BorderThickness="1"
                               Background="{DynamicResource GlassControlBrush}"
                               BorderBrush="Transparent"
@@ -370,10 +373,10 @@
                           </Button>
                         </Grid>
                       </Border>
+                      </Grid>
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
-                </Grid>
               </ScrollViewer>
 
               <!-- ==================== EXACT v2.0.11 GRID VIEW (Checkbox + 刚查看 Badge + 56px Icon) ==================== -->

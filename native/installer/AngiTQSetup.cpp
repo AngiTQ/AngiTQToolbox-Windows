@@ -32,6 +32,7 @@ namespace Gdiplus {
 extern "C" {
 #include "7zCrc.h"
 #include "Alloc.h"
+#include "Bra.h"
 #include "Lzma2Dec.h"
 }
 
@@ -647,7 +648,7 @@ static int runVerifyPayloadCli(const std::wstring& exePath) {
             return 14;
         }
         if (tag == kTagEof) break;
-        if (tag != kTagDir && tag != kTagFile) {
+        if (tag != kTagDir && !isFileTag(tag)) {
             std::fprintf(stderr, "[VERIFY] Unknown stream tag: %u\n", (unsigned)tag);
             return 15;
         }
@@ -669,14 +670,48 @@ static int runVerifyPayloadCli(const std::wstring& exePath) {
                 std::fprintf(stderr, "[VERIFY] Truncated file size\n");
                 return 18;
             }
+            uint32_t expectedCrc = 0;
+            bool useBcj = isBcjFileTag(tag);
+            if (useBcj && !reader.readExact(&expectedCrc, 4)) {
+                std::fprintf(stderr, "[VERIFY] Truncated BCJ CRC32 for %s\n", relPath.c_str());
+                return 18;
+            }
+            uint32_t decCrc = CRC_INIT_VAL;
+            UInt32 bcjPc = 0;
+            UInt32 bcjState = Z7_BRANCH_CONV_ST_X86_STATE_INIT_VAL;
+            size_t carry = 0;
             uint64_t rem = fsz;
             while (rem > 0) {
-                size_t chunk = (size_t)std::min<uint64_t>(discardBuf.size(), rem);
-                if (!reader.readExact(discardBuf.data(), chunk)) {
+                size_t chunk = (size_t)std::min<uint64_t>(discardBuf.size() - carry, rem);
+                if (!reader.readExact(discardBuf.data() + carry, chunk)) {
                     std::fprintf(stderr, "[VERIFY] Truncated file body for %s\n", relPath.c_str());
                     return 19;
                 }
                 rem -= chunk;
+                if (useBcj) {
+                    size_t avail = carry + chunk;
+                    Byte* endPtr = (tag == kTagFileBcjX86)
+                        ? z7_BranchConvSt_X86_Dec(discardBuf.data(), avail, bcjPc, &bcjState)
+                        : z7_BranchConv_ARM64_Dec(discardBuf.data(), avail, bcjPc);
+                    size_t processed = (size_t)(endPtr - discardBuf.data());
+                    if (processed > 0) {
+                        decCrc = CrcUpdate(decCrc, discardBuf.data(), processed);
+                        bcjPc += (UInt32)processed;
+                    }
+                    carry = avail - processed;
+                    if (carry > 0 && processed > 0) {
+                        std::memmove(discardBuf.data(), discardBuf.data() + processed, carry);
+                    }
+                    if (rem == 0 && carry > 0) {
+                        decCrc = CrcUpdate(decCrc, discardBuf.data(), carry);
+                        carry = 0;
+                    }
+                }
+            }
+            if (useBcj && CRC_GET_DIGEST(decCrc) != expectedCrc) {
+                std::fprintf(stderr, "[VERIFY] BCJ bit-exact CRC32 mismatch for %s! got=0x%08X expected=0x%08X\n",
+                             relPath.c_str(), CRC_GET_DIGEST(decCrc), expectedCrc);
+                return 21;
             }
             rawSum += fsz;
             filesCount++;
@@ -919,10 +954,15 @@ struct SetupApp {
 
                     if (tag == kTagDir) {
                         fs::create_directories(outPath, ec);
-                    } else if (tag == kTagFile) {
+                    } else if (isFileTag(tag)) {
                         uint64_t fsz = 0;
                         if (!reader.readExact(&fsz, 8)) {
                             throw std::runtime_error("读取文件体积信息失败。");
+                        }
+                        uint32_t expectedCrc = 0;
+                        bool useBcj = isBcjFileTag(tag);
+                        if (useBcj && !reader.readExact(&expectedCrc, 4)) {
+                            throw std::runtime_error("读取可执行文件校验头失败：" + relUtf8);
                         }
                         if (outPath.has_parent_path()) {
                             fs::create_directories(outPath.parent_path(), ec);
@@ -931,17 +971,43 @@ struct SetupApp {
                         if (!outFile.is_open()) {
                             throw std::runtime_error("写入文件失败（可能正被占用）：" + relUtf8);
                         }
+                        uint32_t decCrc = CRC_INIT_VAL;
+                        UInt32 bcjPc = 0;
+                        UInt32 bcjState = Z7_BRANCH_CONV_ST_X86_STATE_INIT_VAL;
+                        size_t carry = 0;
                         uint64_t rem = fsz;
                         while (rem > 0) {
-                            size_t chunk = (size_t)std::min<uint64_t>(ioBuf.size(), rem);
-                            if (!reader.readExact(ioBuf.data(), chunk)) {
+                            size_t chunk = (size_t)std::min<uint64_t>(ioBuf.size() - carry, rem);
+                            if (!reader.readExact(ioBuf.data() + carry, chunk)) {
                                 throw std::runtime_error("解压文件数据时出错：" + relUtf8);
                             }
-                            outFile.write(reinterpret_cast<const char*>(ioBuf.data()), (std::streamsize)chunk);
+                            rem -= chunk;
+                            if (useBcj) {
+                                size_t avail = carry + chunk;
+                                Byte* endPtr = (tag == kTagFileBcjX86)
+                                    ? z7_BranchConvSt_X86_Dec(ioBuf.data(), avail, bcjPc, &bcjState)
+                                    : z7_BranchConv_ARM64_Dec(ioBuf.data(), avail, bcjPc);
+                                size_t processed = (size_t)(endPtr - ioBuf.data());
+                                if (processed > 0) {
+                                    outFile.write(reinterpret_cast<const char*>(ioBuf.data()), (std::streamsize)processed);
+                                    decCrc = CrcUpdate(decCrc, ioBuf.data(), processed);
+                                    bcjPc += (UInt32)processed;
+                                }
+                                carry = avail - processed;
+                                if (carry > 0 && processed > 0) {
+                                    std::memmove(ioBuf.data(), ioBuf.data() + processed, carry);
+                                }
+                                if (rem == 0 && carry > 0) {
+                                    outFile.write(reinterpret_cast<const char*>(ioBuf.data()), (std::streamsize)carry);
+                                    decCrc = CrcUpdate(decCrc, ioBuf.data(), carry);
+                                    carry = 0;
+                                }
+                            } else {
+                                outFile.write(reinterpret_cast<const char*>(ioBuf.data()), (std::streamsize)chunk);
+                            }
                             if (!outFile.good()) {
                                 throw std::runtime_error("磁盘写入失败，请检查剩余空间：" + relUtf8);
                             }
-                            rem -= chunk;
                             extractedBytes += chunk;
                             double pct = 6.0 + (double)extractedBytes / (double)totalRaw * 89.0;
                             std::wstring det = formatSizeMB(extractedBytes) + L" / " + formatSizeMB(totalRaw) +
@@ -950,6 +1016,9 @@ struct SetupApp {
                             setProgress(pct, L"正在高速解压安装组件...", det, relW);
                         }
                         outFile.close();
+                        if (useBcj && CRC_GET_DIGEST(decCrc) != expectedCrc) {
+                            throw std::runtime_error("安装包组件完整性校验失败：" + relUtf8);
+                        }
                         extractedFiles++;
                         if (fsz == 0) {
                             double pct = 6.0 + (double)extractedBytes / (double)totalRaw * 89.0;

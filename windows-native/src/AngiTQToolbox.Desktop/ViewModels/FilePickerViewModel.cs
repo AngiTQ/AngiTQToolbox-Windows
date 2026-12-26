@@ -63,7 +63,7 @@ public sealed class FilePickerViewModel : ViewModelBase
         QuickPlaces = new ObservableCollection<QuickPlaceItem>();
         Drives = new ObservableCollection<QuickPlaceItem>();
         Breadcrumbs = new ObservableCollection<BreadcrumbItem>();
-        VisibleEntries = new ObservableCollection<PickerEntryItem>();
+        VisibleEntries = new BulkObservableCollection<PickerEntryItem>();
 
         NavigateToCommand = new RelayCommand(p => { if (p is string path) NavigateTo(path, recordBack: true); });
         NavigateBackCommand = new RelayCommand(NavigateBack);
@@ -84,7 +84,7 @@ public sealed class FilePickerViewModel : ViewModelBase
     public ObservableCollection<QuickPlaceItem> QuickPlaces { get; }
     public ObservableCollection<QuickPlaceItem> Drives { get; }
     public ObservableCollection<BreadcrumbItem> Breadcrumbs { get; }
-    public ObservableCollection<PickerEntryItem> VisibleEntries { get; }
+    public BulkObservableCollection<PickerEntryItem> VisibleEntries { get; }
 
     public ICommand NavigateToCommand { get; }
     public ICommand NavigateBackCommand { get; }
@@ -203,25 +203,20 @@ public sealed class FilePickerViewModel : ViewModelBase
         }
     }
 
-    public Task<string?> PickSingleFileAsync(string title = "选择文件", string? initialDir = null, string[]? extensions = null) =>
-        ShowInternalAsync(LiquidPickerMode.SingleFile, title, initialDir, extensions, "", false)
-            .ContinueWith(t => t.Result?.FirstOrDefault());
+    public async Task<string?> PickSingleFileAsync(string title = "选择文件", string? initialDir = null, string[]? extensions = null) =>
+        (await ShowInternalAsync(LiquidPickerMode.SingleFile, title, initialDir, extensions, "", false))?.FirstOrDefault();
 
-    public Task<IReadOnlyList<string>> PickMultipleFilesAsync(string title = "选择文件（可多选）", string? initialDir = null, string[]? extensions = null, bool allowDirectories = false) =>
-        ShowInternalAsync(LiquidPickerMode.MultipleFiles, title, initialDir, extensions, "", allowDirectories)
-            .ContinueWith(t => t.Result ?? (IReadOnlyList<string>)[]);
+    public async Task<IReadOnlyList<string>> PickMultipleFilesAsync(string title = "选择文件（可多选）", string? initialDir = null, string[]? extensions = null, bool allowDirectories = false) =>
+        await ShowInternalAsync(LiquidPickerMode.MultipleFiles, title, initialDir, extensions, "", allowDirectories) ?? (IReadOnlyList<string>)[];
 
-    public Task<string?> PickDirectoryAsync(string title = "选择文件夹", string? initialDir = null) =>
-        ShowInternalAsync(LiquidPickerMode.Directory, title, initialDir, null, "", true)
-            .ContinueWith(t => t.Result?.FirstOrDefault());
+    public async Task<string?> PickDirectoryAsync(string title = "选择文件夹", string? initialDir = null) =>
+        (await ShowInternalAsync(LiquidPickerMode.Directory, title, initialDir, null, "", true))?.FirstOrDefault();
 
-    public Task<IReadOnlyList<string>> PickMultipleDirectoriesAsync(string title = "选择文件夹（可多选：勾选或鼠标框选）", string? initialDir = null) =>
-        ShowInternalAsync(LiquidPickerMode.MultipleDirectories, title, initialDir, null, "", true)
-            .ContinueWith(t => t.Result ?? (IReadOnlyList<string>)[]);
+    public async Task<IReadOnlyList<string>> PickMultipleDirectoriesAsync(string title = "选择文件夹（可多选：勾选或鼠标框选）", string? initialDir = null) =>
+        await ShowInternalAsync(LiquidPickerMode.MultipleDirectories, title, initialDir, null, "", true) ?? (IReadOnlyList<string>)[];
 
-    public Task<string?> PickSaveFileAsync(string title = "保存文件", string defaultFileName = "output.png", string? initialDir = null, string[]? extensions = null) =>
-        ShowInternalAsync(LiquidPickerMode.SaveFile, title, initialDir, extensions, defaultFileName, false)
-            .ContinueWith(t => t.Result?.FirstOrDefault());
+    public async Task<string?> PickSaveFileAsync(string title = "保存文件", string defaultFileName = "output.png", string? initialDir = null, string[]? extensions = null) =>
+        (await ShowInternalAsync(LiquidPickerMode.SaveFile, title, initialDir, extensions, defaultFileName, false))?.FirstOrDefault();
 
     private Task<IReadOnlyList<string>?> ShowInternalAsync(
         LiquidPickerMode mode, string title, string? initialDir, string[]? extensions, string defaultFileName, bool allowDirs)
@@ -438,13 +433,11 @@ public sealed class FilePickerViewModel : ViewModelBase
 
     private void ApplyFilter()
     {
-        VisibleEntries.Clear();
         string q = SearchQuery.Trim();
-        foreach (var e in _allEntries)
-        {
-            if (string.IsNullOrEmpty(q) || e.Name.Contains(q, StringComparison.OrdinalIgnoreCase))
-                VisibleEntries.Add(e);
-        }
+        var filtered = string.IsNullOrEmpty(q)
+            ? _allEntries
+            : _allEntries.Where(e => e.Name.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+        VisibleEntries.ResetRange(filtered);
         RaisePropertyChanged(nameof(ConfirmButtonText));
     }
 

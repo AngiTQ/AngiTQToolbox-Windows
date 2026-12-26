@@ -64,8 +64,26 @@ public partial class LiquidGlassFilePickerOverlay : UserControl
                 if (d is Border { Name: "PickerItemBorder", Tag: PickerEntryItem entry } b && ReferenceEquals(entry, target))
                 {
                     b.BringIntoView();
-                    break;
+                    return;
                 }
+            }
+            var vm = Vm;
+            if (vm == null) return;
+            int idx = vm.VisibleEntries.IndexOf(target);
+            if (idx >= 0)
+            {
+                PickerScrollViewer.Offset = new Vector(0, Math.Max(0, idx * 48.0 - 96.0));
+                Dispatcher.UIThread.Post(() =>
+                {
+                    foreach (var d in PickerItemsControl.GetVisualDescendants())
+                    {
+                        if (d is Border { Name: "PickerItemBorder", Tag: PickerEntryItem entry } b && ReferenceEquals(entry, target))
+                        {
+                            b.BringIntoView();
+                            break;
+                        }
+                    }
+                }, DispatcherPriority.Loaded);
             }
         }, DispatcherPriority.Background);
     }

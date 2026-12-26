@@ -53,6 +53,33 @@ public sealed partial class App : Application
             _mainWindow = mainWindow;
             desktop.MainWindow = mainWindow;
 
+            AsyncRelayCommand.OnUnhandledException = ex =>
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                    mainVm.ShowToast($"操作遇到异常：{ex.Message}", isError: true));
+
+            Program.ActivationRequested += incomingPath =>
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    if (_mainWindow == null) return;
+                    if (_mainWindow.WindowState == Avalonia.Controls.WindowState.Minimized)
+                        _mainWindow.WindowState = Avalonia.Controls.WindowState.Normal;
+                    _mainWindow.Show();
+                    _mainWindow.Activate();
+                    if (!string.IsNullOrWhiteSpace(incomingPath))
+                    {
+                        mainVm.SelectedTabIndex = 0;
+                        if (Directory.Exists(incomingPath))
+                            mainVm.FileManager.NavigateTo(incomingPath, pushHistory: true);
+                        else if (File.Exists(incomingPath))
+                        {
+                            string? dir = Path.GetDirectoryName(incomingPath);
+                            if (!string.IsNullOrEmpty(dir))
+                                mainVm.FileManager.NavigateTo(dir, pushHistory: true);
+                            mainVm.FileManager.MarkRecentlyViewedAndScroll(incomingPath);
+                        }
+                    }
+                });
+
             // Async post-first-frame warmup: preload native DLL & FFmpeg status without blocking UI
             _ = Task.Run(() =>
             {

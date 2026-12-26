@@ -376,6 +376,8 @@
                   <TextBlock Text="视频编码：" VerticalAlignment="Center" Margin="0,0,8,6" />
                   <Button Classes="chip" Classes.active="{Binding IsEzCodec264}" Content="H.264 (通用兼容)" Margin="0,0,6,6" Command="{Binding EzSetVideoCodecCommand}" CommandParameter="libx264" />
                   <Button Classes="chip" Classes.active="{Binding IsEzCodec265}" Content="H.265 (高压缩比)" Margin="0,0,6,6" Command="{Binding EzSetVideoCodecCommand}" CommandParameter="libx265" />
+                  <Button Classes="chip" Classes.active="{Binding IsEzCodec264Hw}" Content="H.264 硬件加速" Margin="0,0,6,6" Command="{Binding EzSetVideoCodecCommand}" CommandParameter="h264_mf" ToolTip.Tip="调用 Windows Media Foundation GPU 硬件编码（不支持时自动回退软编）" />
+                  <Button Classes="chip" Classes.active="{Binding IsEzCodec265Hw}" Content="H.265 硬件加速" Margin="0,0,6,6" Command="{Binding EzSetVideoCodecCommand}" CommandParameter="hevc_mf" ToolTip.Tip="调用 Windows Media Foundation GPU 硬件编码（不支持时自动回退软编）" />
                   <Button Classes="chip" Classes.active="{Binding IsEzCodecCopy}" Content="无损拷贝 (秒级封装)" Margin="0,0,6,6" Command="{Binding EzSetVideoCodecCommand}" CommandParameter="copy" />
                 </WrapPanel>
                 <WrapPanel Orientation="Horizontal">

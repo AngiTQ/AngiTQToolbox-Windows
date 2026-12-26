@@ -97,8 +97,24 @@ public partial class FileManagerView : UserControl
                 if (d is Border { Name: "ItemContainer", Tag: FileEntryItem entry } b && ReferenceEquals(entry, target))
                 {
                     b.BringIntoView();
-                    break;
+                    return;
                 }
+            }
+            int idx = vm.VisibleEntries.IndexOf(target);
+            if (!vm.IsGridView && idx >= 0)
+            {
+                ListScrollViewer.Offset = new Vector(0, Math.Max(0, idx * 54.0 - 108.0));
+                Dispatcher.UIThread.Post(() =>
+                {
+                    foreach (var d in ListItemsControl.GetVisualDescendants())
+                    {
+                        if (d is Border { Name: "ItemContainer", Tag: FileEntryItem entry } b && ReferenceEquals(entry, target))
+                        {
+                            b.BringIntoView();
+                            break;
+                        }
+                    }
+                }, DispatcherPriority.Loaded);
             }
         }, DispatcherPriority.Background);
     }
