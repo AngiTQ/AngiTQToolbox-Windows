@@ -31,14 +31,14 @@ rm -rf "$WORK_DIR"
 mkdir -p "$WORK_DIR"
 cd "$WORK_DIR"
 
-# Sanitize MSYS2 pkg-config files into a temp overlay (-lstdc++ -> -lc++ under Clang)
-PC_OVERLAY="${WORK_DIR}/pkgconfig"
-mkdir -p "$PC_OVERLAY"
+# Sanitize MSYS2 pkg-config files in-place (-lstdc++ -> -lc++ under Clang) so pkgconf keeps true prefix
 for pc in "${PREFIX}/lib/pkgconfig/"*.pc; do
   [ -f "$pc" ] || continue
-  base="$(basename "$pc")"
-  sed -E 's/-lstdc\+\+/-lc++/g' "$pc" > "${PC_OVERLAY}/${base}"
+  if grep -q -- '-lstdc++' "$pc"; then
+    sed -i -E 's/-lstdc\+\+/-lc++/g' "$pc"
+  fi
 done
+export PKG_CONFIG_PATH="${PREFIX}/lib/pkgconfig"
 
 # On x64 (CLANG64), replace MSYS2's bloated 8+10+12-bit libx265.a with a lean 8+10-bit static build (no 12-bit)
 if [[ "${MSYSTEM}" == "CLANG64" ]]; then
@@ -102,8 +102,9 @@ END
 AREOF
   rm -f "${X265_PREFIX}/lib/libx265_main.a"
 
-  # Write a clean, self-contained x265.pc into PC_OVERLAY (overrides MSYS2's 8+10+12-bit x265.pc)
-  cat > "${PC_OVERLAY}/x265.pc" <<PCEOF
+  # Write a clean, self-contained x265.pc into X265_PREFIX/lib/pkgconfig (preserves true pkgconf prefix)
+  mkdir -p "${X265_PREFIX}/lib/pkgconfig"
+  cat > "${X265_PREFIX}/lib/pkgconfig/x265.pc" <<PCEOF
 prefix=${X265_PREFIX}
 exec_prefix=\${prefix}
 libdir=\${exec_prefix}/lib
@@ -125,11 +126,13 @@ PCEOF
   fi
 fi
 
-export PKG_CONFIG_PATH="${PC_OVERLAY}:${PREFIX}/lib/pkgconfig"
 if [[ "${MSYSTEM}" == "CLANG64" ]]; then
+  export PKG_CONFIG_PATH="${X265_PREFIX}/lib/pkgconfig:${PREFIX}/lib/pkgconfig"
   echo "Resolved x265 pkg-config:"
   pkg-config --static --cflags --libs x265
 fi
+echo "Resolved opus pkg-config:"
+pkg-config --static --cflags --libs opus
 
 # Detect whether lld supports --icf=safe cleanly
 EXTRA_LDFLAGS="-static -Wl,--gc-sections"
