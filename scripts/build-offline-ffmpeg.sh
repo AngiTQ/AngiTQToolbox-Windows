@@ -60,7 +60,7 @@ echo "=== Configuring zero-network slim static FFmpeg (${FF_ARCH}) ==="
   --disable-shared \
   --extra-cflags="-O2 -ffunction-sections -fdata-sections" \
   --extra-ldflags="-static -Wl,--gc-sections" \
-  --extra-libs="-lc++ -lunwind -lpthread -lm -lbcrypt -ladvapi32" \
+  --extra-libs="-lmpg123 -liconv -lc++ -lunwind -lpthread -lm -lbcrypt -ladvapi32 -lshlwapi" \
   --disable-network \
   --disable-autodetect \
   --disable-devices \
@@ -113,7 +113,7 @@ echo "All required local encoders verified!"
 IMPORTS="$(llvm-objdump -p ffmpeg.exe | grep -i "DLL Name:" || true)"
 echo "PE Imported DLLs:"
 echo "$IMPORTS"
-if echo "$IMPORTS" | grep -qiE '(ws2_32|winhttp|wininet|dnsapi|mswsock|secur32|crypt32|libx264|libx265|libsvt|libmp3lame|libopus|libvorbis|libdav1d|libc\+\+|libwinpthread|libunwind)\.dll'; then
+if echo "$IMPORTS" | grep -qiE '(ws2_32|winhttp|wininet|dnsapi|mswsock|secur32|crypt32|libx264|libx265|libsvt|libmp3lame|libopus|libvorbis|libdav1d|libmpg123|libiconv|libc\+\+|libwinpthread|libunwind)\.dll'; then
   echo "ERROR: Forbidden network or non-static DLL import detected in ffmpeg.exe!" >&2
   exit 1
 fi
